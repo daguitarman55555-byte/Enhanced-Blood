@@ -26,3 +26,7 @@ Run date: 2026-12-29. Linux x86-64, Intel Xeon Platinum 8573C environment. Boots
 - AI inspection command successfully returned structured check, lint and map results for the exact package.
 - Second full self-host attempt with BLOOD_JOBS=1 was killed after 6m23s (exit 137); no compiler executable. A measured source patch and passing standard-library tests do not substitute for a self-hosted compiler.
 - Patched standard-library store build succeeded: 388 source files sealed in a K2 sysroot. The released bootstrap plus patched store is a working integrated toolchain. Using BLOOD_STD_STORE pointed at that fresh store and a separate compiler cache, the exact package typecheck, all five native tests, native build and all 1,422 external cases passed again. This does not establish full compiler self-hosting.
+
+## 0.0.9 follow-up
+
+Both native store gates passed: 25/25 native tests, 3,222 independent external cases each, zero exact lint findings, 319 definitions and 1,459 valid relationships. Compiler audit checkpoint 61/2,384 (partial); 39 new files. Hermite benchmark and limitations in [AUDIT_009.md](AUDIT_009.md). Stage one store validation now successful; stage two pending.

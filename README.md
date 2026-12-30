@@ -2,7 +2,7 @@
 
 Experimental extension of the Blood language for rigorous scientific computing and AI-assisted programming. The complete upstream source is pinned as a Git submodule; enhancements are maintained as reviewable patches until their test and release gates pass.
 
-## Current scope (0.0.8, development)
+## Current scope (0.0.9, development)
 
 - Blood 0.0.26 baseline, upstream commit `5e39bf1df33b6f948a10ad29dc8060682bf0233d`.
 - Native Blood exact rational expression evaluator; uses upstream `rational` and `std.bigint` rather than floating point.
@@ -14,7 +14,7 @@ Experimental extension of the Blood language for rigorous scientific computing a
 
 This is not a finished compiler or general-purpose mathematical solver. The supported arithmetic subset is evaluated exactly; other forms must not be presented as proven answers. See [roadmap](docs/ROADMAP.md), [validation](docs/VALIDATION.md), [benchmarks](docs/BENCHMARKS.md), and [certificate protocol](docs/EXACT_API.md).
 
-See [v0.0.8 audit](docs/AUDIT_008.md), [v0.0.7 audit](docs/AUDIT_007.md), [v0.0.6 audit](docs/AUDIT_006.md), and [v0.0.3 benchmarks](docs/AUDIT_003.md) for validation and measured optimization evidence.
+See [v0.0.9 audit](docs/AUDIT_009.md), [v0.0.8 audit](docs/AUDIT_008.md), [v0.0.7 audit](docs/AUDIT_007.md), [v0.0.6 audit](docs/AUDIT_006.md), and [v0.0.3 benchmarks](docs/AUDIT_003.md) for validation and measured optimization evidence.
 
 ## Getting started
 
@@ -38,7 +38,7 @@ The tests above use the installed compiler's bundled standard library. To test o
 bash scripts/test-upstream.sh
 ```
 
-For a compiler rebuild (not yet validated in this environment):
+For a compiler rebuild (stage one validated in CI; stage two still under validation, see the audit reports):
 
 ```sh
 cd upstream
