@@ -1,7 +1,7 @@
 """Offline multiprecision reference; requires mpmath. Not a certified solver."""
 import mpmath as mp
 
-def rhs(t, y, mu):
+def rhs(t, y, mu, sqrt=mp.sqrt):
     n = len(mu)
     r = [list(y[6*i:6*i+3]) for i in range(n)]
     v = [list(y[6*i+3:6*i+6]) for i in range(n)]
@@ -12,7 +12,7 @@ def rhs(t, y, mu):
     for i in range(n):
         for j in range(i+1,n):
             d = [r[i][k]-r[j][k] for k in range(3)]
-            x = 1/mp.sqrt(dot(d,d))
+            x = 1/sqrt(dot(d,d))
             pairs[i,j] = d,x
             pairs[j,i] = [-z for z in d],x
             u[i] += mu[j]*x
