@@ -14,7 +14,7 @@ Experimental extension of the Blood language for rigorous scientific computing a
 
 This is not a finished compiler or general-purpose mathematical solver. The supported arithmetic subset is evaluated exactly; other forms must not be presented as proven answers. See [roadmap](docs/ROADMAP.md), [validation](docs/VALIDATION.md), [benchmarks](docs/BENCHMARKS.md), and [certificate protocol](docs/EXACT_API.md).
 
-See [v0.0.4 audit](docs/AUDIT_004.md) for the latest audit and [v0.0.3 benchmarks](docs/AUDIT_003.md) for measured optimization evidence.
+See [v0.0.5 audit](docs/AUDIT_004.md) for the latest audit and [v0.0.3 benchmarks](docs/AUDIT_003.md) for measured optimization evidence.
 
 ## Getting started
 
@@ -109,3 +109,5 @@ See the audit document for full upstream batch options and execution limits.
 ~~~
 
 The first command emits Bézout and divisibility witnesses; the second simplifies while preserving excluded denominator roots; the third represents both exact roots of x²-2. These commands extend the existing rational expression grammar rather than changing it.
+
+Exact algebraic real roots: `./build/exact --json real-roots -2 0 0 1` returns a certified defining polynomial and rational isolating interval (not a decimal approximation). See [exact API](docs/EXACT_API.md).

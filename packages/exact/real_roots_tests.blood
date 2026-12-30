@@ -1,0 +1,31 @@
+namespace exact
+
+test "Sturm isolation handles repeated roots and a root at a split" {
+    // x^2*(x-2)^2*(x+1) has three distinct real roots.
+    let a=[rational.Rational.zero(),rational.Rational.zero(),rational.Rational.from_i64(4),rational.Rational.zero(),rational.Rational.from_i64(-3),rational.Rational.one()]
+    let w=isolate_real_roots(a)?
+    assert w.intervals.len()==3u64
+    assert verify_real_roots(a,w)?
+    let roots=[rational.Rational.from_i64(-1),rational.Rational.zero(),rational.Rational.from_i64(2)]
+    for i in 0u64..3u64 {
+        assert w.intervals[i].lo<roots[i] && roots[i]<=w.intervals[i].hi
+    }
+}
+
+test "Sturm certificate rejects a missing interval" {
+    let a=[rational.Rational.from_i64(-2),rational.Rational.zero(),rational.Rational.one()]
+    let w=isolate_real_roots(a)?
+    assert w.intervals.len()==2u64
+    assert verify_real_roots(a,w)?
+    let _=w.intervals.pop()?
+    assert !verify_real_roots(a,w)?
+}
+
+test "Sturm isolation handles constant and no-real-root polynomials" {
+    let constant=[rational.Rational.from_i64(-3)]
+    let a=[rational.Rational.one(),rational.Rational.zero(),rational.Rational.one()]
+    let w=isolate_real_roots(a)?
+    let c=isolate_real_roots(constant)?
+    assert w.intervals.len()==0u64 && c.intervals.len()==0u64
+    assert verify_real_roots(a,w)? && verify_real_roots(constant,c)?
+}

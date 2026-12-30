@@ -68,3 +68,13 @@ Rational simplification returns reduced numerator and monic denominator, with th
 ~~~
 
 The solution set over C is center ± sqrt(radicand), with principal complex square root; repeated zero radicand represents one root. Perfect rational squares are detected by exact integer Newton square root and simplified to rational roots. The verifier checks the completed-square coefficient identity a*((x-center)^2-radicand)=a*x^2+b*x+c, and rational root completeness when supplied. Degenerate a=0 handles linear, identity (ALL_COMPLEX) and inconsistent constant (PROVEN_UNSAT). All arithmetic uses exact rationals, bounded by the same 8192-bit budget; general algebraic numbers, arbitrary symbolic functions and higher-degree roots are not yet implemented.
+
+## Exact real algebraic roots (v0.0.5)
+
+```sh
+./build/exact --json real-roots -2 0 0 1
+```
+
+For nonzero polynomials of degree at most 64 (up to 65 supplied coefficients), returns a defining square-free polynomial and sorted, disjoint rational half-open isolating intervals (lo, hi], each containing exactly one distinct real root. This is an exact algebraic number representation, not an approximation to the root. Repeated roots are represented once; multiplicities and nonreal roots of higher-degree polynomials are not yet returned. The zero polynomial returns ALL_REAL; nonzero constants and polynomials with no real roots return an empty interval array. Isolation is bounded by 4096 worklist steps and the existing 8192-bit arithmetic budget.
+
+The certificate contains a GCD/Bézout witness for the input and its derivative, the square-free cofactor, a Sturm signed remainder chain, the strict global root bound, and intervals. The native verifier checks these identities, verifies that each interval contains exactly one root, and checks total count against global Sturm variations. Independent Fraction tests verify the identities and known root sets, including rational roots, irrational roots, repeated roots, close roots and nonreal factors.

@@ -52,3 +52,11 @@ This is a scoped engineering milestone, not a claim of completion or a measured 
 - [ ] Complete compiler/package audits and triage; compiler source lint requires smaller scopes/longer runs.
 - [ ] Self-hosting with stage-two verifier still blocked by process termination.
 - [ ] General algebraic numbers, multivariate symbolic solver, calculus beyond current supported classes, and compiler frontend/backend performance release gates.
+
+## v0.0.5 continuation
+
+- [x] Distinct real algebraic roots via exact Sturm isolation (degree <=64), verified certificates and independent oracle tests.
+- [x] All six remaining non-test standard-library needless-clone findings addressed; affected upstream tests passed.
+- [x] Smaller-first lint scheduling; nine more compiler files checked.
+- [ ] Rebuild patched store including 0004; re-audit and benchmark.
+- [ ] Complete compiler audit and self-host gates; general symbolic algebra, complex algebraic roots and multiplicity remain open.

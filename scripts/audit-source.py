@@ -18,6 +18,7 @@ p.add_argument("--batch-size",type=int,default=32)
 p.add_argument("--timeout",type=int,default=120)
 p.add_argument("--max-batches",type=int,default=0,help="0 = no cap; set for long scans")
 p.add_argument("--resume",action="store_true")
+p.add_argument("--small-first",action="store_true",help="schedule smaller source files first, useful for expensive compiler-wide audits")
 p.add_argument("--compact",action="store_true",help="retain warning/error detail and aggregate advice by rule for portable checkpoints")
 a=p.parse_args()
 root=pathlib.Path(a.root).resolve()
@@ -49,13 +50,13 @@ def digest():
         h.update(hashlib.sha256((root/name).read_bytes()).digest())
     return h.hexdigest()
 fingerprint=digest()
-ordered=sorted(files)
+ordered=sorted(files,key=(lambda name: ((root/name).stat().st_size,name)) if a.small_first else None)
 batches=[ordered[i:i+a.batch_size] for i in range(0,len(ordered),a.batch_size)]
 report={"schema_version":1,"fingerprint":fingerprint,"scope":a.scope,"files":len(ordered),
-        "batch_size":a.batch_size,"compact":a.compact,"batches":[]}
+        "batch_size":a.batch_size,"compact":a.compact,"small_first":a.small_first,"batches":[]}
 if a.resume and out.exists():
     old=json.loads(out.read_text())
-    if old.get("fingerprint")!=fingerprint or old.get("batch_size")!=a.batch_size or old.get("compact",False)!=a.compact:
+    if old.get("fingerprint")!=fingerprint or old.get("batch_size")!=a.batch_size or old.get("compact",False)!=a.compact or old.get("small_first",False)!=a.small_first:
         p.error("audit inputs changed; restart without --resume")
     report=old
 def save():

@@ -82,7 +82,8 @@ pub fn polynomial_divide(a: [rational.Rational], b: [rational.Rational]) -> Poly
     if poly_zero(divisor.view_of()) { fail std.DivByZero {} }
     let qlen = if r.len()>=divisor.len() { r.len()-divisor.len()+1u64 } else { 1u64 }
     let q = Vec.filled<rational.Rational>(qlen,rational.Rational.zero())
-    while r.len()>=divisor.len() && !poly_zero(r.view_of()) {
+    // The remainder is trimmed at entry and after each step.
+    while r.len()>=divisor.len() && !(r.len()==1u64 && r[0].is_zero()) {
         let shift = r.len()-divisor.len()
         let factor = bounded(move r[r.len()-1u64].div(divisor[divisor.len()-1u64])?)?
         q[shift] = factor.clone()

@@ -1,0 +1,49 @@
+--- a/std/soa.blood
++++ b/std/soa.blood
+@@ -422,10 +422,10 @@
+         let prev_name: str = std.meta.numbered("__soa_min_", i - 1u64);
+         let cur_name: str = std.meta.numbered("__soa_l_", i);
+         let next_name: str = std.meta.numbered("__soa_min_", i);
+-        let cur_a: std.meta.Expr = std.meta.local(mut b, cur_name.clone());
+-        let prev_a: std.meta.Expr = std.meta.local(mut b, prev_name.clone());
++        let cur_a: std.meta.Expr = std.meta.local(mut b, cur_name);
++        let prev_a: std.meta.Expr = std.meta.local(mut b, prev_name);
+         let cond: std.meta.Expr = std.meta.bin(mut b, std.meta.BinOp.Ge, prev_a, cur_a);
+-        let cur_b: std.meta.Expr = std.meta.local(mut b, cur_name.clone());
++        let cur_b: std.meta.Expr = std.meta.local(mut b, cur_name);
+         let prev_b: std.meta.Expr = std.meta.local(mut b, prev_name);
+         let chosen: std.meta.Expr = std.meta.if_expr(mut b, cond, cur_b, prev_b);
+         body = std.meta.let_expr(mut b, next_name, u64_ty, chosen, body);
+--- a/std/sys/fs.blood
++++ b/std/sys/fs.blood
+@@ -1209,7 +1209,7 @@
+         let tmp: std.path.OsPath = std.os.temp_name_bytes_in(flavor, dir, leaf, pid, std.u64.wrapping_add(seed, attempt));
+         let opened: std.Result<std.os.Fd, std.sys.IoError> = try {
+             std.Result.Ok {
+-                value: std.sys.Fs.open_mode_os(tmp.clone(), std.sys.OpenHow.CreateNew, mode)?,
++                value: std.sys.Fs.open_mode_os(tmp, std.sys.OpenHow.CreateNew, mode)?,
+             }
+         } catch {
+             e => std.Result.Err { error: e },
+--- a/std/sys/fs/os.blood
++++ b/std/sys/fs/os.blood
+@@ -1109,7 +1109,7 @@
+ /// Canonicalize a symlinked executable path on macOS (`_NSGetExecutablePath` can return an
+ /// unresolved symlink, unlike Linux `/proc/self/exe`), falling back to `raw` if resolution fails.
+ priv fn self_path_canonicalize(raw: str) -> str needs { std.os.Libc } {
+-    provide { std.sys.SystemFs } { std.sys.Fs.resolve(raw.clone()) ?? raw.clone() }
++    provide { std.sys.SystemFs } { std.sys.Fs.resolve(raw) ?? raw.clone() }
+ }
+ 
+ /// The running program's own path as the platform states it: `/proc/self/exe` on Linux, read
+--- a/std/sys/process.blood
++++ b/std/sys/process.blood
+@@ -1145,7 +1145,7 @@
+ priv fn command_of_raw(rc: std.sys.RawCommand) -> std.sys.Command {
+     let cmd: std.sys.Command = std.sys.command(if rc.argv.len() == 0 { "" } else { os_word(rc.argv[0].view_of()) })
+     for k in 1..rc.argv.len() { std.sys.arg(mut cmd, os_word(rc.argv[k].view_of())) }
+-    if rc.cwd.len > 0 { std.sys.in_dir(mut cmd, rc.cwd.clone()) }
++    if rc.cwd.len > 0 { std.sys.in_dir(mut cmd, rc.cwd) }
+     cmd.env = match rc.env {
+         Option.Some(env) => Option.Some(env_map_os_words_for(env, std.os.target() is .Windows)),
+         Option.None => Option.None,

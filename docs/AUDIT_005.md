@@ -1,0 +1,12 @@
+# v0.0.5 — exact real algebraic roots and audit continuation
+
+Baseline: published v0.0.4 (5c97e77025ce73f70e7eba70fd8da1022cc75d29), pinned Blood 0.0.26 upstream (5e39bf1df33b6f948a10ad29dc8060682bf0233d).
+
+- Native exact root isolation for distinct real roots of rational polynomials up to degree 64. Signed remainder (Sturm) certificates, GCD/Bézout proof of square-free cofactor, strict global bound and one-root half-open intervals. Resource limits are explicit. Higher-degree complex roots, multiplicities, and general symbolic expressions remain open.
+- Exact suite: 14/14 native tests, zero exact-package lint findings, 2,431 independent mathematical/JSON checks (2,220 previous + 211 root and limit cases), map 273 unique definitions and 1,145 valid edges; audit resume contract passed. The suite used the previously rebuilt v0.0.4 standard library store.
+- Patch 0004 eliminates all six needless_clone advice findings in non-test std code (soa, atomic file open, macOS executable path resolution, raw process working directory). Target lint: zero warnings/errors, 11 other advice items, no needless_clone. Direct upstream native affected tests: 221/221 passed. Platform-specific runtime branches were not all exercised on Linux. Patched store including 0004 has not yet been rebuilt.
+- Trimmed polynomial division remainder zero test now takes constant time rather than scanning coefficients. No speed multiplier claimed without a controlled benchmark.
+- Smaller-first compiler lint scheduling (one file per invocation): nine of ten attempted files completed with zero findings, one timed out at 45 seconds, with all 2,384 compiler files inventoried. Previous two targeted map/query files also passed. Two-file batches of the remaining read module continued to time out; checkpoint captures interim results only, not an entire-scope audit. See docs/audits/compiler-small-v5.json and compiler-read-v5.json.
+- No new full self-host attempt in this pass; previous exit-137 resource gate remains unresolved, and compiler-wide hotspot analysis remains incomplete.
+
+Follow-up: rescan patched std, triage the 699 earlier advice items against updated source, resume compiler small-first audit in unchanged checkout with matching compiler/std-store. Do not treat prior timeouts as coverage. Benchmark production changes with equivalent workloads and native baseline; verify stage-two self-host and cross-platform builds before declaring a completed compiler release.

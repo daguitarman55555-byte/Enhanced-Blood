@@ -58,6 +58,40 @@ priv fn dispatch(args: [str], json: bool) -> str fails { EvalError, std.Malforme
         let value = evaluate(args[0])?
         return rational_result(value, json)
     }
+    if args.len()>=2u64 && args[0]=="real-roots" {
+        let coeffs=parse_values(args,1u64,65u64)?
+        if poly_zero(coeffs.view_of()) {
+            return if json { "{\"status\":\"EXACT\",\"kind\":\"real_roots\",\"solution\":\"ALL_REAL\"}" } else { "EXACT all real numbers" }
+        }
+        let w=isolate_real_roots(coeffs.view_of())?
+        if !verify_real_roots(coeffs.view_of(),w)? { return status("INTERNAL_ERROR","certificate verification failed",json) }
+        let sf=format_values(w.squarefree.view_of(),json)
+        let g=format_values(w.gcd.gcd.view_of(),json)
+        let sa=format_values(w.gcd.bezout_a.view_of(),json)
+        let sb=format_values(w.gcd.bezout_b.view_of(),json)
+        let ca=format_values(w.gcd.cofactor_a.view_of(),json)
+        let cb=format_values(w.gcd.cofactor_b.view_of(),json)
+        let bound=w.bound.to_str()
+        let intervals=std.text.with_capacity(128u64)
+        intervals.push("[")
+        for i in 0u64..w.intervals.len() {
+            if i!=0u64 { intervals.push(",") }
+            let lo=w.intervals[i].lo.to_str()
+            let hi=w.intervals[i].hi.to_str()
+            if json { intervals.push("[\"${lo}\",\"${hi}\"]") } else { intervals.push("(${lo},${hi}]") }
+        }
+        intervals.push("]")
+        let chain=std.text.with_capacity(128u64)
+        chain.push("[")
+        for i in 0u64..w.chain.len() {
+            if i!=0u64 { chain.push(",") }
+            chain.push(format_values(w.chain[i].view_of(),json))
+        }
+        chain.push("]")
+        return if json {
+            "{\"status\":\"EXACT\",\"kind\":\"real_roots\",\"solution\":\"ISOLATED\",\"squarefree\":${sf},\"bound\":\"${bound}\",\"intervals\":${intervals},\"sturm_chain\":${chain},\"gcd\":${g},\"bezout_a\":${sa},\"bezout_b\":${sb},\"cofactor_a\":${ca},\"cofactor_b\":${cb}}"
+        } else { "EXACT squarefree=${sf} intervals=${intervals}" }
+    }
     if args.len() >= 3u64 {
         let cmd = args[0]
         if cmd == "poly-diff" || cmd == "poly-integrate" || cmd == "poly-at" {
@@ -170,7 +204,7 @@ priv fn dispatch(args: [str], json: bool) -> str fails { EvalError, std.Malforme
         }
     }
     if json { return status("INVALID", "usage", true) }
-    "USAGE exact 'expression' | poly-diff order c0 c1 ... | poly-integrate order c0 c1 ... | poly-at x c0 c1 ... | poly-div countA a0 ... b0 ... | poly-gcd countA a0 ... b0 ... | rational-simplify countA a0 ... b0 ... | quadratic a b c | linear rows cols augmented-row-major"
+    "USAGE exact 'expression' | poly-diff order c0 c1 ... | poly-integrate order c0 c1 ... | poly-at x c0 c1 ... | poly-div countA a0 ... b0 ... | poly-gcd countA a0 ... b0 ... | rational-simplify countA a0 ... b0 ... | quadratic a b c | real-roots c0 c1 ... | linear rows cols augmented-row-major"
 }
 
 pub fn main() needs { std.sys.Stdio, std.sys.Env } fails { std.sys.IoError } {

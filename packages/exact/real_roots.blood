@@ -1,0 +1,135 @@
+namespace exact
+
+/// An exact real algebraic root is the unique root in (lo, hi].
+pub struct RealRootInterval {
+    pub lo: rational.Rational,
+    pub hi: rational.Rational,
+}
+
+pub struct RealRootCertificate {
+    pub squarefree: Vec<rational.Rational>,
+    pub gcd: PolyGcd,
+    pub chain: Vec<Vec<rational.Rational>>,
+    pub bound: rational.Rational,
+    pub intervals: Vec<RealRootInterval>,
+}
+
+priv struct SturmWork {
+    lo: rational.Rational,
+    hi: rational.Rational,
+    vlo: u64,
+    vhi: u64,
+}
+
+priv fn sturm_chain(p: [rational.Rational]) -> Vec<Vec<rational.Rational>> fails { EvalError,std.DivByZero } {
+    let chain=Vec.with_capacity<Vec<rational.Rational>>(p.len())
+    chain.push(poly_copy(p,65u64)?)
+    if p.len()==1u64 { return chain }
+    chain.push(differentiate(p,1u64)?)
+    while chain[chain.len()-1u64].len()>1u64 {
+        let n=chain.len()
+        let step=polynomial_divide(chain[n-2u64].view_of(),chain[n-1u64].view_of())?
+        let r=move step.remainder
+        if poly_zero(r.view_of()) { fail EvalError.Limit {} }
+        for i in 0u64..r.len() { r[i]=r[i].neg() }
+        chain.push(move r)
+    }
+    chain
+}
+
+priv fn variations(chain: [Vec<rational.Rational>], x: rational.Rational) -> u64 fails { EvalError } {
+    let sign=0i64
+    let count=0u64
+    for p in chain {
+        let v=polynomial_at(p.view_of(),x)?
+        if v.is_zero() { continue }
+        let next=if v.is_neg() { -1i64 } else { 1i64 }
+        if sign!=0i64 && next!=sign { count+=1u64 }
+        sign=next
+    }
+    count
+}
+
+// Strict Cauchy-style bound: every root satisfies |x| < 1+sum |a_i/a_n|.
+priv fn root_bound(p: [rational.Rational]) -> rational.Rational fails { EvalError,std.DivByZero } {
+    let b=rational.Rational.one()
+    for i in 0u64..p.len()-1u64 {
+        let q=bounded(move p[i].div(p[p.len()-1u64])?)?
+        b=bounded(move b.add(if q.is_neg() { q.neg() } else { q.clone() }))?
+    }
+    b
+}
+
+/// Isolate all distinct real roots of a nonzero rational polynomial (degree <=64).
+/// Half-open rational intervals avoid ambiguity even when a bisection hits a root.
+pub fn isolate_real_roots(coeffs: [rational.Rational]) -> RealRootCertificate fails { EvalError,std.DivByZero } {
+    let p=poly_copy(coeffs,65u64)?
+    if poly_zero(p.view_of()) { fail std.DivByZero {} }
+    let dp=differentiate(p.view_of(),1u64)?
+    let gcd=polynomial_gcd(p.view_of(),dp.view_of())?
+    let sf=poly_copy(gcd.cofactor_a.view_of(),65u64)?
+    let chain=sturm_chain(sf.view_of())?
+    let bound=root_bound(sf.view_of())?
+    let lo=bound.neg()
+    let vl=variations(chain.view_of(),lo)?
+    let vh=variations(chain.view_of(),bound)?
+    if vl<vh { fail EvalError.Limit {} }
+    let intervals=Vec.with_capacity<RealRootInterval>(vl-vh)
+    let stack=Vec.with_capacity<SturmWork>(64u64)
+    stack.push(SturmWork {lo:move lo,hi:bound.clone(),vlo:vl,vhi:vh})
+    let steps=0u64
+    while stack.len()>0u64 {
+        steps+=1u64
+        if steps>4096u64 { fail EvalError.Limit {} }
+        let node=stack.pop() ?? fail EvalError.Limit {}
+        if node.vlo==node.vhi { continue }
+        if node.vlo-node.vhi==1u64 {
+            intervals.push(RealRootInterval {lo:move node.lo,hi:move node.hi})
+            continue
+        }
+        let mid=bounded(move bounded(move node.lo.add(node.hi))?.div_i64(2)?)?
+        let vm=variations(chain.view_of(),mid)?
+        if vm>node.vlo || vm<node.vhi { fail EvalError.Limit {} }
+        if vm>node.vhi { stack.push(SturmWork {lo:mid.clone(),hi:move node.hi,vlo:vm,vhi:node.vhi}) }
+        if node.vlo>vm { stack.push(SturmWork {lo:move node.lo,hi:move mid,vlo:node.vlo,vhi:vm}) }
+    }
+    RealRootCertificate {squarefree:move sf,gcd:move gcd,chain:move chain,bound:move bound,intervals:move intervals}
+}
+
+/// Verify the gcd witness, square-free polynomial, signed remainder chain,
+/// global root bound and disjoint one-root intervals without rerunning isolation.
+pub fn verify_real_roots(coeffs: [rational.Rational], w: RealRootCertificate) -> bool fails { EvalError,std.DivByZero } {
+    let p=poly_copy(coeffs,65u64)?
+    if poly_zero(p.view_of()) { return false }
+    let dp=differentiate(p.view_of(),1u64)?
+    if !verify_polynomial_gcd(p.view_of(),dp.view_of(),w.gcd)? { return false }
+    let sf=poly_copy(w.squarefree.view_of(),65u64)?
+    if !poly_equal(sf.view_of(),w.gcd.cofactor_a.view_of()) || poly_zero(sf.view_of()) { return false }
+    if w.chain.len()==0u64 || w.chain.len()>sf.len() || !poly_equal(w.chain[0].view_of(),sf.view_of()) { return false }
+    if sf.len()>1u64 {
+        let ds=differentiate(sf.view_of(),1u64)?
+        if w.chain.len()<2u64 || !poly_equal(w.chain[1].view_of(),ds.view_of()) { return false }
+    } else if w.chain.len()!=1u64 { return false }
+    for i in 2u64..w.chain.len() {
+        let step=polynomial_divide(w.chain[i-2u64].view_of(),w.chain[i-1u64].view_of())?
+        let r=move step.remainder
+        for j in 0u64..r.len() { r[j]=r[j].neg() }
+        if !poly_equal(r.view_of(),w.chain[i].view_of()) { return false }
+    }
+    let last=w.chain[w.chain.len()-1u64].view_of()
+    if last.len()!=1u64 || last[0].is_zero() { return false }
+    if w.bound!=root_bound(sf.view_of())? { return false }
+    let start=w.bound.neg()
+    let a=variations(w.chain.view_of(),start)?
+    let b=variations(w.chain.view_of(),w.bound)?
+    if a<b || w.intervals.len()!=a-b { return false }
+    let prior=start.clone()
+    for interval in w.intervals.view_of() {
+        if interval.lo<prior || interval.hi>w.bound || interval.lo>=interval.hi { return false }
+        let left=variations(w.chain.view_of(),interval.lo)?
+        let right=variations(w.chain.view_of(),interval.hi)?
+        if left<=right || left-right!=1u64 { return false }
+        prior=interval.hi.clone()
+    }
+    true
+}
