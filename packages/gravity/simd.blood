@@ -1,0 +1,55 @@
+namespace gravity
+
+// Four directed EIH interactions at once; scalar tail and self exclusion.
+// Uses the pinned upstream std.simd.f64x4 API, not custom compiler intrinsics.
+pub fn evaluate_simd(b: [Body], w: ForceWorkspace) -> ForceWorkspace {
+    let w = prepare_workspace(b,move w)
+    let n = w.n
+    for i in 0u64..n {
+        let ai = w.a[i]
+        let vi = b[i].v
+        let j = 0u64
+        while j < n {
+            if j == i { j += 1u64; continue }
+            if n-j >= 4u64 && (i < j || i-j >= 4u64) {
+                let dx = std.simd.f64x4.from_array([b[i].r.x-b[j+0u64].r.x,b[i].r.x-b[j+1u64].r.x,b[i].r.x-b[j+2u64].r.x,b[i].r.x-b[j+3u64].r.x])
+                let vx = std.simd.f64x4.from_array([b[j+0u64].v.x,b[j+1u64].v.x,b[j+2u64].v.x,b[j+3u64].v.x])
+                let ax = std.simd.f64x4.from_array([w.a[j+0u64].x,w.a[j+1u64].x,w.a[j+2u64].x,w.a[j+3u64].x])
+                let ix = std.simd.f64x4.splat(vi.x)
+                let dy = std.simd.f64x4.from_array([b[i].r.y-b[j+0u64].r.y,b[i].r.y-b[j+1u64].r.y,b[i].r.y-b[j+2u64].r.y,b[i].r.y-b[j+3u64].r.y])
+                let vy = std.simd.f64x4.from_array([b[j+0u64].v.y,b[j+1u64].v.y,b[j+2u64].v.y,b[j+3u64].v.y])
+                let ay = std.simd.f64x4.from_array([w.a[j+0u64].y,w.a[j+1u64].y,w.a[j+2u64].y,w.a[j+3u64].y])
+                let iy = std.simd.f64x4.splat(vi.y)
+                let dz = std.simd.f64x4.from_array([b[i].r.z-b[j+0u64].r.z,b[i].r.z-b[j+1u64].r.z,b[i].r.z-b[j+2u64].r.z,b[i].r.z-b[j+3u64].r.z])
+                let vz = std.simd.f64x4.from_array([b[j+0u64].v.z,b[j+1u64].v.z,b[j+2u64].v.z,b[j+3u64].v.z])
+                let az = std.simd.f64x4.from_array([w.a[j+0u64].z,w.a[j+1u64].z,w.a[j+2u64].z,w.a[j+3u64].z])
+                let iz = std.simd.f64x4.splat(vi.z)
+                let x = std.simd.f64x4.from_array([w.inv[i*n+j+0u64],w.inv[i*n+j+1u64],w.inv[i*n+j+2u64],w.inv[i*n+j+3u64]])
+                let mu = std.simd.f64x4.from_array([b[j+0u64].mu,b[j+1u64].mu,b[j+2u64].mu,b[j+3u64].mu])
+                let u = std.simd.f64x4.from_array([w.u[j+0u64],w.u[j+1u64],w.u[j+2u64],w.u[j+3u64]])
+                let two = std.simd.f64x4.splat(2.0)
+                let four = std.simd.f64x4.splat(4.0)
+                let radial = (dx*vx+dy*vy+dz*vz)*x
+                let scalar = std.simd.f64x4.splat(-4.0*w.u[i]+vi.length_sq())-u+two*(vx*vx+vy*vy+vz*vz)-four*(ix*vx+iy*vy+iz*vz)-std.simd.f64x4.splat(1.5)*radial*radial-std.simd.f64x4.splat(0.5)*(dx*ax+dy*ay+dz*az)
+                let f = mu*x*x*x/std.simd.f64x4.splat(C*C)
+                let g = f*(dx*(four*ix-std.simd.f64x4.splat(3.0)*vx)+dy*(four*iy-std.simd.f64x4.splat(3.0)*vy)+dz*(four*iz-std.simd.f64x4.splat(3.0)*vz))
+                let q = std.simd.f64x4.splat(3.5)*mu*x/std.simd.f64x4.splat(C*C)
+                ai = ai.add(math.DVec3.new(std.simd.f64x4.reduce_add(-dx*f*scalar+(ix-vx)*g+ax*q),std.simd.f64x4.reduce_add(-dy*f*scalar+(iy-vy)*g+ay*q),std.simd.f64x4.reduce_add(-dz*f*scalar+(iz-vz)*g+az*q)))
+                j += 4u64
+            } else {
+                let d = b[i].r.sub(b[j].r)
+                let x = w.inv[i*n+j]
+                let vj = b[j].v
+                let radial = d.dot(vj)*x
+                let scalar = -4.0*w.u[i]-w.u[j]+vi.length_sq()+2.0*vj.length_sq()-4.0*vi.dot(vj)-1.5*radial*radial-0.5*d.dot(w.a[j])
+                let f = b[j].mu*x*x*x/(C*C)
+                ai = ai.add(d.scale(-f*scalar))
+                ai = ai.add(vi.sub(vj).scale(f*d.dot(vi.scale(4.0).sub(vj.scale(3.0)))))
+                ai = ai.add(w.a[j].scale(3.5*b[j].mu*x/(C*C)))
+                j += 1u64
+            }
+        }
+        w.out[i] = ai
+    }
+    w
+}
