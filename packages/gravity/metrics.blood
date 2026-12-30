@@ -1,0 +1,25 @@
+namespace gravity
+
+// Boyer-Lindquist metric, signature (-+++), geometric units G=c=1.
+// Coordinates (t,r,theta,phi); exterior domain only.
+// Return independent nonzero components (tt,tphi,rr,theta-theta,phi-phi).
+pub struct Metric {
+    pub tt: f64,
+    pub tp: f64,
+    pub rr: f64,
+    pub thth: f64,
+    pub pp: f64,
+}
+
+pub fn kerr_metric(m: f64, a: f64, r: f64, sin_theta: f64, cos_theta: f64) -> Metric {
+    let s2 = sin_theta*sin_theta
+    let sigma = r*r+a*a*cos_theta*cos_theta
+    let delta = r*r-2.0*m*r+a*a
+    let f = 2.0*m*r/sigma
+    Metric { tt: f-1.0, tp: -a*f*s2, rr: sigma/delta, thth: sigma, pp: (r*r+a*a+a*a*f*s2)*s2 }
+}
+
+pub fn schwarzschild_metric(m: f64, r: f64, sin_theta: f64) -> Metric {
+    let f = 1.0-2.0*m/r
+    Metric { tt: -f, tp: 0.0, rr: 1.0/f, thth: r*r, pp: r*r*sin_theta*sin_theta }
+}
