@@ -84,6 +84,7 @@ pub struct PersistentIntegrator {
     pub input: Vec<Body>,
     pub work: StageWorkspace,
     pub fsal_valid: bool,
+    pub use_simd: bool,
     pub error: f64,
 }
 
@@ -92,7 +93,7 @@ pub fn persistent_integrator(b: [Body]) -> PersistentIntegrator {
     let input = Vec.with_capacity<Body>(b.len())
     for p in b { base.push(p); input.push(p) }
     let work = initialize_stages(b,stage_workspace(b.len()))
-    PersistentIntegrator { base,input,work,fsal_valid:false,error:0.0 }
+    PersistentIntegrator { base,input,work,fsal_valid:false,use_simd:false,error:0.0 }
 }
 
 pub fn persistent_trial(p: PersistentIntegrator, h: f64, rtol: f64, atol_r: f64, atol_v: f64) -> PersistentIntegrator {
@@ -101,7 +102,11 @@ pub fn persistent_trial(p: PersistentIntegrator, h: f64, rtol: f64, atol_r: f64,
         p.work = build_dp_stage(p.base.view_of(),k,h,move p.work)
         if k == 0u64 && p.fsal_valid { continue }
         for i in 0u64..n { p.input[i] = p.work.stages[k*n+i] }
-        p.work.force = evaluate_workspace(p.input.view_of(),move p.work.force)
+        if p.use_simd {
+            p.work.force = evaluate_simd(p.input.view_of(),move p.work.force)
+        } else {
+            p.work.force = evaluate_workspace(p.input.view_of(),move p.work.force)
+        }
         for i in 0u64..n { p.work.derivatives[k*n+i] = p.work.force.out[i] }
     }
     p.fsal_valid = true
@@ -124,5 +129,12 @@ pub fn persistent_accept(p: PersistentIntegrator) -> PersistentIntegrator {
         p.base[i] = p.work.stages[6u64*n+i]
         p.work.derivatives[i] = p.work.derivatives[6u64*n+i]
     }
+    p
+}
+
+// Changing the numerical backend invalidates the cached first derivative.
+pub fn persistent_backend(p: PersistentIntegrator, use_simd: bool) -> PersistentIntegrator {
+    if p.use_simd != use_simd { p.fsal_valid = false }
+    p.use_simd = use_simd
     p
 }
