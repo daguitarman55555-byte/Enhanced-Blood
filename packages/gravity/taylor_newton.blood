@@ -1,12 +1,13 @@
 namespace gravity
 
 // Flat coefficient layout: (body*3+axis)*stride+order.
-// Pair cache stores squared distance, inverse distance and inverse cube.
+// Pair cache stores displacement, squared distance and inverse cube.
 pub struct NewtonTaylor {
     pub n: u64,
     pub order: u64,
     pub r: Vec<f64>,
     pub a: Vec<f64>,
+    pub invq0: Vec<f64>,
     pub d: Vec<f64>,
     pub q: Vec<f64>,
     pub inv3: Vec<f64>,
@@ -15,7 +16,7 @@ pub struct NewtonTaylor {
 pub fn newton_taylor(n: u64, order: u64) -> NewtonTaylor {
     let s = order+1u64
     let pairs = if n > 0u64 { n*(n-1u64)/2u64 } else { 0u64 }
-    NewtonTaylor { n, order, r: Vec.filled<f64>(3u64*n*s,0.0), a: Vec.filled<f64>(3u64*n*s,0.0), d: Vec.filled<f64>(3u64*pairs*s,0.0), q: Vec.filled<f64>(pairs*s,0.0), inv3: Vec.filled<f64>(pairs*s,0.0) }
+    NewtonTaylor { n, order, r: Vec.filled<f64>(3u64*n*s,0.0), a: Vec.filled<f64>(3u64*n,0.0), invq0: Vec.filled<f64>(pairs,0.0), d: Vec.filled<f64>(3u64*pairs*s,0.0), q: Vec.filled<f64>(pairs*s,0.0), inv3: Vec.filled<f64>(pairs*s,0.0) }
 }
 
 // Requires order >= 2, matching body count, finite separated bodies,
@@ -32,13 +33,17 @@ pub fn newton_taylor_step(b: [Body], h: f64, w: NewtonTaylor, out: Vec<Body>) ->
         w.r[base+s+1u64] = b[i].v.y*h
         w.r[base+2u64*s+1u64] = b[i].v.z*h
     }
+    let h2 = h*h
     for k in 0u64..(w.order-1u64) {
+        let scale = h2/((k+1u64).to_f64()*(k+2u64).to_f64())
+        let two_k = 2.0*k.to_f64()
         for i in 0u64..(3u64*n) {
-            w.a[i*s+k] = 0.0
+            w.a[i] = 0.0
         }
         for i in 0u64..n {
             for j in (i+1u64)..n {
-                let p = (i*(2u64*n-i-1u64)/2u64+j-i-1u64)*s
+                let pair = i*(2u64*n-i-1u64)/2u64+j-i-1u64
+                let p = pair*s
                 for c in 0u64..3u64 {
                     w.d[3u64*p+c*s+k] = w.r[(3u64*i+c)*s+k]-w.r[(3u64*j+c)*s+k]
                 }
@@ -60,25 +65,26 @@ pub fn newton_taylor_step(b: [Body], h: f64, w: NewtonTaylor, out: Vec<Body>) ->
                 if k == 0u64 {
                     let inv = 1.0/std.f64.sqrt(qk)
                     w.inv3[p] = inv*inv*inv
+                    w.invq0[pair] = 1.0/qk
                 } else {
                     let z = 0.0
                     for l in 1u64..(k+1u64) {
-                        z += (2.0*k.to_f64()+l.to_f64())*w.q[p+l]*w.inv3[p+k-l]
+                        z += (two_k+l.to_f64())*w.q[p+l]*w.inv3[p+k-l]
                     }
-                    w.inv3[p+k] = -z/(2.0*k.to_f64()*w.q[p])
+                    w.inv3[p+k] = -z*w.invq0[pair]/two_k
                 }
                 for c in 0u64..3u64 {
                     let g = 0.0
                     for l in 0u64..(k+1u64) {
                         g += w.d[3u64*p+c*s+l]*w.inv3[p+k-l]
                     }
-                    w.a[(3u64*i+c)*s+k] -= b[j].mu*g
-                    w.a[(3u64*j+c)*s+k] += b[i].mu*g
+                    w.a[3u64*i+c] -= b[j].mu*g
+                    w.a[3u64*j+c] += b[i].mu*g
                 }
             }
         }
         for i in 0u64..(3u64*n) {
-            w.r[i*s+k+2u64] = h*h*w.a[i*s+k]/((k+1u64).to_f64()*(k+2u64).to_f64())
+            w.r[i*s+k+2u64] = scale*w.a[i]
         }
     }
     for i in 0u64..n {
