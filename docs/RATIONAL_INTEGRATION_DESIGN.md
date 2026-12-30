@@ -1,6 +1,6 @@
-# Proposed exact rational-function integration (design checkpoint, not implemented)
+# Exact rational-function integration (design and validated implementation)
 
-Baseline: Enhanced Blood v0.0.6, commit 15ffb1b4f4ffe8b80f088da12f02b3888fac54d3. This proposal and its reference fixtures were developed while the native executor was disconnected. No Blood implementation or additional native coverage is claimed.
+Baseline: Enhanced Blood v0.0.6, commit 15ffb1b4f4ffe8b80f088da12f02b3888fac54d3. This proposal and its reference fixtures were developed while the native executor was disconnected. The subsequent v0.0.7 native implementation was validated on GitHub Actions; see AUDIT_007.md. The original design notes below retain their original proposed resource limits and verification strategy.
 
 ## Goal and representation
 

@@ -69,3 +69,12 @@ This is a scoped engineering milestone, not a claim of completion or a measured 
 - [x] Complete tracked Blood source inventory and lexical candidate report, with historical lint coverage distinguished from semantic proof.
 - [ ] Complete compiler-wide native lint and upstream package triage.
 - [ ] Self-hosted compiler and stage-two verification; general symbolic calculus and algebraic/complex arithmetic.
+
+## v0.0.7 continuation
+
+- [x] Certified exact rational Hermite integration and algebraic-logarithm RootSum representation.
+- [x] Independent 125 reference integrations and additional domain/status assertions; native bootstrap and rebuilt patched store validated via GitHub Actions.
+- [x] Bounded native CI fallback when interactive executor is unavailable.
+- [ ] Benchmark rational integration against equivalent exact workloads.
+- [ ] Full compiler-wide semantic audit, hotspot profiling and self-host/stage-two gates.
+- [ ] General symbolic integration, multivariate algebra and higher-degree complex root isolation.

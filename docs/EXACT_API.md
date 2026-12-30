@@ -97,3 +97,15 @@ symbolic-diff returns an exact derivative of order 0..64 on the original domain.
 symbolic-solve returns all distinct real zeros on the original domain, with the same Sturm root certificates as real-roots. It first computes the square-free numerator and removes common factors with each domain-exclusion polynomial using verified GCD witnesses. A zero numerator returns ALL_DOMAIN; no allowed real roots returns PROVEN_UNSAT. Returned allowed_polynomial and exclusions permit an independent client to recompute filtering. The serialized root_certificate is for the allowed polynomial, not a complete trace of the input expression parser. It does not yet give multiplicities or higher-degree complex roots.
 
 Bounds: source <=1024 bytes, depth <=64, integer exponent magnitude <=1024, up to 257 polynomial coefficients, 128 unique domain restrictions, 8192-bit numerator/denominator/intermediate limit. Real root isolation uses <=65 coefficients. The domain may be represented by redundant restrictions but no allowed points are intentionally lost; exceeding budgets returns RESOURCE_LIMIT. No transcendental functions, arbitrary symbolic integrals, multivariate expressions or universal solver yet.
+
+## Certified rational-function antiderivatives (v0.0.7)
+
+```sh
+./build/exact --json symbolic-integrate '1/(1+x^2)^2'
+```
+
+The supported input grammar is the same univariate rational grammar as symbolic. The result kind is rational_antiderivative, with original reduced numerator and denominator, polynomial P, rational_numerator U, rational_denominator V, squarefree_denominator S, simple_numerator W, residue_polynomial C, and original excluded_polynomials. All arrays are ascending rational coefficients. The exact real antiderivative on each connected domain component is P(x)+U(x)/V(x)+sum over roots a of S of C(a)*L_a(x)+K. Real roots use log|x-a|; nonreal roots use complex principal logarithms paired with their conjugates, giving a real contribution for real x. The RootSum representation avoids numerical approximation. Different connected components may have independent constants K. The output is a certified representation, not an elementary-expression printer.
+
+For reduced monic D, V=gcd(D,D'), D=V*S and S is square-free. The native verifier checks the exact cross-multiplied derivative identity N*V=P'*V^2*S+(U'*V-U*V')*S+W*V^2 and residue identity W=(C*S') mod S, proper degrees, monicity, P(0)=0, squarefreeness, and preservation of original exclusions. The modular linear Hermite solve also verifies its linear-system certificate. The independent Fraction oracle compares all 125 reference certificates and checks derivative and domain identities, including canceled holes.
+
+Resource bounds: numerator and denominator degree <=64 when denominator is nonconstant, deg V<=16, and existing 8192-bit intermediate and parser budgets. Polynomial-only integration uses the existing polynomial bound (output degree <=256). Exceeding supported bounds returns RESOURCE_LIMIT. Definite integration, integral branch evaluation, arbitrary elementary simplification, multivariate and transcendental integration are not implemented.
