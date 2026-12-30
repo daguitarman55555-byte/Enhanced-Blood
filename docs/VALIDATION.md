@@ -4,8 +4,9 @@ Run date: 2026-12-29. Ubuntu 24.04 under WSL 2, AMD Ryzen 9 9900X3D, 31 GB, Clan
 
 ## From a clean checkout
 
-After the merge with main (v0.0.9), on 2026-12-30 with Clang 23.1.8: 35 of 35 native `packages/exact` tests, 357 of 357 changed
-upstream tests, and 19 external suites passed, including main's root-detail (88), rational-expression (572) and Hermite (131) cases.
+With patches 0001 to 0011, on 2026-12-30 with Clang 23.1.8 and the released compiler: 37 of 37 native `packages/exact` tests, 549 of 549 tests of the
+changed upstream parts, and all 22 external suites passed. The same run with the self-built stage 3 as compiler
+passes too, with the four tests of newly accepted programs on both engines.
 The list below is from before the merge.
 
 `bash scripts/test-enhanced-toolchain.sh` builds a new std store from the patched source (390 files) and runs, with that store:
@@ -40,18 +41,27 @@ sha256sum ../build/s1 ../build/s2 ../build/s3
 
 ### With the compiler patches (2026-12-30)
 
-Patches 0001 to 0008, Clang 23.1.8. Stages 2 and 3 are byte-identical
-(`0d488708b4ee2f46d3d29f118a026604ed44e348e242e48cd085c44e21de3e3e`). Stage 1 differs because the released compiler built it.
-The stages took 99, 101 and 131 s at 8.6 GiB, on a machine busy with other builds, so these times are no comparison with the table.
+Patches 0001 to 0011, Clang 23.1.8:
+
+| Stage | Built by | Time | Peak memory | SHA-256 |
+| --- | --- | --: | --: | --- |
+| 1 | released 0.0.26 | 73.4 s | 8.46 GiB | `94157347e979...` |
+| 2 | stage 1 | 82.5 s | 8.30 GiB | `d5897f30429d434512f9549f446ac6b0b244a987944de45e6fd765be8994660c` |
+| 3 | stage 2 | 77.8 s | 8.44 GiB | the same as stage 2 |
+
+Stage 1 differs because the released compiler built it. Other programs were running, so the times are no comparison with the table above.
+GitHub Actions run 52834396251 also built identical stages 2 and 3 from patches 0001 to 0008, on another machine with LLVM 19.
 
 | Suite, run with stage 3 | Run | Failed | Cause |
 | --- | --: | --: | --- |
-| `std` | 5,601 | 2 | `CStr` timeouts, also on pristine upstream |
-| `pkg` | 14,075 | 1 | `quic.live ... MAX_STREAMS` is flaky: rerun, 1 of 6 failed patched and 2 of 6 pristine |
-| `compiler` | 19,106 (12 skipped) | 16 | 15 names; 10 pass once `BLOOD_NO_VERDICT_CACHE=1` is unset, the other 5 also fail on pristine upstream |
+| `std` | 5,616 | 2 | `CStr` timeouts, also on pristine upstream |
+| `pkg` | 14,075 | 1 | `quic.live ... MAX_STREAMS` is flaky: earlier, 1 of 6 failed patched and 2 of 6 pristine |
+| `compiler` | 19,123 (12 skipped) | 17 | see below |
 
-`tests/number_theory_differential.py` compares the new `gcd`, `gcd_ext`, one-word and modular operations with Python: 10,952 results
-per seed, four seeds, all equal.
+Of the 17: six also fail on pristine upstream (`resolve_elf_lld`, C23 `#embed`, `darwin shim` aliases, `allow_ffi` confinement, `musl c_sources`, and a
+stack overflow in `flat chains`); eight exceeded 30 s on the busy machine and pass with a limit of 100 s; three test files still expected the old
+`--json` or a hidden borrow, were corrected, and pass. The whole suite was not run again after those three corrections, which touch tests only. `blood check` of the whole workspace with stage 3 (apps, tools and benchmarks
+included) reports no problem.
 
 Stage 3 then linted, checked and tested the tree; see [the audit](AUDIT_010.md) for the failures it shares with pristine upstream.
 
@@ -67,7 +77,7 @@ node --no-warnings tests/wasm_parity.mjs build/exact.wasm build/cases.json
 
 ## Not validated
 
-Windows, macOS and ARM64 builds; real GPUs; the GitHub workflow, which has never run. See the audit for the Clang 23 results.
+Windows, macOS and ARM64 builds; real GPUs. See the audit for the Clang 23 results.
 
 # Milestone 0.0.1 validation
 

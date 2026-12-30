@@ -1,0 +1,37 @@
+kind: far from cause
+split: held
+values: 
+=== a.blood
+namespace mat
+
+pub struct Mat { pub rows: u64, pub cols: u64, pub cells: Vec<u64> }
+
+pub fn at(m: Mat, r: u64, c: u64) -> u64 {
+    m.cells[r * m.rows + c] //!BUG
+}
+
+pub fn mul(a: Mat, b: Mat) -> Mat {
+    let cells: Vec<u64> = []
+    for r in 0..a.rows {
+        for c in 0..b.cols {
+            let sum: u64 = 0
+            for k in 0..a.cols { sum += at(a, r, k) * at(b, k, c) }
+            cells.push(sum)
+        }
+    }
+    Mat { rows: a.rows, cols: b.cols, cells: move cells }
+}
+=== a_tests.blood
+namespace mat
+
+test "square" {
+    let a = Mat { rows: 2, cols: 2, cells: [1, 2, 3, 4] }
+    let b = Mat { rows: 2, cols: 2, cells: [5, 6, 7, 8] }
+    assert mul(a, b).cells == [19, 22, 43, 50]
+}
+
+test "wide by tall" {
+    let a = Mat { rows: 2, cols: 3, cells: [1, 2, 3, 4, 5, 6] }
+    let b = Mat { rows: 3, cols: 3, cells: [1, 0, 0, 0, 1, 0, 0, 0, 1] }
+    assert mul(a, b).cells == [1, 2, 3, 4, 5, 6] //!FAIL
+}

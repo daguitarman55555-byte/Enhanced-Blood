@@ -36,6 +36,7 @@ with tempfile.TemporaryDirectory() as tmp:
     io=" needs { std.sys.Stdio } fails { std.sys.IoError } "
     r=ex('pub fn main()'+io+'{ std.sys.Stdio.write_out("hi\\n")? }\ntest "t" { assert 1u64 + 1 == 2 }',"--run")
     assert r["status"]=="passed" and r["run"]["stdout"]=="hi\n" and r["tests"]["passed"]==1,r
+    r=ex('test "good one" { assert 1u64 + 1 == 2 }\ntest "bad one" { assert 1u64 + 1 == 3 }');assert [f["test"] for f in r["failures"]]==["s.bad one"],r
     r=ex('test "t" { assert 1u64 + 1 == 3 }');assert r["status"]=="tests_failed" and "2 != 3" in r["failures"][0]["detail"],r
     r=ex('pub fn f(x: u64) -> str { x }');d=r["diagnostics"][0];assert r["status"]=="rejected" and (d["code"],d["file"],d["line"])==("type_mismatch","main.blood",2) and d["repair"],r
     loop='pub fn main()'+io+'{\n let n: u64 = 0\n while n < 18446744073709551615 { n = (n + 1) & 1023 }\n std.sys.Stdio.write_out("$n")?\n}'
@@ -45,4 +46,4 @@ with tempfile.TemporaryDirectory() as tmp:
     mem='pub fn main()'+io+'{\n let v = Vec.new<Vec<u64>>()\n for _i in 0u64..4096u64 { v.push(Vec.filled<u64>(1048576u64, 1u64)) }\n std.sys.Stdio.write_out("${v.len()}")?\n}'
     r=ex(mem,"--run","--memory-mb","512");assert r["status"]=="run_failed",r
 r=tool("ai_bench.py","--self-check");assert r["ok"] and r["tasks"]==8,r
-print("PASS: incremental index equals fresh across 6 edits, queries, 7 bounded executions, 8 graded AI tasks")
+print("PASS: incremental index equals fresh across 6 edits, queries, 8 bounded executions, 8 graded AI tasks")

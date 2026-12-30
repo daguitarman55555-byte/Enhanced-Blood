@@ -1,0 +1,18 @@
+kind: plain assert
+split: tune
+values: 99 | 90
+=== a.blood
+namespace shop
+
+pub fn discount(total: u64, percent: u64) -> u64 {
+    let cut = total * percent / 100
+    if total < 50 { return total }
+    total - cut / 10 //!BUG
+}
+=== a_tests.blood
+namespace shop
+
+test "ten percent off" {
+    let paid = discount(100, 10)
+    assert paid == 90 //!FAIL
+}

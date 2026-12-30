@@ -7,9 +7,17 @@ blood check exact.main
 blood test packages/exact
 blood build exact.main -o "$PWD/build/exact"
 (cd upstream; blood test pkg/blas/blas_tests.blood pkg/blas/fast_tests.blood std/sync std/bigint_tests.blood pkg/rational \
-    std/bits_tests.blood std/num_checked_tests.blood compiler/own/loop_source_tests.blood compiler/check/untyped_lit_use_tests.blood)
+    std/bits_tests.blood std/num_checked_tests.blood compiler/own/loop_source_tests.blood compiler/check/untyped_lit_use_tests.blood \
+    std/math_tests.blood std/slice_tests.blood std/sort_tests.blood)
+# Programs only the patched compiler accepts, run for their values by both engines.
+if blood --help 2>&1 | grep -q -e --counters; then
+    for engine in vm native; do (cd upstream; blood test std/inferred_values_tests.blood --engine "$engine"); done
+else
+    echo "NOT RUN: std/inferred_values_tests.blood needs the compiler built from this tree, not the release"
+fi
 bash scripts/build-probe.sh upstream tests/bigint_probe.blood bigprobe "$PWD/build/bigint-probe"
 bash scripts/build-probe.sh upstream tests/number_theory_probe.blood numprobe "$PWD/build/number-theory-probe"
+bash scripts/build-probe.sh upstream tests/ln_sort_probe.blood lnsort "$PWD/build/ln-sort-probe"
 
 # The suites only read the built programs, so they run side by side.
 exe="$PWD/build/exact"; logs="$(mktemp -d)"; trap 'rm -rf "$logs"' EXIT
@@ -21,6 +29,8 @@ for suite in differential algebra_differential json_contract audit_boundaries po
 done
 start bigint python3 tests/bigint_large_differential.py "$PWD/build/bigint-probe"
 start number_theory python3 tests/number_theory_differential.py "$PWD/build/number-theory-probe"
+start ln_sort python3 tests/ln_sort_differential.py "$PWD/build/ln-sort-probe"
+start word_model python3 tests/word_arithmetic_model.py
 start batch python3 tests/batch_cases.py "$exe" "$PWD/build/cases.json"
 start code_map python3 tests/code_map_contract.py
 start audit_resume python3 tests/audit_resume_contract.py

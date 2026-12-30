@@ -108,3 +108,33 @@ Best of 25 (gcd) or 40 (rational) runs, old and new interleaved, on a busy machi
 
 Adding a small rational to a two-limb one went from 64 to 32 ns and a 64-limb product from 31.0 to 21.8 us. One-limb gcd is about
 2 ns slower. `std.u64.pow_mod` with a 64-bit exponent takes about 280 ns, against 1,310 ns by repeated `mul_mod`.
+
+## Integer sort and `ln` (patch 0009)
+
+`benchmarks/sort_ln.blood`, one core of a busy machine, best of 5 (sort) and 7 (`ln`) rounds, the slower of two runs. Random items, nanoseconds per item:
+
+| `Vec.sort`, items | `u64` before | after | `i32` before | after | `u8` before | after |
+| --: | --: | --: | --: | --: | --: | --: |
+| 100 | 7.9 | 2.4 | 8.0 | 2.5 | 8.0 | 7.3 |
+| 10,000 | 19.4 | 1.6 | 18.9 | 1.6 | 17.7 | 0.30 |
+| 1,000,000 | 50.0 | 5.8 | 42.9 | 2.3 | 38.0 | 0.25 |
+
+`f64.ln` over [1, 2): 4.70 ns before, 2.92 after, with a largest error of 0.502 instead of 1.02 ulp. Floats and types with their own `Ord` sort as before.
+Already sorted `u64` lists of 33 to 128 items were up to 0.5 ns per item slower in the author's measurement.
+
+## Failure reports (patch 0009)
+
+`benchmarks/debug/bench.py`: one planted bug in each of 37 programs, 139 runs over the engines. "Before" is the released compiler.
+
+| | Before | After |
+| --- | --: | --: |
+| Exact failing line | 76 of 139 | 137 of 139 |
+| Column | 0 | 134 of 139 |
+| Compared values | 63 of 115 | 106 of 115 |
+| Where a returned error was raised | 0 of 8 | 8 of 8 |
+| Text, all runs | 68,602 B | 55,202 B |
+| JSON, all runs | 270,765 B | 166,260 B |
+| Bug elsewhere than the failing line: named as first suspect | 0 of 112 | 44 of 112 |
+
+Suspects are printed in 66 of those 112 runs. On the 55 runs held out from tuning the first suspect is right in 20, of 24 with suspects.
+A failing run takes about 0.2 to 0.4 s longer; passing tests and compiled programs do not change. The two missing lines are crashes inside C under `--release`.

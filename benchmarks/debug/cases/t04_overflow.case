@@ -1,0 +1,16 @@
+kind: overflow
+split: tune
+values: 200 | 100
+=== a.blood
+namespace mid
+
+pub fn midpoint(a: u8, b: u8) -> u8 {
+    (a + b) / 2 //!BUG //!FAIL
+}
+=== a_tests.blood
+namespace mid
+
+test "finds midpoints" {
+    assert midpoint(2, 4) == 3
+    assert midpoint(200, 100) == 150
+}

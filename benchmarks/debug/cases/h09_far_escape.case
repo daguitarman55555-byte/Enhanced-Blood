@@ -1,0 +1,59 @@
+kind: far from cause
+split: held
+values: 
+=== a.blood
+namespace esc
+
+pub fn escape(xs: [u8]) -> Vec<u8> {
+    let out: Vec<u8> = []
+    for b in xs {
+        if b == ',' || b == '/' { out.push('/') }
+        out.push(b)
+    }
+    out
+}
+
+pub fn join(fields: Vec<Vec<u8>>) -> Vec<u8> {
+    let out: Vec<u8> = []
+    for i in 0..fields.len() {
+        if i > 0 { out.push(',') }
+        for b in escape(fields[i]) { out.push(b) }
+    }
+    out
+}
+
+pub fn split(line: [u8]) -> Vec<Vec<u8>> {
+    let out: Vec<Vec<u8>> = []
+    let cur: Vec<u8> = []
+    let i: u64 = 0
+    while i < line.len() {
+        let b = line[i]
+        if b == '/' && i + 1 < line.len() {
+            i += 2 //!BUG
+            continue
+        }
+        if b == ',' {
+            out.push(cur.clone())
+            cur.clear()
+        } else {
+            cur.push(b)
+        }
+        i += 1
+    }
+    out.push(move cur)
+    out
+}
+=== a_tests.blood
+namespace esc
+
+test "join then split" (seed: u64, mut t: std.Tape) {
+    let abc: Vec<u8> = ['a', 'b', ',', '/']
+    let fields: Vec<Vec<u8>> = []
+    for _ in 0..t.pick(3) + 1 {
+        let f: Vec<u8> = []
+        for _ in 0..t.pick(4) { f.push(abc[t.pick(4)]) }
+        fields.push(move f)
+    }
+    let back = split(join(fields))
+    assert back == fields //!FAIL
+}

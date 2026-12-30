@@ -1,0 +1,438 @@
+diff --git a/std/bigint.blood b/std/bigint.blood
+index 56a94cb32..68a10ec2d 100644
+--- a/std/bigint.blood
++++ b/std/bigint.blood
+@@ -195,7 +195,7 @@ priv fn big_cmp_mag(a: BigInt, b: BigInt) -> Ordering {
+         if sh == 0u64 {
+             while i > 0u64 {
+                 i -= 1u64
+-                let (q, nr): (u64, u64) = std.u64.div_rem_by(rem, vs[i], dn, inv)
++                let (q, nr): (u64, u64) = std.u64.div_rem_by_unchecked(rem, vs[i], dn, inv)
+                 vs[i] = q
+                 rem = nr
+             }
+@@ -205,7 +205,7 @@ priv fn big_cmp_mag(a: BigInt, b: BigInt) -> Ordering {
+             while i > 0u64 {
+                 i -= 1u64
+                 let limb: u64 = vs[i]
+-                let (q, nr): (u64, u64) = std.u64.div_rem_by(rem_n | (limb >> rsh), limb << sh, dn, inv)
++                let (q, nr): (u64, u64) = std.u64.div_rem_by_unchecked(rem_n | (limb >> rsh), limb << sh, dn, inv)
+                 vs[i] = q
+                 rem_n = nr
+             }
+@@ -231,7 +231,7 @@ priv fn big_cmp_mag(a: BigInt, b: BigInt) -> Ordering {
+     if sh == 0u64 {
+         while i > 0u64 {
+             i -= 1u64
+-            let (_q, nr): (u64, u64) = std.u64.div_rem_by(rem, limbs[i], dn, inv)
++            let (_q, nr): (u64, u64) = std.u64.div_rem_by_unchecked(rem, limbs[i], dn, inv)
+             rem = nr
+         }
+         return rem
+@@ -241,7 +241,7 @@ priv fn big_cmp_mag(a: BigInt, b: BigInt) -> Ordering {
+     while i > 0u64 {
+         i -= 1u64
+         let limb: u64 = limbs[i]
+-        let (_q, nr): (u64, u64) = std.u64.div_rem_by(rem_n | (limb >> rsh), limb << sh, dn, inv)
++        let (_q, nr): (u64, u64) = std.u64.div_rem_by_unchecked(rem_n | (limb >> rsh), limb << sh, dn, inv)
+         rem_n = nr
+     }
+     rem_n >> sh
+@@ -256,7 +256,7 @@ priv fn big_cmp_mag(a: BigInt, b: BigInt) -> Ordering {
+     while i > 0u64 {
+         i -= 1u64
+         let limb: u64 = v[i]
+-        let (q, nr): (u64, u64) = std.u64.div_rem_by(rem_n | (limb >> 60u64), limb << 4u64, 0xde0b_6b3a_7640_0000u64, 0x2725_dd1d_243a_ba0eu64)
++        let (q, nr): (u64, u64) = std.u64.div_rem_by_unchecked(rem_n | (limb >> 60u64), limb << 4u64, 0xde0b_6b3a_7640_0000u64, 0x2725_dd1d_243a_ba0eu64)
+         v[i] = q
+         rem_n = nr
+     }
+diff --git a/std/bigint/arith.blood b/std/bigint/arith.blood
+index 39f5ed21f..7ef289d7a 100644
+--- a/std/bigint/arith.blood
++++ b/std/bigint/arith.blood
+@@ -342,7 +342,7 @@ pub fn BigInt.mul(a: BigInt, b: BigInt) -> BigInt {
+             let (r, c): (u64, u64) = std.u64.add_carry(u1, vn1, 0u64)
+             knuth_qhat_refine(std.u64.MAX, r, c != 0u64, u0, vn1, vn2)
+         } else {
+-            let (qh, rh): (u64, u64) = std.u64.div_rem_by(u2, u1, vn1, inv)
++            let (qh, rh): (u64, u64) = std.u64.div_rem_by_unchecked(u2, u1, vn1, inv)
+             knuth_qhat_refine(qh, rh, false, u0, vn1, vn2)
+         }
+         assert j + n < us.len && vs.len == n
+@@ -403,7 +403,7 @@ pub fn BigInt.mul(a: BigInt, b: BigInt) -> BigInt {
+         knuth_qhat_refine(q0, u1 - q0 * vn1, false, u0, vn1, vn2)
+     } else {
+         // Caller guarantees an == n or a[n] < b[n - 1], so normalized u2 < vn1 strictly.
+-        let (qh, rh): (u64, u64) = std.u64.div_rem_by(u2, u1, vn1, std.u64.reciprocal(vn1))
++        let (qh, rh): (u64, u64) = std.u64.div_rem_by_unchecked(u2, u1, vn1, std.u64.reciprocal(vn1))
+         knuth_qhat_refine(qh, rh, false, u0, vn1, vn2)
+     }
+     if !want_r {
+diff --git a/std/bigint/gcd.blood b/std/bigint/gcd.blood
+index 0c8d8e9a1..559ef6ca3 100644
+--- a/std/bigint/gcd.blood
++++ b/std/bigint/gcd.blood
+@@ -488,9 +488,14 @@ priv fn gcd_ext_limbs(x: BigInt, y: BigInt, of_y: bool) -> (BigInt, BigInt) {
+     (make_bigint(.Pos, xs), make_bigint(if even { .Pos } else { .Neg }, c0))
+ }
+ 
+-/// The exact quotient of values `b` is known to divide.
++/// Stops the run when a step of the extended algorithm broke the identity it must keep: a trap, not
++/// a wrong answer.
++priv fn gcd_identity(ok: bool) requires ok {}
++
++/// The exact quotient of values `b` is known to divide; traps if it does not.
+ priv fn exact_quotient(a: BigInt, b: BigInt) -> BigInt {
+-    let .Ok(q) = try a.div(b) else { return BigInt.zero() }
++    let .Ok((q, r)) = try a.div_rem(b) else { gcd_identity(false); return BigInt.zero() }
++    gcd_identity(r.is_zero())
+     q
+ }
+ 
+@@ -520,7 +525,7 @@ pub fn BigInt.gcd_ext(a: BigInt, b: BigInt) -> (BigInt, BigInt, BigInt) {
+         }
+     }
+     let modulus: BigInt = exact_quotient(b, g).abs()
+-    let .Ok(x) = try (if a.neg { c.neg() } else { c }).rem(modulus) else { return (g, BigInt.zero(), BigInt.zero()) }
++    let .Ok(x) = try (if a.neg { c.neg() } else { c }).rem(modulus) else { gcd_identity(false); return (g, BigInt.zero(), BigInt.zero()) }
+     if x.neg { x = x.add(modulus) }
+     let y: BigInt = exact_quotient(g.sub(a.mul(x)), b)
+     (g, x, y)
+diff --git a/std/bits.blood b/std/bits.blood
+index 0d311a827..bfcd4a634 100644
+--- a/std/bits.blood
++++ b/std/bits.blood
+@@ -104,10 +104,20 @@ pub fn std.u64.reciprocal(d: u64) -> u64 requires d >= 0x8000_0000_0000_0000 {
+ 
+ /// Exact `(quotient, remainder)` of `(hi * 2^64 + lo) / d` with two multiplications, given
+ /// `inverse == std.u64.reciprocal(d)` and `hi < d`. For a divisor without its top bit, shift divisor
+-/// and dividend left by its leading zeros first; the remainder comes out shifted too.
++/// and dividend left by its leading zeros first; the remainder comes out shifted too. Traps when `d`
++/// lacks its top bit or `hi >= d`; an `inverse` of another divisor gives a meaningless answer.
++@inline(always)
++pub fn std.u64.div_rem_by(hi: u64, lo: u64, d: u64, inverse: u64) -> (u64, u64)
++    requires d >= 0x8000_0000_0000_0000 && hi < d
++{
++    std.u64.div_rem_by_unchecked(hi, lo, d, inverse)
++}
++
++/// [[std.u64.div_rem_by]] without its checks, for a loop that itself keeps `hi < d` and the top bit of
++/// `d` set. Any other input gives a meaningless answer.
+ @inline(always)
+ @overflow(wrap)
+-pub fn std.u64.div_rem_by(hi: u64, lo: u64, d: u64, inverse: u64) -> (u64, u64) {
++pub fn std.u64.div_rem_by_unchecked(hi: u64, lo: u64, d: u64, inverse: u64) -> (u64, u64) {
+     let p = std.u64.mul_wide(hi, inverse)
+     let (q0, carry) = std.u64.add_carry(p.lo, lo, 0u64)
+     let q = p.hi + hi + carry + 1
+@@ -156,12 +166,12 @@ pub fn std.u64.pow_mod(base: u64, exp: u64, m: u64) -> u64 requires m > 0 {
+     while left != 0 {
+         if left & 1 == 1 {
+             let p = std.u64.mul_wide(out >> shift, square)
+-            out = std.u64.div_rem_by(p.hi, p.lo, modulus, inverse).1
++            out = std.u64.div_rem_by_unchecked(p.hi, p.lo, modulus, inverse).1
+         }
+         left = left >> 1
+         if left != 0 {
+             let p = std.u64.mul_wide(square >> shift, square)
+-            square = std.u64.div_rem_by(p.hi, p.lo, modulus, inverse).1
++            square = std.u64.div_rem_by_unchecked(p.hi, p.lo, modulus, inverse).1
+         }
+     }
+     out >> shift
+diff --git a/std/bits_tests.blood b/std/bits_tests.blood
+index a39a18f98..c25c39299 100644
+--- a/std/bits_tests.blood
++++ b/std/bits_tests.blood
+@@ -890,3 +890,11 @@ test "division by a reciprocal word is exact at the edges" {
+         }
+     }
+ }
++
++test "division by a reciprocal word refuses a divisor or high word out of range" {
++    let top = 0x8000_0000_0000_0000u64
++    provide { std.os.Libc, std.test.TrapChild } {
++        std.test.expect_trap_msg("requires_violation", || { let _ = std.u64.div_rem_by(0, 1, 3, 0); });
++        std.test.expect_trap_msg("requires_violation", || { let _ = std.u64.div_rem_by(top, 1, top, std.u64.reciprocal(top)); });
++    }
++}
+diff --git a/std/inferred_values_tests.blood b/std/inferred_values_tests.blood
+new file mode 100755
+index 000000000..0a60f4940
+--- /dev/null
++++ b/std/inferred_values_tests.blood
+@@ -0,0 +1,77 @@
++/// Runs the programs that later uses, branch joins, `catch` arms and loop sources give their types
++/// and owners, and checks what they compute: `compiler/check` and `compiler/own` test that they are
++/// accepted, this file that the accepted code is right.
++namespace std.inferred_values_tests;
++
++priv struct Low {}
++priv struct Tone { name: str, n: u64 }
++priv struct Tune { notes: Vec<Tone> }
++priv struct Grid<T> { cells: Vec<T> }
++
++priv fn one(x: u64) -> u64 fails { Low } { if x < 10 { fail Low {} }; x * 2 }
++priv fn two(x: u64) -> (u64, u64) fails { Low } { if x < 10 { fail Low {} }; (x, x + 1) }
++priv fn last(p: (u64, u64)) -> u64 { p.1 }
++priv fn half(x: f32) -> f32 { x / 2.0 }
++priv fn grid<T>(move cells: Vec<T>) -> Grid<T> { Grid { cells } }
++priv fn fill<T: std.Clone>(move cells: Vec<T>, with: T) -> Grid<T> { cells.push(with.clone()); Grid { cells } }
++priv fn count<T>(cells: view Vec<T>) -> u64 { cells.len() }
++priv fn total(g: Grid<u64>) -> u64 { let t: u64 = 0; for x in g.cells { t += x }; t }
++priv fn tones() -> Vec<Tone> { [Tone { name: "a", n: 1 }, Tone { name: "b", n: 20 }, Tone { name: "c", n: 300 }] }
++
++priv fn wrote(s: u64) -> u64 { let n = 0; n = 1 + n; let m = n; m + s }
++priv fn wrote_float(s: f32) -> f32 { let n = 1.0; n = n * 2.5; half(n) + s }
++priv fn wrote_signed(s: i64) -> i64 { let n = 0; n = n - 1; n = n + -1; let was = n; n = -5; was * 10 + n + s }
++priv fn wrote_small(s: u8) -> u8 { let n = 200; n = n + 50; n + s }
++priv fn wrote_loop(n: u64) -> (u64, u64) { let a: u64 = 0; let b = 0; while a < n { a = a + 1; b = b + 2 }; (a, b) }
++
++test "a literal typed by a later use holds the value written" {
++    assert wrote(41) == 42 && wrote(std.u64.MAX - 1) == std.u64.MAX
++    assert wrote_float(1.0) == 2.25
++    assert wrote_signed(100) == 75
++    assert wrote_small(5) == 255
++    assert wrote_loop(7) == (7, 14)
++}
++
++priv fn caught(x: u64) -> u64 { let r = try { one(x)? } catch { Low {} => 7 }; r }
++priv fn caught_field(x: u64) -> u64 { let r = try { two(x)? } catch { Low {} => (3, 4) }; r.0 * 100 + r.1 }
++priv fn caught_pattern(x: u64) -> u64 { let (_, r) = try { two(x)? } catch { Low {} => (5, 6) }; r }
++priv fn caught_direct(x: u64) -> u64 { (try { two(x)? } catch { Low {} => (8, 9) }).1 }
++priv fn joined(x: u64) -> u64 { let r = if x > 0 { (0, x) } else { (x, 9) }; r.0 * 100 + r.1 }
++priv fn matched(x: u64) -> u64 { let r = match x { 0u64 => (1, 2), _ => (x, x) }; r.0 * 100 + r.1 }
++priv fn passed() -> u64 { let r = (0, 3); last(r) }
++
++test "a tuple or catch arm of literals keeps each value in its place" {
++    assert caught(1) == 7 && caught(10) == 20
++    assert caught_field(1) == 304 && caught_field(10) == 1011
++    assert caught_pattern(1) == 6 && caught_pattern(10) == 11
++    assert caught_direct(1) == 9 && caught_direct(10) == 11
++    assert joined(0) == 9 && joined(5) == 5
++    assert matched(0) == 102 && matched(6) == 606
++    assert passed() == 3
++}
++
++test "an array literal for a generic Vec parameter holds its items in order" {
++    let x: u64 = 6
++    assert total(grid([x, 1])) == 7
++    assert count([x, x, 2]) == 3
++    assert total(fill([x, 1], 30)) == 37
++    let nested = grid([grid([x]), grid([x, 4])])
++    assert nested.cells.len() == 2 && nested.cells[1].cells[1] == 4
++    let pairs = grid([(x, x), (0, x)])
++    assert pairs.cells[0] == (6, 6) && pairs.cells[1] == (0, 6)
++    let words = grid(["a", "b"])
++    assert words.cells.len() == 2 && words.cells[1] == "b"
++}
++
++priv fn view_after_walk() -> u64 { let xs = tones(); let lo = xs[1]; let n: u64 = 0; for x in xs { n = n + x.n }; n * 1000 + lo.n }
++priv fn view_after_break() -> u64 { let xs = tones(); let lo = xs[0]; for x in xs { if x.n > 1 { break } }; lo.n + lo.name.len() }
++priv fn view_after_return() -> u64 { let xs = tones(); let lo = xs[0]; for x in xs { if x.n > 1 { return x.n } }; lo.n }
++priv fn view_of_field() -> u64 { let s = Tune { notes: tones() }; let lo = s.notes[2]; let n: u64 = 0; for x in s.notes { n = n + x.n }; n + lo.n }
++priv fn walk_temporary() -> u64 { let n: u64 = 0; for x in tones() { n = n + x.n }; for x in (Tune { notes: tones() }).notes { n = n * 2 + x.n }; n }
++
++test "a loop leaves its source and views of it alive and reads every item once" {
++    assert view_after_walk() == 321_020
++    assert view_after_break() == 2 && view_after_return() == 20
++    assert view_of_field() == 621
++    assert walk_temporary() == ((321 * 2 + 1) * 2 + 20) * 2 + 300
++}
+diff --git a/std/sync/channel.blood b/std/sync/channel.blood
+index b09e5f523..53e2e9e9b 100644
+--- a/std/sync/channel.blood
++++ b/std/sync/channel.blood
+@@ -1644,7 +1644,13 @@ priv fn chan_send_try_or_park<T: ?Discard + std.Portable>(a: ChanAddrs, rp: u64,
+         .Err { error } => match error {
+             .Full { item: back } => {
+                 if !std.rt.park_cancel(a.nf, seq, .None) {
+-                    (.Err { error: .Closed { item: back } }, true)
++                    // Room made before the cancel may have come after the attempt above.
++                    match chan_try_send<T>(a, rp, move back) {
++                        .Err { error: late } => match late {
++                            .Full { item: again } | .Closed { item: again } => (.Err { error: .Closed { item: again } }, true),
++                        },
++                        ok => (ok, true),
++                    }
+                 } else {
+                     (.Err { error: .Full { item: back } }, false)
+                 }
+@@ -2118,7 +2124,7 @@ priv fn chan_recv_empty<T: ?Discard + std.Portable>(a: ChanAddrs, rp: u64) -> T
+             match chan_try_recv<T>(a, rp) {
+                 std.Result.Err { error: TryRecvError.Empty } => {
+                     if !std.rt.park_cancel(a.ne, seq, .None) {
+-                        std.Result<T, TryRecvError>.Err { error: TryRecvError.Closed }
++                        chan_recv_cancelled<T>(a, rp)
+                     } else {
+                         std.Result<T, TryRecvError>.Err { error: TryRecvError.Empty }
+                     }
+@@ -2136,6 +2142,16 @@ priv fn chan_recv_empty<T: ?Discard + std.Portable>(a: ChanAddrs, rp: u64) -> T
+     }
+ }
+ 
++/// The answer of a `recv` whose scope is cancelled: an item sent before the cancel may have come
++/// after the last attempt, so it looks once more before it answers `Closed`.
++@cold
++priv fn chan_recv_cancelled<T: ?Discard + std.Portable>(a: ChanAddrs, rp: u64) -> std.Result<T, TryRecvError> {
++    match chan_try_recv<T>(a, rp) {
++        std.Result.Err { error: TryRecvError.Empty } => std.Result<T, TryRecvError>.Err { error: TryRecvError.Closed },
++        other => other,
++    }
++}
++
+ priv fn chan_recv_slow<T: ?Discard + std.Portable>(a: ChanAddrs, rp: u64) -> T fails { ChannelClosed } {
+     let (r0, sseq0, armed0) = chan_try_recv_arm<T>(a, rp, true);
+     match r0 {
+@@ -2172,7 +2188,7 @@ priv fn chan_recv_slow<T: ?Discard + std.Portable>(a: ChanAddrs, rp: u64) -> T f
+             match chan_try_recv<T>(a, rp) {
+                 std.Result.Err { error: TryRecvError.Empty } => {
+                     if !std.rt.park_cancel(a.ne, seq, .None) {
+-                        std.Result<T, TryRecvError>.Err { error: TryRecvError.Closed }
++                        chan_recv_cancelled<T>(a, rp)
+                     } else {
+                         std.Result<T, TryRecvError>.Err { error: TryRecvError.Empty }
+                     }
+diff --git a/std/sync/channel_tests.blood b/std/sync/channel_tests.blood
+index 0dca48371..f2bf18cfc 100644
+--- a/std/sync/channel_tests.blood
++++ b/std/sync/channel_tests.blood
+@@ -3368,6 +3368,15 @@ priv fn settle_until(addrs: ChanAddrs, limit: u64, done: () -> bool) {
+     }
+ }
+ 
++/// Whether `done` became true within `limit` settles of a millisecond.
++priv fn settled(addrs: ChanAddrs, limit: u64, done: () -> bool) -> bool {
++    for _i in 0u64..limit {
++        if done() { return true }
++        chan_settle(addrs, 1_000_000u64)
++    }
++    done()
++}
++
+ priv fn sleep_until(limit: u64, done: () -> bool) needs { std.tasks.Tasks, std.test.Asserts } {
+     for _i in 0u64..limit {
+         if done() { return }
+@@ -3515,6 +3524,39 @@ test "Channel<u64>: N parked bounded senders wake cleanly on single recv and mul
+     Channel.release<u64>(move ch);
+ }
+ 
++test "Channel<u64>: an item or room that comes before the cancel wins over it" {
++    if std.rt.fibers_active() || std.rt.pool_width() < 2u64 { return }
++    provide { std.tasks.Tasks = std.tasks.PoolTasks } {
++        for i in 0u64..4000u64 {
++            let ch = Channel.new<u64>(1u64);
++            let go = Atomic.new<u32>(0u32);
++            let got: bool = scope {
++                let tok = std.tasks.scope_token();
++                let t = fork { go.store(1u32, .Release); try { ch.recv()? == 5u64 } catch { ChannelClosed {} => false } };
++                while go.load(.Acquire) == 0u32 {}
++                spin_relaxed(atomic_addr_of(go), i % 256u64);
++                assert ch.try_send(5u64).is_ok();
++                tok.cancel();
++                std.tasks.Task.join(move t) is .Ok(true)
++            };
++            assert got;
++            assert ch.try_send(1u64).is_ok();
++            go.store(0u32, .Release);
++            let sent: bool = scope {
++                let tok = std.tasks.scope_token();
++                let t = fork { go.store(1u32, .Release); ch.send(2u64).is_ok() };
++                while go.load(.Acquire) == 0u32 {}
++                spin_relaxed(atomic_addr_of(go), i % 256u64);
++                assert ch.try_recv().is_ok();
++                tok.cancel();
++                std.tasks.Task.join(move t) is .Ok(true)
++            };
++            assert sent;
++            Channel.release<u64>(move ch);
++        }
++    }
++}
++
+ test "Channel<u64>: cancelled parked sender decrements full_wake_pending and relays room to sibling" {
+     let n: u64 = channel_pool_n(3u64);
+     if n < 3u64 { return }
+@@ -3546,8 +3588,9 @@ test "Channel<u64>: cancelled parked sender decrements full_wake_pending and rel
+             };
+             assert timed_out;
+             // Wait until the cancelled sender has left its park slot and only sibling remains.
+-            settle_until(addrs, 500u64, { => parked_senders(fwp_a) == CHAN_WAKE_PARK_INC })
+-            assert (std.rt.atomic_load_at<u32>(fwp_a, Ordering.Acquire) & CHAN_WAKE_PARK_MASK) == CHAN_WAKE_PARK_INC;
++            // The relay wakes the sibling, which leaves its slot for a moment to look for room, so a
++            // second read of the count may see 0: one settled read is the check.
++            assert settled(addrs, 2000u64, { => parked_senders(fwp_a) == CHAN_WAKE_PARK_INC });
+             // Wait briefly for the cancelled sender's relay to bump `not_full` without calling recv.
+             settle_until(addrs, 200u64, { => chan_not_full_seq<u64>(ch) != seq_before })
+             assert chan_not_full_seq<u64>(ch) != seq_before;
+@@ -3557,12 +3600,15 @@ test "Channel<u64>: cancelled parked sender decrements full_wake_pending and rel
+             let pre_src = std.tasks.CancelSource.new();
+             defer std.tasks.CancelSource.close(move pre_src);
+             pre_src.cancel();
++            // The relay goes to a registered sibling only, so it must be back in its slot and asleep.
++            chan_settle(addrs, 2_000_000u64);
++            assert settled(addrs, 2000u64, { => parked_senders(fwp_a) == CHAN_WAKE_PARK_INC });
+             let seq_pre = chan_not_full_seq<u64>(ch);
+             let pre_prev = std.rt.exchange_scope(.Some(pre_src.token()));
+             let pre_res = ch.send(66u64);
+             let _ = std.rt.exchange_scope(.Some(pre_prev));
+             assert pre_res.is_err();
+-            assert (std.rt.atomic_load_at<u32>(fwp_a, Ordering.Acquire) & CHAN_WAKE_PARK_MASK) == CHAN_WAKE_PARK_INC;
++            assert settled(addrs, 2000u64, { => parked_senders(fwp_a) == CHAN_WAKE_PARK_INC });
+             assert chan_not_full_seq<u64>(ch) != seq_pre;
+             assert (ch.recv() ?? 0u64) == 7u64
+             std.tasks.Task.join_ok(move sibling);
+diff --git a/std/sync/semaphore.blood b/std/sync/semaphore.blood
+index bac4bdf7b..84422d5f0 100644
+--- a/std/sync/semaphore.blood
++++ b/std/sync/semaphore.blood
+@@ -277,7 +277,8 @@ pub fn Semaphore.acquire(s: Semaphore, n: u64) {
+ /// without acquiring any as soon as the calling thread's task scope (or an enclosing one) is
+ /// cancelled. Traps if the semaphore is or becomes poisoned.
+ ///
+-/// Available permits win over a cancelled scope. Outside a scope, or natively inside a `defer`
++/// Available permits win over a cancelled scope: a release that happens before the cancel is never
++/// answered `false` while its permits are still there. Outside a scope, or natively inside a `defer`
+ /// (which masks cancellation), only a release ends the wait; use it inside
+ /// [[std.tasks.with_timeout]] for a deadline. Call [[Semaphore.release]] only after `true`. On WASM,
+ /// which cannot block, unavailable permits answer `false` at once.
+@@ -295,7 +296,8 @@ pub fn Semaphore.acquire_cancel(s: Semaphore, n: u64) -> bool {
+         let seq: u32 = s.seq.load(Ordering.Acquire);
+         fence(Ordering.SeqCst);
+         if s.try_acquire(n) { break true }
+-        if !std.rt.park_cancel(seq_addr, seq, slice) { break false }
++        // A release before the cancel may have come after the attempt above.
++        if !std.rt.park_cancel(seq_addr, seq, slice) { break s.try_acquire(n) }
+     }
+ }
+ 
+diff --git a/std/sync/semaphore_tests.blood b/std/sync/semaphore_tests.blood
+index 6d59ec929..2bdeb9d31 100644
+--- a/std/sync/semaphore_tests.blood
++++ b/std/sync/semaphore_tests.blood
+@@ -919,3 +919,24 @@ test "Semaphore.acquire_cancel: a cancelled weighted waiter takes nothing and st
+     }
+     assert s.available_permits() == 0u64;
+ }
++
++test "Semaphore.acquire_cancel: a release before the cancel is never answered false" {
++    if std.rt.fibers_active() || std.rt.pool_width() < 2u64 { return }
++    provide { std.tasks.Tasks = std.tasks.PoolTasks } {
++        // Without the last attempt after a cancel, about 1 round in 30 answered `false` here.
++        for i in 0u64..4000u64 {
++            let s = Semaphore.new(0u64);
++            let go = Atomic.new<u32>(0u32);
++            let got: bool = scope {
++                let tok = std.tasks.scope_token();
++                let t = fork { go.store(1u32, .Release); s.acquire_cancel(1u64) };
++                while go.load(.Acquire) == 0u32 {}
++                for _k in 0u64..i % 64u64 { let _ = go.load(.Acquire); };
++                s.release(1u64);
++                tok.cancel();
++                std.tasks.Task.join(move t) is .Ok(true)
++            };
++            assert got && s.available_permits() == 0u64;
++        }
++    }
++}

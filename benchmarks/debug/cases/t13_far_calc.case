@@ -1,0 +1,52 @@
+kind: far from cause
+split: tune
+values: 14
+=== a.blood
+namespace calc
+
+pub enum Tok { Num { v: u64 }, Plus, Times, Minus }
+
+pub fn scan(s: str) -> Vec<Tok> {
+    let out: Vec<Tok> = []
+    let i: u64 = 0
+    while i < s.len() {
+        let c = s.byte(i)
+        if c == '+' { out.push(.Plus) }
+        else if c == '*' { out.push(.Plus) } //!BUG
+        else if c == '-' { out.push(.Minus) }
+        else if c >= '0' && c <= '9' { out.push(.Num { v: (c - '0').to_u64() }) }
+        i += 1
+    }
+    out
+}
+
+priv fn num_at(ts: [Tok], i: u64) -> u64 {
+    match ts[i] { .Num { v } => v, _ => 0 }
+}
+
+pub fn eval(s: str) -> u64 {
+    let ts = scan(s)
+    let sum: u64 = 0
+    let term = num_at(ts, 0)
+    let i: u64 = 1
+    while i + 1 < ts.len() {
+        let rhs = num_at(ts, i + 1)
+        match ts[i] {
+            .Times => { term *= rhs }
+            .Plus => { sum += term; term = rhs }
+            _ => {}
+        }
+        i += 2
+    }
+    sum + term
+}
+=== a_tests.blood
+namespace calc
+
+test "adds" { assert eval("1+2+3") == 6 }
+
+test "one number" { assert eval("7") == 7 }
+
+test "precedence" {
+    assert eval("2+3*4") == 14 //!FAIL
+}

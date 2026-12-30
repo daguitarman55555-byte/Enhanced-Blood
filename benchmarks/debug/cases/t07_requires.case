@@ -1,0 +1,26 @@
+kind: requires
+split: tune
+values: 0
+=== a.blood
+namespace chunk
+
+pub fn chunks(len: u64, size: u64) -> u64
+    requires size > 0
+{
+    (len + size - 1) / size
+}
+
+pub fn size_for(workers: u64, len: u64) -> u64 {
+    len / workers //!BUG
+}
+
+pub fn plan(workers: u64, len: u64) -> u64 {
+    chunks(len, size_for(workers, len)) //!FAIL
+}
+=== a_tests.blood
+namespace chunk
+
+test "plans" {
+    assert plan(2, 10) == 2
+    assert plan(8, 3) == 3
+}

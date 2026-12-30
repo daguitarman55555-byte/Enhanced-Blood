@@ -37,7 +37,8 @@ python3 tools/ai_exec.py answer.blood --tests hidden.blood --run
 Checks, tests and runs one source file in a private directory under wall time, CPU time, memory, output
 and file size limits, without network where Linux user namespaces allow it. The report (`blood-exec/1`)
 has one `status` (`passed`, `rejected`, `tests_failed`, `run_failed`, `timeout`), and every diagnostic has
-stage, code, file, line, column, message and a suggested repair. It contains runaway programs. It is
+code, file, line, column, message and a suggested repair (and the stage, with the released compiler). With the compiler
+built from this tree each failed test also has its exact line, source text, locals and call path. It contains runaway programs. It is
 not a security boundary against hostile code. It needs Linux.
 
 ## Benchmark: `tools/ai_bench.py`
@@ -72,3 +73,13 @@ printf -- '--json\t1/3+1/6\n--json\tfactor\t-1\t0\t1\n' | ./build/exact --batch
 ~~~
 
 The WebAssembly build always works this way, since this toolchain gives WASI programs no arguments.
+
+## Benchmark: `benchmarks/debug/bench.py`
+
+~~~sh
+python3 benchmarks/debug/bench.py "$(command -v blood)" out.json --table
+~~~
+
+Plants one bug in each of 37 small programs, runs their tests on every engine that applies, and scores whether the report names
+the failing line, the compared values, the place a returned error was raised, and the faulty line among its suspects. Results:
+[BENCHMARKS.md](BENCHMARKS.md).

@@ -4,10 +4,10 @@ Experimental extension of the Blood language for rigorous scientific computing a
 
 ## Current scope (0.0.10, development)
 
-Blood itself, 0.0.26 at commit `5e39bf1df33b6f948a10ad29dc8060682bf0233d`, plus eight patches and this repository's own packages and tools:
+Blood itself, 0.0.26 at commit `5e39bf1df33b6f948a10ad29dc8060682bf0233d`, plus eleven patches and this repository's own packages and tools:
 
 - **Language library.** Large-integer kernels (2-10x faster on large operands), pure-Blood AVX2/AVX-512 matrix products (`blas.Fast`, `blas.FastPar`), cancellable `Latch` and `Semaphore` waits, fast powers of two, exact `gcd`, `gcd_ext`, `mul_mod` and `pow_mod`, conversions that fail instead of dropping bits (`x.to_u32_checked()?`).
-- **Compiler.** Fewer false refusals: `for x in xs` never takes a list that is still viewed, and literals in tuples, `catch` arms and paired loop variables take their type from later use. Number hints never suggest a conversion that loses bits, and `"{name}"` is flagged when `name` is a variable.
+- **Compiler.** Fewer false refusals: `for x in xs` never takes a list that is still viewed, and literals in tuples, `catch` arms and paired loop variables take their type from later use. Number hints never suggest a conversion that loses bits, and `"{name}"` is flagged when `name` is a variable. A function that returns a borrowed `str` must say `-> view str`, so no copy or borrow is hidden. A failed test names its exact line, values, call path and suspect lines, and `--json` holds only the verdict and its problems.
 - **Exact mathematics** (`packages/exact`). Rational arithmetic, polynomials, factorization over Q, certified real and complex roots, inequalities, linear systems, small matrices, symbolic derivatives, vector calculus, some integrals, series, limits of fractions, certified enclosures. Every answer states whether it is exact, conditional, an interval, or unavailable.
 - **AI tools.** Incremental code index, bounded execution with structured diagnostics, a repair benchmark, compact JSON everywhere.
 

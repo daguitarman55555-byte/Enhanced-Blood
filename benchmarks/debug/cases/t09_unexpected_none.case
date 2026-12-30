@@ -1,0 +1,23 @@
+kind: unexpected Option
+split: tune
+values: None
+=== a.blood
+namespace users
+
+pub struct User { pub id: u64, pub name: str }
+
+pub fn by_name(users: [User], name: str) -> Option<u64> {
+    for u in users {
+        if u.name.len() != name.len() { return .None } //!BUG
+        if u.name == name { return .Some(u.id) }
+    }
+    .None
+}
+=== a_tests.blood
+namespace users
+
+test "looks up by name" {
+    let all: Vec<User> = [User { id: 1, name: "ada" }, User { id: 2, name: "grace" }]
+    assert by_name(all, "ada") == .Some(1)
+    assert by_name(all, "grace") == .Some(2) //!FAIL
+}

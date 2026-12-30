@@ -1,0 +1,29 @@
+kind: division by zero
+split: tune
+values: 0
+=== a.blood
+namespace avg
+
+pub fn keep_big(xs: [u64], floor: u64) -> Vec<u64> {
+    let out: Vec<u64> = []
+    for x in xs {
+        if x > floor { out.push(x) } //!BUG
+    }
+    out
+}
+
+pub fn mean_big(xs: [u64], floor: u64) -> u64 {
+    let big = keep_big(xs, floor)
+    let sum: u64 = 0
+    for x in big { sum += x }
+    sum / big.len() //!FAIL
+}
+=== a_tests.blood
+namespace avg
+
+test "mean of values at or above the floor" {
+    let a: Vec<u64> = [1, 9]
+    assert mean_big(a, 5) == 9
+    let b: Vec<u64> = [5, 5]
+    assert mean_big(b, 5) == 5
+}

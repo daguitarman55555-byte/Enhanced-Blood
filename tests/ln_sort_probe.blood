@@ -1,0 +1,65 @@
+namespace lnsort
+
+/// xorshift64*: the same stream for both sorts of a type.
+priv fn next(mut s: u64) -> u64 {
+    s = s ^ (s >> 12)
+    s = s ^ (s << 25)
+    s = s ^ (s >> 27)
+    std.u64.wrapping_mul(s, 0x2545_f491_4f6c_dd1du64)
+}
+
+/// Shapes of input: random, few distinct, rising, falling, high bits only, nearly sorted.
+priv fn shaped(kind: u64, i: u64, n: u64, r: u64) -> u64 {
+    match kind {
+        0 => r
+        1 => r % 3
+        2 => i
+        3 => n - i
+        4 => r & 0xff00_0000_0000_0000u64
+        _ => if r % 50 == 0 { r } else { i }
+    }
+}
+
+priv const SIZES: [u64; 22] = [0, 1, 2, 3, 16, 23, 24, 25, 32, 33, 63, 64, 65, 128, 255, 256, 257, 1024, 1025, 4097, 16385, 70000]
+
+/// `sort` against a comparison sort of the same items.
+priv fn check<T: std.Ord + std.Copy>(mut seed: u64, make: |u64| -> T) -> u64 {
+    let bad: u64 = 0
+    for n in SIZES {
+        for kind in 0u64..6u64 {
+            let a: Vec<T> = Vec.with_capacity<T>(n)
+            for i in 0u64..n { a.push(make(shaped(kind, i, n, next(mut seed)))) }
+            let b = a.clone()
+            a.sort()
+            b.sort_by(|x: T, y: T| -> std.Ordering { x.cmp(y) })
+            for i in 0u64..n { if a[i].cmp(b[i]) != std.Ordering.Equal { bad += 1; break } }
+        }
+    }
+    bad
+}
+
+/// `lnsort sort SEED`, or `lnsort ln FILE` with one hexadecimal `f64` bit pattern per line.
+pub fn main() needs { std.sys.Fs, std.sys.Env, std.sys.Stdio } fails { std.sys.IoError, std.Malformed, std.Overflow } {
+    let args = std.os.args()
+    let out = std.bytes.Bytes.new()
+    if args[0] == "sort" {
+        let seed: u64 = std.num.parse_u64(args[1])? | 1
+        let bad = check<u64>(mut seed, |r: u64| -> u64 { r })
+            + check<i64>(mut seed, |r: u64| -> i64 { r.to_i64() })
+            + check<u32>(mut seed, |r: u64| -> u32 { (r ^ (r >> 32)).to_u32() })
+            + check<i32>(mut seed, |r: u64| -> i32 { (r ^ (r >> 32)).to_i32() })
+            + check<u16>(mut seed, |r: u64| -> u16 { (r ^ (r >> 48)).to_u16() })
+            + check<i16>(mut seed, |r: u64| -> i16 { (r ^ (r >> 48)).to_i16() })
+            + check<u8>(mut seed, |r: u64| -> u8 { (r ^ (r >> 56)).to_u8() })
+            + check<i8>(mut seed, |r: u64| -> i8 { (r ^ (r >> 56)).to_i8() })
+            + check<bool>(mut seed, |r: u64| -> bool { (r ^ (r >> 56)) & 1 == 1 })
+        out.push_str("$bad\n")
+    } else {
+        for line in std.sys.Fs.read_text(args[1])?.lines() {
+            if line == "" { continue }
+            let x = std.f64.from_bits(std.bigint.BigInt.parse_radix(line, 16u32)?.to_u64_wrapping())
+            out.push_str("${x.ln().to_bits()}\n")
+        }
+    }
+    std.sys.Stdio.write_out(out.view_of())?
+}

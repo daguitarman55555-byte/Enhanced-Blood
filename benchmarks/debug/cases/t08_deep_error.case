@@ -1,0 +1,31 @@
+kind: propagated error
+split: tune
+values: BadDigit
+=== a.blood
+namespace conf
+
+pub struct BadDigit { pub at: u64 }
+
+priv fn digit(b: u8, at: u64) -> u64 fails { BadDigit } {
+    if b < '0' || b >= '9' { fail BadDigit { at } } //!BUG //!RAISE
+    (b - '0').to_u64()
+}
+
+pub fn number(s: str) -> u64 fails { BadDigit } {
+    let n: u64 = 0
+    for i in 0..s.len() {
+        n = n * 10 + digit(s.byte(i), i)?
+    }
+    n
+}
+
+pub fn port(line: str) -> u64 fails { BadDigit } {
+    number(line[5..])?
+}
+=== a_tests.blood
+namespace conf
+
+test "reads a port" {
+    assert port("port=8080")? == 8080
+    assert port("port=1900")? == 1900 //!FAIL
+}

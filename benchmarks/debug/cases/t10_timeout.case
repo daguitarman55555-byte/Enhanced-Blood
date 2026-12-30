@@ -1,0 +1,22 @@
+kind: timeout
+split: tune
+timeout: 2
+values: 12 | 18
+=== a.blood
+namespace gcd
+
+pub fn gcd(a: u64, b: u64) -> u64 {
+    let x = a
+    let y = b
+    while x != y { //!FAIL
+        if x > y { x -= y } else { y -= 0 } //!BUG //!FAIL
+    }
+    x
+}
+=== a_tests.blood
+namespace gcd
+
+test "common divisor" {
+    assert gcd(8, 8) == 8
+    assert gcd(12, 18) == 6
+}

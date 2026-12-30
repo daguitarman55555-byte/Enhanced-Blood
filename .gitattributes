@@ -1,0 +1,3 @@
+# Scripts and patches must keep LF on Windows too.
+* text=auto eol=lf
+*.patch -text

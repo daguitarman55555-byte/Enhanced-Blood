@@ -42,6 +42,7 @@ optimizer and back end were **not** read.
 | Upstream: `Latch.wait` and `Semaphore.acquire` ignore cancellation, so `with_timeout` hangs | Added `Latch.wait_cancel`, `Semaphore.acquire_cancel`. The old calls keep their meaning, so upstream's four skipped tests stay skipped |
 | Upstream: large-integer division, conversion to text and parsing took quadratic time | Recursive division, number-theoretic transform, divide and conquer |
 | Upstream: matrix products were a scalar triple loop | `blas.Fast`, `blas.FastPar` |
+| Patch 0005: `Semaphore.acquire_cancel` could answer `false` although a permit was released before the cancel (3% of forced races). Found by the independent review | One more attempt after a cancel; `Channel.recv` and `send` had the same gap upstream and got the same fix |
 | During development: modular remainder left a short dividend unreduced, so some reducible polynomials were called irreducible | Found by the independent oracle before any release; fixed |
 
 ## Compiler patches 0006 to 0008
@@ -56,6 +57,20 @@ Four agents wrote programs in Blood and recorded where the language got in the w
   bounds that ignored alternating signs; the fix has a regression test.
 - **0008.** Hints on mixed integer widths suggested `.to_u32()` on the wide side, which silently drops bits. They now widen the narrow
   side or name a checked conversion; 38 `to_*_checked` functions fail with `Overflow`. New lint `brace_name_literal`.
+
+## Compiler patches 0009 to 0011
+
+- **0009.** A failed test names its exact line, the compared values, the locals, the calls that led there and, when one small change
+  makes it pass, the suspect lines. Failures alike share one block. `blood --json` answers `{"ok":..,"diagnostics":[..]}` with one
+  object per problem; the work counters moved behind `--counters`. One run reports every missing failure type and one syntax error per
+  item. Twelve messages now name the fix. `.to_owned()` copies any cloneable value and slices have `contains`. Integers of
+  every width sort by counting or radix. `f64.ln` rounds to within 0.51 ulp instead of 1.02.
+- **0010.** The changes from [the independent review](CLAUDE_REVIEW_REPLY.md).
+- **0011.** Borrowed returns are explicit. A `-> str` function whose result borrows a parameter is refused, and so is a `view str` that
+  used to be copied without a word at the end of such a function. The message offers `-> view str` (no copy) first, then `.to_owned()`
+  (one copy). 17 functions of the compiler, apps and `pkg/regex` changed, 14 of them to lend; `std` needed none. Known gap: a closure
+  `|| -> str` that returns a slice of something it captured is still accepted. Also fixes a regression inside 0009, where the built-in
+  `.to_owned()` hid a type's own.
 
 Still refused: `r.1` on a tuple whose other item has no type yet, `let (a, b) = (0, 3)`, and `for p in all { if p < lo { lo = p } }`.
 
@@ -88,12 +103,9 @@ development libraries were installed:
   40 patched; under load 6 of 25 and 5 of 25. It compares process-wide descriptor counts while
   other threads run.
 
-**One unresolved intermittent failure.** In one clean-checkout run
-`std.sync.Channel<u64>: cancelled parked sender decrements full_wake_pending and relays room to sibling`
-failed (`channel_tests.blood:3565`, `0 != 2`: the sibling was not registered as parked). `std/sync/channel.blood`
-and its tests are unmodified. It did not recur on the patched tree in 30 runs of the same command, 25 runs of the suite
-and 120 single runs, half of them under load, nor on pristine upstream in 25 and 120. The test waits a bounded number of rounds for
-another task, so slow scheduling is a plausible cause, but it is not proven, and a patch effect is not excluded.
+**An intermittent failure, explained.** `std.sync.Channel<u64>: cancelled parked sender decrements full_wake_pending and relays
+room to sibling` failed once in a clean checkout (`channel_tests.blood:3565`, `0 != 2`). The test read the parked count again right after
+waking the sibling it counts. Looped, it fails every time; corrected, it passes 5,600 rounds. See [the reply](CLAUDE_REVIEW_REPLY.md).
 
 ## Not investigated further
 

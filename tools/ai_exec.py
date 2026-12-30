@@ -23,8 +23,14 @@ REPAIRS = {
 }
 
 def diagnostics(texts):
+    """One row per problem: from the text lines of the released compiler, or the objects of the patched one."""
     rows = []
     for t in texts:
+        if isinstance(t,dict):
+            row = {{"col":"column","fix":"hint"}.get(k,k):v for k,v in t.items()}
+            if t.get("code") in REPAIRS: row["repair"] = REPAIRS[t["code"]]
+            rows.append(row)
+            continue
         m = HEAD.match(t)
         row = {k:m[k] for k in ("stage","code","symbol","file")}|{"line":int(m["line"]),"column":int(m["col"]),"message":m["message"]} if m else {"message":t.split("\n",1)[0]}
         hint = re.search(r"^  hint: (.*)",t,re.M|re.S)
@@ -87,7 +93,11 @@ def execute(source, tests=None, run=False, args=(), wall=30, memory=2<<30, outpu
             st, data = compiler_json("test")
             report["tests"] = {k:data[k] for k in ("picked","executed","passed","failed","refused") if k in data}
             seen = [(c.get("name"),c.get("observation") or {},c.get("refusal")) for c in data.get("choices",[])]
-            bad = [{"test":n,"stop":o.get("stop"),"detail":str(refused or o.get("detail") or "")[:1000]} for n,o,refused in seen if refused or o.get("stop")!="Passed"]
+            told = {p.get("test") for p in data.get("problems",[])}
+            bad = [{"test":n,"stop":o.get("stop"),"detail":str(refused or o.get("detail") or "")[:1000]} for n,o,refused in seen if (refused or o.get("stop") not in ("Passed","Complete")) and n not in told]
+            # The patched compiler explains each failure once in `problems`, with its place and values.
+            bad += [{"stop":"Failed",**{k:v for k,v in p.items() if k!="message"},"detail":str(p.get("message") or p.get("code"))[:1000]} for p in data.get("problems",[])]
+            seen += [(p.get("test"),{},None) for p in data.get("problems",[])]
             bad += [{"test":r.get("name"),"stop":"Refused","detail":str(r.get("why"))[:1000]} for r in data.get("refusals",[])]
             if not seen and [r.get("why") for r in data.get("refusals",[])]==["no matching tests"]: st = "ok"
             elif st!="ok": report["failures"] = bad or diagnostics(data.get("diagnostics",[]))

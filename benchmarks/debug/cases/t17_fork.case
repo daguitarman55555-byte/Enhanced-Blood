@@ -1,0 +1,25 @@
+kind: forked task
+split: tune
+engines: vm
+values: 3 | 4
+=== a.blood
+namespace work
+
+pub fn cost(n: u64) -> u64 {
+    if n == 3 { return n - 4 } //!BUG //!FAIL
+    n * 2
+}
+
+pub fn total() -> u64 needs { std.tasks.Tasks } {
+    scope {
+        let a = fork { cost(2) }
+        let b = fork { cost(3) }
+        std.tasks.Task.join_ok(move a) + std.tasks.Task.join_ok(move b)
+    }
+}
+=== a_tests.blood
+namespace work
+
+test "adds two tasks" {
+    provide { std.tasks.Tasks.Deterministic } { assert total() == 10 }
+}

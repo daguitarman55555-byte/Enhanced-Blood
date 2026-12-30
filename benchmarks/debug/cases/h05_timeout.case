@@ -1,0 +1,23 @@
+kind: timeout
+split: held
+timeout: 2
+values: 24
+=== a.blood
+namespace search
+
+pub fn isqrt(n: u64) -> u64 {
+    let lo: u64 = 0
+    let hi: u64 = n + 1
+    while hi - lo > 1 { //!FAIL
+        let mid = lo + (hi - lo) / 2 //!FAIL
+        if mid * mid <= n { lo = mid } else { hi = mid + 1 } //!BUG //!FAIL
+    }
+    lo
+}
+=== a_tests.blood
+namespace search
+
+test "roots" {
+    assert isqrt(0) == 0
+    assert isqrt(24) == 4
+}

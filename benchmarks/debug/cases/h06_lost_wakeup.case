@@ -1,0 +1,32 @@
+kind: lost wake-up
+split: held
+timeout: 3
+engines: vm
+values: 
+=== a.blood
+namespace wake
+
+pub fn handoff() -> u64 needs { std.tasks.Tasks } {
+    let box: std.sync.Channel<u64> = std.sync.Channel.new(1)
+    let ready: std.sync.Channel<bool> = std.sync.Channel.new(1)
+    let got: u64 = 0
+    scope {
+        let giver = fork {
+            let _ = ready.recv() ?? false //!FAIL
+            let _ = box.try_send(7)
+        }
+        let v = box.recv() ?? 0 //!BUG //!FAIL
+        let _ = ready.try_send(true)
+        got = v
+        std.tasks.Task.join_ok(move giver)
+    }
+    std.sync.Channel.release(move box)
+    std.sync.Channel.release(move ready)
+    got
+}
+=== a_tests.blood
+namespace wake
+
+test "hands a value over" {
+    provide { std.tasks.Tasks.Deterministic } { assert handoff() == 7 }
+}
