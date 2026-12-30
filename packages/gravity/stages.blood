@@ -37,3 +37,41 @@ pub fn accumulate_stage(dst: u64, src: u64, factor: f64, w: StageWorkspace) -> S
     }
     w
 }
+
+// Build a stage after its preceding derivatives have been populated.
+pub fn build_dp_stage(b: [Body], k: u64, h: f64, w: StageWorkspace) -> StageWorkspace {
+    let w = reset_stage(b,k,move w)
+    if k == 1u64 {
+        w = accumulate_stage(1u64,0u64,h*(1.0/5.0),move w)
+    }
+    if k == 2u64 {
+        w = accumulate_stage(2u64,0u64,h*(3.0/40.0),move w)
+        w = accumulate_stage(2u64,1u64,h*(9.0/40.0),move w)
+    }
+    if k == 3u64 {
+        w = accumulate_stage(3u64,0u64,h*(44.0/45.0),move w)
+        w = accumulate_stage(3u64,1u64,h*(-56.0/15.0),move w)
+        w = accumulate_stage(3u64,2u64,h*(32.0/9.0),move w)
+    }
+    if k == 4u64 {
+        w = accumulate_stage(4u64,0u64,h*(19372.0/6561.0),move w)
+        w = accumulate_stage(4u64,1u64,h*(-25360.0/2187.0),move w)
+        w = accumulate_stage(4u64,2u64,h*(64448.0/6561.0),move w)
+        w = accumulate_stage(4u64,3u64,h*(-212.0/729.0),move w)
+    }
+    if k == 5u64 {
+        w = accumulate_stage(5u64,0u64,h*(9017.0/3168.0),move w)
+        w = accumulate_stage(5u64,1u64,h*(-355.0/33.0),move w)
+        w = accumulate_stage(5u64,2u64,h*(46732.0/5247.0),move w)
+        w = accumulate_stage(5u64,3u64,h*(49.0/176.0),move w)
+        w = accumulate_stage(5u64,4u64,h*(-5103.0/18656.0),move w)
+    }
+    if k == 6u64 {
+        w = accumulate_stage(6u64,0u64,h*(35.0/384.0),move w)
+        w = accumulate_stage(6u64,2u64,h*(500.0/1113.0),move w)
+        w = accumulate_stage(6u64,3u64,h*(125.0/192.0),move w)
+        w = accumulate_stage(6u64,4u64,h*(-2187.0/6784.0),move w)
+        w = accumulate_stage(6u64,5u64,h*(11.0/84.0),move w)
+    }
+    w
+}
