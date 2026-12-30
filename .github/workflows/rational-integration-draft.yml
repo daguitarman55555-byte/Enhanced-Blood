@@ -2,7 +2,7 @@ name: Validate native exact draft
 
 on:
   push:
-    branches: [draft/rational-integration-v006, draft/root-details-v007]
+    branches: [draft/rational-integration-v006, draft/root-details-v007, draft/hermite-opt-v008]
   workflow_dispatch:
 
 permissions:
@@ -15,7 +15,7 @@ concurrency:
 jobs:
   native-exact:
     runs-on: ubuntu-24.04
-    timeout-minutes: 20
+    timeout-minutes: 25
     env:
       BLOOD_JOBS: '1'
     steps:
@@ -57,3 +57,19 @@ jobs:
         run: |
           set -euo pipefail
           bash scripts/test-enhanced-toolchain.sh
+      - name: Compare Hermite integration against v0.0.8
+        if: github.ref == 'refs/heads/draft/hermite-opt-v008'
+        shell: bash
+        run: |
+          set -euo pipefail
+          scratch="$RUNNER_TEMP/hermite-baseline"
+          mkdir -p "$scratch/upstream/pkg"
+          git fetch --depth=1 origin c1a4c7738b4d11d2a00b65947f7d2e0e2e4aabec
+          git archive c1a4c7738b4d11d2a00b65947f7d2e0e2e4aabec packages/exact workspace.blood | tar -x -C "$scratch"
+          cp -a upstream/pkg/rational "$scratch/upstream/pkg/"
+          export BLOOD_STD_STORE="$(find "$PWD/build" -maxdepth 1 -type d -name 'enhanced-std.*' -print -quit)"
+          test -n "$BLOOD_STD_STORE"
+          (cd "$scratch" && blood build exact.main -o "$RUNNER_TEMP/hermite-baseline-exe")
+          echo 'HERMITE_BENCHMARK_JSON_START'
+          python3 benchmarks/compare_hermite.py "$RUNNER_TEMP/hermite-baseline-exe" "$PWD/build/exact" --runs 15
+          echo 'HERMITE_BENCHMARK_JSON_END'

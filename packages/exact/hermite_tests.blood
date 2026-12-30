@@ -33,3 +33,28 @@ test "Hermite simple logarithm and constant zero" {
     assert verify_rational_integral(z,zw)?
     assert poly_zero(zw.polynomial.view_of())
 }
+
+test "Hermite modular shift matrix matches direct polynomial division" {
+    let sf=symbolic("x^3-2*x+1")?
+    let tf=symbolic("2*x^2+x-7")?
+    for expr in ["x+1","x^4+x^2-3*x+2","(x^2+1)^8"] {
+        let vf=symbolic(expr)?
+        let v=vf.numerator.view_of()
+        let s=sf.numerator.view_of()
+        let t=tf.numerator.view_of()
+        let direct=hermite_direct_matrix(v,s,t)?
+        let recurrence=hermite_recurrence_matrix(v,s,t)?
+        assert direct.len()==recurrence.len()
+        for i in 0u64..direct.len() { assert direct[i]==recurrence[i] }
+    }
+}
+
+test "Hermite verifier rejects wrong multiplicity split" {
+    let f=symbolic("1/(x-1)^2")?
+    let w=integrate_symbolic_rational(f)?
+    assert verify_rational_integral(f,w)?
+    w.rational_numerator=hermite_zero()
+    w.rational_denominator=hermite_one()
+    w.squarefree_denominator=f.denominator.clone()
+    assert !verify_rational_integral(f,w)?
+}

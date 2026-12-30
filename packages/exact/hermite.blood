@@ -27,11 +27,28 @@ priv fn hermite_operator(u: [rational.Rational],s: [rational.Rational],t: [ratio
     poly_combine(first.view_of(),second.view_of(),true)?
 }
 
-/// Solve S*U'-T*U = R mod V, with deg U < deg V.
-priv fn hermite_modular_solve(r: [rational.Rational],v: [rational.Rational],s: [rational.Rational],t: [rational.Rational]) -> Vec<rational.Rational> fails { EvalError,std.DivByZero } {
-    if v.len()==1u64 { return hermite_zero() }
+/// Multiply a proper residue by x modulo a monic polynomial in O(deg V)
+/// rational operations; no polynomial division or leading-coefficient division.
+priv fn hermite_shift_mod(p: [rational.Rational],v: [rational.Rational]) -> Vec<rational.Rational> fails { EvalError } {
+    if v.len()<2u64 || p.len()==0u64 || p.len()>=v.len() || !v[v.len()-1u64].is_one() { fail EvalError.Certificate {} }
     let k=v.len()-1u64
-    if k>16u64 { fail EvalError.Limit {} }
+    let high=if p.len()==k { p[k-1u64].clone() } else { rational.Rational.zero() }
+    let out=Vec.filled<rational.Rational>(k,rational.Rational.zero())
+    for i in 0u64..k {
+        let prev=if i>0u64 && i<=p.len() { p[i-1u64].clone() } else { rational.Rational.zero() }
+        if !high.is_zero() && !v[i].is_zero() {
+            let term=bounded(move high.mul(v[i]))?
+            out[i]=bounded(move prev.sub(term))?
+        } else { out[i]=move prev }
+    }
+    trim_poly(mut out)
+    out
+}
+
+/// Baseline construction is retained as a bounded fallback and independent
+/// cross-check of the recurrence in native tests.
+priv fn hermite_direct_matrix(v: [rational.Rational],s: [rational.Rational],t: [rational.Rational]) -> Vec<rational.Rational> fails { EvalError,std.DivByZero } {
+    let k=v.len()-1u64
     let width=k+1u64
     let matrix=Vec.filled<rational.Rational>(k*width,rational.Rational.zero())
     for j in 0u64..k {
@@ -40,6 +57,52 @@ priv fn hermite_modular_solve(r: [rational.Rational],v: [rational.Rational],s: [
         let col=hermite_operator(basis.view_of(),s,t)?
         let reduced=polynomial_divide(col.view_of(),v)?
         for i in 0u64..reduced.remainder.len() { matrix[i*width+j]=reduced.remainder[i].clone() }
+    }
+    matrix
+}
+
+/// Column j = j*(x^(j-1)S mod V) - (x^j T mod V). Reuse residues
+/// across columns, avoiding repeated polynomial division.
+priv fn hermite_recurrence_matrix(v: [rational.Rational],s: [rational.Rational],t: [rational.Rational]) -> Vec<rational.Rational> fails { EvalError,std.DivByZero } {
+    let k=v.len()-1u64
+    let width=k+1u64
+    let matrix=Vec.filled<rational.Rational>(k*width,rational.Rational.zero())
+    let ar=polynomial_divide(s,v)?
+    let br=polynomial_divide(t,v)?
+    let a=move ar.remainder
+    let b=move br.remainder
+    for j in 0u64..k {
+        let col=if j==0u64 {
+            let negative=b.clone()
+            for i in 0u64..negative.len() { negative[i]=negative[i].neg() }
+            move negative
+        } else {
+            let scaled=a.clone()
+            for i in 0u64..scaled.len() { scaled[i]=bounded(move scaled[i].mul_i64(j.to_i64()))? }
+            poly_combine(scaled.view_of(),b.view_of(),true)?
+        }
+        for i in 0u64..col.len() { matrix[i*width+j]=col[i].clone() }
+        if j+1u64<k {
+            if j>0u64 { a=hermite_shift_mod(a.view_of(),v)? }
+            b=hermite_shift_mod(b.view_of(),v)?
+        }
+    }
+    matrix
+}
+
+/// Solve S*U'-T*U = R mod V, with deg U < deg V.
+priv fn hermite_modular_solve(r: [rational.Rational],v: [rational.Rational],s: [rational.Rational],t: [rational.Rational]) -> Vec<rational.Rational> fails { EvalError,std.DivByZero } {
+    if v.len()==1u64 { return hermite_zero() }
+    let k=v.len()-1u64
+    if k>16u64 { fail EvalError.Limit {} }
+    let width=k+1u64
+    let matrix=hermite_recurrence_matrix(v,s,t) catch {
+        EvalError.Limit {} => hermite_direct_matrix(v,s,t)?,
+        EvalError.Syntax {at} => { fail EvalError.Syntax {at} },
+        EvalError.NonIntegerExponent {} => { fail EvalError.NonIntegerExponent {} },
+        EvalError.Unsupported {} => { fail EvalError.Unsupported {} },
+        EvalError.Certificate {} => { fail EvalError.Certificate {} },
+        std.DivByZero {} => { fail std.DivByZero {} },
     }
     let rhs=polynomial_divide(r,v)?
     for i in 0u64..rhs.remainder.len() { matrix[i*width+k]=rhs.remainder[i].clone() }
@@ -115,9 +178,13 @@ pub fn verify_rational_integral(f: Symbolic,w: RationalIntegral) -> bool fails {
     }
     let vs=poly_mul(v.view_of(),s.view_of())?
     if !poly_equal(vs.view_of(),d.view_of()) { return false }
+    // Since D=V*S, V is gcd(D,D') iff D'/V is a polynomial and
+    // gcd(S,D'/V)=1. This verifies on lower-degree cofactors.
     let dd=differentiate(d.view_of(),1u64)?
-    let gcd=polynomial_gcd(d.view_of(),dd.view_of())?
-    if !verify_polynomial_gcd(d.view_of(),dd.view_of(),gcd)? || !poly_equal(gcd.gcd.view_of(),v.view_of()) { return false }
+    let divided=polynomial_divide(dd.view_of(),v.view_of())?
+    if !poly_zero(divided.remainder.view_of()) { return false }
+    let gcd=polynomial_gcd(s.view_of(),divided.quotient.view_of())?
+    if !verify_polynomial_gcd(s.view_of(),divided.quotient.view_of(),gcd)? || gcd.gcd.len()!=1u64 || !gcd.gcd[0].is_one() { return false }
     let ds=differentiate(s.view_of(),1u64)?
     let sf=polynomial_gcd(s.view_of(),ds.view_of())?
     if !verify_polynomial_gcd(s.view_of(),ds.view_of(),sf)? || sf.gcd.len()!=1u64 || !sf.gcd[0].is_one() { return false }
