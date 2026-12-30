@@ -1,11 +1,12 @@
 # Handoff
 
+- This work started from v0.0.5 while main advanced to v0.0.9; both are merged here, and nothing from either side was dropped. The general expression engine is packages/exact/expressions.blood; symbolic.blood remains the rational-function engine from main.
 - Previous claims were reproduced. The compiler now rebuilds itself in three byte-identical stages.
 - New exact mathematics, faster large integers, fast matrix products, cancellable waits, and AI tools were added and tested against independent oracles.
 - Of the 50 objectives, 12 are done within stated limits, 24 are partial and 14 are not started. No compiler source was changed.
 - The tree has 4.8 million lines. Only this repository's own code and a few upstream files were read; the rest was linted, checked or tested. See the ledger.
 
-Start `4193fdbe193ed3b5c27a8056d0fc626feb9c8ff9`, code `6b20f50047e0104df4beeff5d3f1b5af4d8b5b96`; the handoff itself is the next commit on `audit/independent-v0.0.6`. Nothing was pushed.
+Start `4193fdbe193ed3b5c27a8056d0fc626feb9c8ff9`, merged with main `bf7bb162412127f968432471c6154cdda1386b95`, code `c78fc4fc7947c356b04496b9b741c5244c461fda`; the handoff itself is the next commit on `audit/independent-v0.0.6`.
 The same content for programs: `GPT_HANDOFF.json`.
 
 ## Reproduce
@@ -19,7 +20,7 @@ bash scripts/benchmark-kernels.sh
 python3 scripts/audit-ledger.py summary
 ```
 
-Results: 24 exact and 357 upstream native tests, 15 external suites, all pass. Full suites: std 5585 run, 6 failed with Clang 18; the 3 needing headers pass with Clang 23; pkg 13884 run, 95 failed and 191 refused with Clang 18; the UI, crypto and QUIC groups behind them pass with Clang 23 and its libraries; compiler 19094 run with Clang 23, 44 failed; none is caused by the patches (docs/AUDIT_006.md).
+Results: 35 exact and 357 upstream native tests and 19 external suites, all pass after the merge. Full suites: std 5585 run, 6 failed with Clang 18; the 3 needing headers pass with Clang 23; pkg 13884 run, 95 failed and 191 refused with Clang 18; the UI, crypto and QUIC groups behind them pass with Clang 23 and its libraries; compiler 19094 run with Clang 23, 44 failed; none is caused by the patches (docs/AUDIT_010.md).
 Self-build commands and hashes are in [docs/VALIDATION.md](docs/VALIDATION.md).
 
 ## Unresolved
@@ -72,7 +73,7 @@ Self-build commands and hashes are in [docs/VALIDATION.md](docs/VALIDATION.md).
 | 25 | Canonical expression trees | **done** | Hash-consed arena |  |
 | 26 | Assumptions and domains | **partial** | Conditions are tracked and reported | User-supplied assumptions are not accepted |
 | 27 | Symbolic differentiation | **done** | Checked against high-precision differences | Functions limited to sin, cos, exp, ln, sqrt |
-| 28 | Symbolic integration | **partial** | Table, linear substitution, parts; each result verified | No Risch or rational-function integration |
+| 28 | Symbolic integration | **partial** | All rational functions (Hermite, RootSum logarithms, from main); table, linear substitution and parts; each result verified | No Risch algorithm; `integrate` does not yet hand rational functions to `symbolic-integrate` |
 | 29 | Vector calculus | **done** | Gradient, divergence, curl, Jacobian, Hessian | Cartesian coordinates only |
 | 30 | Limits, series, convergence | **partial** | Limits of rational functions; Taylor coefficients | No convergence tests or general limits |
 | 31 | Exact linear algebra | **partial** | Systems, determinant, inverse, charpoly, isolated real eigenvalues | No eigenvectors |
@@ -155,30 +156,32 @@ Source goes through lexer, parser, resolver, type and ownership checks, IR and L
 | upstream/site | 121 | 62,720 | 0 | 0 | 0 | 0 | 0 |
 | upstream/bench | 135 | 41,677 | 0 | 88 | 88 | 0 | 0 |
 | upstream/.github | 46 | 14,568 | 0 | 0 | 0 | 0 | 0 |
-| packages/exact | 22 | 3,875 | 0 | 0 | 0 | 0 | 0 |
+| packages/exact | 28 | 4,719 | 0 | 0 | 0 | 0 | 0 |
 | upstream/skills | 21 | 2,938 | 0 | 0 | 0 | 0 | 0 |
 | upstream/editors | 12 | 2,930 | 0 | 0 | 0 | 0 | 0 |
 | upstream/docs | 55 | 2,898 | 0 | 0 | 0 | 0 | 0 |
 | upstream/examples | 35 | 2,456 | 0 | 0 | 24 | 0 | 0 |
 | patches | 5 | 2,309 | 0 | 0 | 0 | 0 | 0 |
+| tests | 22 | 1,506 | 0 | 0 | 0 | 0 | 0 |
+| docs | 32 | 1,381 | 0 | 0 | 0 | 0 | 1 |
 | upstream | 10 | 1,368 | 0 | 0 | 0 | 0 | 0 |
 | upstream/releases | 10 | 1,303 | 0 | 0 | 0 | 0 | 0 |
-| (root) | 4 | 1,279 | 0 | 0 | 0 | 0 | 0 |
-| tests | 17 | 1,139 | 0 | 0 | 0 | 0 | 0 |
-| docs | 15 | 741 | 0 | 0 | 0 | 0 | 0 |
+| (root) | 4 | 1,279 | 0 | 0 | 0 | 0 | 2 |
+| benchmarks | 42 | 846 | 0 | 0 | 0 | 0 | 0 |
 | tools | 5 | 639 | 0 | 0 | 0 | 0 | 0 |
-| benchmarks | 39 | 458 | 0 | 0 | 0 | 0 | 0 |
-| scripts | 12 | 441 | 0 | 0 | 0 | 0 | 0 |
-| .github | 1 | 23 | 0 | 0 | 0 | 0 | 0 |
-| **Total** | 7209 | 4,840,532 | 1 | 6345 | 6369 | 5572 | 0 |
+| scripts | 14 | 564 | 0 | 0 | 0 | 0 | 0 |
+| .github | 2 | 98 | 0 | 0 | 0 | 0 | 0 |
+| **Total** | 7243 | 4,842,969 | 1 | 6345 | 6369 | 5572 | 3 |
 
 ## Changed files
 
-Upstream changes live only in `patches/`. Patch 0005 touches: `docs/guide/concurrency.md`, `pkg/blas/README.md`, `pkg/blas/fast.blood`, `pkg/blas/fast_tests.blood`, `pkg/blas/package.blood`, `std/bigint.blood`, `std/bigint/arith.blood`, `std/bigint/large.blood`, `std/bigint_tests.blood`, `std/simd_gemm.blood`, `std/sync/latch.blood`, `std/sync/latch_tests.blood`, `std/sync/semaphore.blood`, `std/sync/semaphore_tests.blood`.
+Compared with main at v0.0.9. Upstream changes live only in `patches/`. Patch 0005 touches: `docs/guide/concurrency.md`, `pkg/blas/README.md`, `pkg/blas/fast.blood`, `pkg/blas/fast_tests.blood`, `pkg/blas/package.blood`, `std/bigint.blood`, `std/bigint/arith.blood`, `std/bigint/large.blood`, `std/bigint_tests.blood`, `std/simd_gemm.blood`, `std/sync/latch.blood`, `std/sync/latch_tests.blood`, `std/sync/semaphore.blood`, `std/sync/semaphore_tests.blood`.
 
 | File | Change | Purpose |
 |---|---|---|
 | `.github/workflows/test.yml` | added | Linux test workflow, never run |
+| `GPT_HANDOFF.json` | added | this handoff, machine-readable |
+| `GPT_HANDOFF.md` | added | this handoff |
 | `README.md` | modified | documentation |
 | `benchmarks/ai/borrow-push/solution.blood` | added | AI repair benchmark task |
 | `benchmarks/ai/borrow-push/start.blood` | added | AI repair benchmark task |
@@ -218,7 +221,7 @@ Upstream changes live only in `patches/`. Patch 0005 touches: `docs/guide/concur
 | `benchmarks/results/2026-12-29-bigint-kernels.txt` | added | raw benchmark data |
 | `benchmarks/results/2026-12-29-blas.csv` | added | raw benchmark data |
 | `docs/AI_TOOLS.md` | added | documentation |
-| `docs/AUDIT_006.md` | added | documentation |
+| `docs/AUDIT_010.md` | added | documentation |
 | `docs/BENCHMARKS.md` | modified | documentation |
 | `docs/EXACT_API.md` | modified | documentation |
 | `docs/ROADMAP.md` | modified | documentation |
@@ -229,17 +232,21 @@ Upstream changes live only in `patches/`. Patch 0005 touches: `docs/guide/concur
 | `packages/exact/enclose.blood` | added | outward-rounded enclosures |
 | `packages/exact/eval.blood` | modified | trivial powers no longer hit the exponent limit |
 | `packages/exact/eval_tests.blood` | modified | regression tests |
+| `packages/exact/expressions.blood` | added | expression arena, simplify, differentiate, integrate, series |
 | `packages/exact/factor.blood` | added | factorization over Q |
+| `packages/exact/hermite.blood` | modified | adapted for the merge |
 | `packages/exact/main.blood` | modified | new commands, --batch, WebAssembly input |
 | `packages/exact/matrix.blood` | added | determinant, charpoly, inverse |
 | `packages/exact/poly_algebra.blood` | modified | primitive remainder chains, faster GCD |
 | `packages/exact/quadratic.blood` | modified | verifier rejects missing rational roots |
 | `packages/exact/real_roots.blood` | modified | faster real-root isolation, multiplicities |
+| `packages/exact/root_details.blood` | modified | adapted for the merge |
 | `packages/exact/squarefree.blood` | added | Yun square-free factorization with witness |
-| `packages/exact/symbolic.blood` | added | expression arena, simplify, differentiate, integrate, series |
+| `packages/exact/symbolic.blood` | modified | adapted for the merge |
 | `packages/exact/symbolic_commands.blood` | added | symbolic, matrix and limit commands |
-| `packages/exact/v6_tests.blood` | added | native tests for v0.0.6 |
-| `patches/0005-large-integers-matrix-kernels-cancellable-waits.patch` | added | all upstream changes of v0.0.6 |
+| `packages/exact/symbolic_tests.blood` | modified | adapted for the merge |
+| `packages/exact/v6_tests.blood` | added | native tests for v0.0.10 |
+| `patches/0005-large-integers-matrix-kernels-cancellable-waits.patch` | added | all upstream changes of v0.0.10 |
 | `scripts/apply-patches.sh` | modified | idempotent patch application |
 | `scripts/audit-ledger.py` | added | resumable audit ledger |
 | `scripts/benchmark-kernels.sh` | added | integer and matrix benchmarks |
@@ -253,9 +260,9 @@ Upstream changes live only in `patches/`. Patch 0005 touches: `docs/guide/concur
 | `tests/bigint_large_differential.py` | added | test suite or oracle |
 | `tests/bigint_probe.blood` | added | test suite or oracle |
 | `tests/code_map_contract.py` | modified | test suite or oracle |
+| `tests/expression_oracle.py` | added | test suite or oracle |
 | `tests/real_root_certificates.py` | modified | test suite or oracle |
 | `tests/square_free_inequality.py` | added | test suite or oracle |
-| `tests/symbolic_oracle.py` | added | test suite or oracle |
 | `tests/wasm_parity.mjs` | added | test suite or oracle |
 | `tools/ai_bench.py` | added | repair benchmark grader |
 | `tools/ai_exec.py` | added | bounded execution with diagnostics |

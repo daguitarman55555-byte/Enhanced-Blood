@@ -1,7 +1,8 @@
 {
  "schema": "enhanced-blood-handoff/1",
- "date": "2026-12-29",
+ "date": "2026-12-30",
  "summary": [
+  "This work started from v0.0.5 while main advanced to v0.0.9; both are merged here, and nothing from either side was dropped. The general expression engine is packages/exact/expressions.blood; symbolic.blood remains the rational-function engine from main.",
   "Previous claims were reproduced. The compiler now rebuilds itself in three byte-identical stages.",
   "New exact mathematics, faster large integers, fast matrix products, cancellable waits, and AI tools were added and tested against independent oracles.",
   "Of the 50 objectives, 12 are done within stated limits, 24 are partial and 14 are not started. No compiler source was changed.",
@@ -9,11 +10,11 @@
  ],
  "commits": {
   "start": "4193fdbe193ed3b5c27a8056d0fc626feb9c8ff9",
-  "code": "6b20f50047e0104df4beeff5d3f1b5af4d8b5b96",
+  "merged_main": "bf7bb162412127f968432471c6154cdda1386b95",
+  "code": "c78fc4fc7947c356b04496b9b741c5244c461fda",
   "end": "the commit that adds this file (`git log -1 -- GPT_HANDOFF.json`)",
   "upstream_pin": "5e39bf1df33b6f948a10ad29dc8060682bf0233d",
-  "branch": "audit/independent-v0.0.6",
-  "pushed": false
+  "branch": "audit/independent-v0.0.6"
  },
  "objective_counts": {
   "done": 12,
@@ -214,8 +215,8 @@
    "id": 28,
    "name": "Symbolic integration",
    "status": "partial",
-   "evidence": "Table, linear substitution, parts; each result verified",
-   "remaining": "No Risch or rational-function integration"
+   "evidence": "All rational functions (Hermite, RootSum logarithms, from main); table, linear substitution and parts; each result verified",
+   "remaining": "No Risch algorithm; `integrate` does not yet hand rational functions to `symbolic-integrate`"
   },
   {
    "id": 29,
@@ -372,7 +373,7 @@
    "remaining": "Never run; no signing or publishing; needs the owner's decision and a licence"
   }
  ],
- "defects": "docs/AUDIT_006.md, section 'Defects found'",
+ "defects": "docs/AUDIT_010.md, section 'Defects found'",
  "unresolved": [
   "std.sync.Channel 'cancelled parked sender' test failed once in a clean checkout and did not recur; cause unknown",
   "With Clang 23, 7 compiler tests still fail on the patched tree, all of which also fail on pristine upstream: time limits, and tests that inspect the Clang binary, which is behind a launcher script here",
@@ -423,10 +424,10 @@
   }
  },
  "tests": {
-  "clean_clone": "24 exact and 357 upstream native tests, 15 external suites, all pass",
+  "clean_clone": "35 exact and 357 upstream native tests and 19 external suites, all pass after the merge",
   "std": "5585 run, 6 failed with Clang 18; the 3 needing headers pass with Clang 23",
   "pkg": "13884 run, 95 failed and 191 refused with Clang 18; the UI, crypto and QUIC groups behind them pass with Clang 23 and its libraries",
-  "compiler": "19094 run with Clang 23, 44 failed; none is caused by the patches (docs/AUDIT_006.md)",
+  "compiler": "19094 run with Clang 23, 44 failed; none is caused by the patches (docs/AUDIT_010.md)",
   "lint": "std 0/7/693, compiler 0/336/18938, pkg 0/127/883, apps 0/20/1189, tools 0/0/0, bench 0/1/5 (errors/warnings/advice)",
   "commands": [
    "git submodule update --init upstream",
@@ -462,6 +463,16 @@
    "path": ".github/workflows/test.yml",
    "change": "added",
    "purpose": "Linux test workflow, never run"
+  },
+  {
+   "path": "GPT_HANDOFF.json",
+   "change": "added",
+   "purpose": "this handoff, machine-readable"
+  },
+  {
+   "path": "GPT_HANDOFF.md",
+   "change": "added",
+   "purpose": "this handoff"
   },
   {
    "path": "README.md",
@@ -659,7 +670,7 @@
    "purpose": "documentation"
   },
   {
-   "path": "docs/AUDIT_006.md",
+   "path": "docs/AUDIT_010.md",
    "change": "added",
    "purpose": "documentation"
   },
@@ -714,9 +725,19 @@
    "purpose": "regression tests"
   },
   {
+   "path": "packages/exact/expressions.blood",
+   "change": "added",
+   "purpose": "expression arena, simplify, differentiate, integrate, series"
+  },
+  {
    "path": "packages/exact/factor.blood",
    "change": "added",
    "purpose": "factorization over Q"
+  },
+  {
+   "path": "packages/exact/hermite.blood",
+   "change": "modified",
+   "purpose": "adapted for the merge"
   },
   {
    "path": "packages/exact/main.blood",
@@ -744,14 +765,19 @@
    "purpose": "faster real-root isolation, multiplicities"
   },
   {
+   "path": "packages/exact/root_details.blood",
+   "change": "modified",
+   "purpose": "adapted for the merge"
+  },
+  {
    "path": "packages/exact/squarefree.blood",
    "change": "added",
    "purpose": "Yun square-free factorization with witness"
   },
   {
    "path": "packages/exact/symbolic.blood",
-   "change": "added",
-   "purpose": "expression arena, simplify, differentiate, integrate, series"
+   "change": "modified",
+   "purpose": "adapted for the merge"
   },
   {
    "path": "packages/exact/symbolic_commands.blood",
@@ -759,14 +785,19 @@
    "purpose": "symbolic, matrix and limit commands"
   },
   {
+   "path": "packages/exact/symbolic_tests.blood",
+   "change": "modified",
+   "purpose": "adapted for the merge"
+  },
+  {
    "path": "packages/exact/v6_tests.blood",
    "change": "added",
-   "purpose": "native tests for v0.0.6"
+   "purpose": "native tests for v0.0.10"
   },
   {
    "path": "patches/0005-large-integers-matrix-kernels-cancellable-waits.patch",
    "change": "added",
-   "purpose": "all upstream changes of v0.0.6"
+   "purpose": "all upstream changes of v0.0.10"
   },
   {
    "path": "scripts/apply-patches.sh",
@@ -834,17 +865,17 @@
    "purpose": "test suite or oracle"
   },
   {
+   "path": "tests/expression_oracle.py",
+   "change": "added",
+   "purpose": "test suite or oracle"
+  },
+  {
    "path": "tests/real_root_certificates.py",
    "change": "modified",
    "purpose": "test suite or oracle"
   },
   {
    "path": "tests/square_free_inequality.py",
-   "change": "added",
-   "purpose": "test suite or oracle"
-  },
-  {
-   "path": "tests/symbolic_oracle.py",
    "change": "added",
    "purpose": "test suite or oracle"
   },
