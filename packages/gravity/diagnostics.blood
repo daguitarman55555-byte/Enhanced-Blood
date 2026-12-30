@@ -1,9 +1,9 @@
 namespace gravity
 
 pub struct GravityDiagnostics {
-    pub energy_per_g: f64,
-    pub momentum_per_g: math.DVec3,
-    pub angular_momentum_per_g: math.DVec3,
+    pub g_energy: f64,
+    pub g_momentum: math.DVec3,
+    pub g_angular_momentum: math.DVec3,
     pub max_v_over_c: f64,
     pub max_compactness: f64,
     pub finite: bool,
@@ -36,5 +36,5 @@ pub fn gravity_diagnostics(b: [Body]) -> GravityDiagnostics {
         compactness = std.f64.max(compactness,potential/(C*C))
     }
     finite = finite && std.f64.is_finite(energy) && std.f64.is_finite(momentum.length_sq()) && std.f64.is_finite(angular.length_sq())
-    GravityDiagnostics { energy_per_g:energy,momentum_per_g:momentum,angular_momentum_per_g:angular,max_v_over_c:speed,max_compactness:compactness,finite }
+    GravityDiagnostics { g_energy:energy,g_momentum:momentum,g_angular_momentum:angular,max_v_over_c:speed,max_compactness:compactness,finite }
 }
