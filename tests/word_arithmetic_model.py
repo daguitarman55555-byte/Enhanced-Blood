@@ -57,3 +57,27 @@ for a,e,m in [(a,e,m) for a in (0,1,MASK-1,MASK) for e in (0,1,2,63,MASK) for m 
  assert pow_mod(a,e,m)==pow(a,e,m),(a,e,m)
  W+=1
 print(f'PASS: {N} NTT field arithmetic, {D} reciprocal division, {W} modular exponentiation model checks')
+
+# Full factorization of P-1 and Lucas criterion certify P prime with generator 7.
+import math
+factors=[2,3,5,17,257,65537]
+assert P-1==2**32*math.prod(factors[1:])
+assert all(all(q%d for d in range(2,math.isqrt(q)+1)) for q in factors)
+assert pow(7,P-1,P)==1
+assert all(math.gcd(pow(7,(P-1)//q,P)-1,P)==1 for q in factors)
+# The conservative fallback width 8 satisfies the coefficient bound even at
+# MAX_LIMBS = 2^23. Every higher width is selected only after the same inequality.
+# Therefore every convolution sum is <2^63<P and the running carry fits u64.
+MAX=8_388_608
+assert 2*8+(MAX*64//8+1).bit_length()<=63
+# Worst-case transform length at fallback width is below the available 2^32 roots.
+need=2*((MAX*64+7)//8)
+assert 1<<(need-1).bit_length()<=1<<32
+for l in (1,1300,8192,100000,MAX):
+ b=28
+ while b>8 and 2*b+(l*64//b+1).bit_length()>63:b-=1
+ terms=l*64//b+1
+ assert terms*((1<<b)-1)**2<1<<63
+ n=1<<(2*((l*64+b-1)//b)-1).bit_length()
+ assert n<=1<<32
+print('PASS: prime and generator certificate, NTT coefficient and transform-length bounds')

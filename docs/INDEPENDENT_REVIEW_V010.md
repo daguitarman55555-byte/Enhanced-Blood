@@ -28,3 +28,7 @@ The combined symbolic solver was three-way merged; its new oracle was corrected 
 3. Public div_rem_by documents divisor, reciprocal and hi<d constraints but lacks an explicit contract at its signature. Verify invalid input behavior or expose a checked entry point without penalizing the proven internal hot path.
 4. Compiler fixture tests should include execution and value checks for newly accepted tuple/catch/loop programs, not only acceptance. Ensure all changed compiler tests (generic_tests, loop_init_infer_tests, why_summary_tests, traits_concrete_tests, bare_interp_tests, fixable_tests, lint_tests, parse_expr_tests) run from stage three, and preserve old rejection cases where applicable.
 5. Full-tree failure attribution must be rerun with matching compiler/library dependencies and environment controls; do not equate completed lint with no warnings or a source audit.
+
+## NTT mathematical bounds (independent)
+
+Verified the complete factorization of P-1 for P=2^64-2^32+1, primality by the Lucas full-factorization criterion, and that 7 generates its multiplicative group. At the pinned MAX_LIMBS=2^23, even the conservative fallback coefficient width 8 satisfies 2*b+bit_length(64*MAX_LIMBS/b+1)<=63, so the chosen width guarantees no modular aliasing of integer convolution coefficients. At any permitted length, the transform size is <=2^32. The supplementary Python check is in the word model. These are mathematical checks of the modulus and sizing logic, not native multiplication test results.
