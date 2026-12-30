@@ -1,0 +1,141 @@
+namespace exact
+
+/// Each monic square-free factor contributes roots of one multiplicity.
+pub struct MultiplicityFactor {
+    pub factor: Vec<rational.Rational>,
+    pub multiplicity: u64,
+}
+
+pub struct DetailedRealRoots {
+    pub roots: RealRootCertificate,
+    pub leading: rational.Rational,
+    pub factors: Vec<MultiplicityFactor>,
+    pub multiplicities: Vec<u64>,
+    pub precision_bits: u64,
+}
+
+priv fn root_tolerance(bits: u64) -> rational.Rational fails { EvalError,std.DivByZero } {
+    if bits>256u64 { fail EvalError.Limit {} }
+    let tol=rational.Rational.one()
+    for _ in 0u64..bits { tol=bounded(move tol.div_i64(2)?)? }
+    tol
+}
+
+/// Yun square-free decomposition over Q, keeping the leading coefficient.
+priv fn multiplicity_factors(p: [rational.Rational]) -> Vec<MultiplicityFactor> fails { EvalError,std.DivByZero } {
+    let monic=poly_copy(p,65u64)?
+    if poly_zero(monic.view_of()) { fail std.DivByZero {} }
+    let out=Vec.with_capacity<MultiplicityFactor>(monic.len())
+    if monic.len()==1u64 { return out }
+    let lead=monic[monic.len()-1u64].clone()
+    for i in 0u64..monic.len() { monic[i]=bounded(move monic[i].div(lead)?)? }
+    let dp=differentiate(monic.view_of(),1u64)?
+    let initial=polynomial_gcd(monic.view_of(),dp.view_of())?
+    if !verify_polynomial_gcd(monic.view_of(),dp.view_of(),initial)? { fail EvalError.Certificate {} }
+    let g=move initial.gcd
+    let w=move initial.cofactor_a
+    let multiplicity=1u64
+    while w.len()>1u64 {
+        if multiplicity>64u64 { fail EvalError.Certificate {} }
+        let h=polynomial_gcd(w.view_of(),g.view_of())?
+        if !verify_polynomial_gcd(w.view_of(),g.view_of(),h)? { fail EvalError.Certificate {} }
+        if h.cofactor_a.len()>1u64 {
+            out.push(MultiplicityFactor {factor:move h.cofactor_a,multiplicity:multiplicity})
+        }
+        w=move h.gcd
+        g=move h.cofactor_b
+        multiplicity+=1u64
+    }
+    if g.len()!=1u64 || !g[0].is_one() { fail EvalError.Certificate {} }
+    out
+}
+
+/// Refine the existing disjoint half-open intervals without changing root identity.
+priv fn refine_intervals(mut roots: RealRootCertificate,bits: u64) fails { EvalError,std.DivByZero } {
+    let tolerance=root_tolerance(bits)?
+    let steps=0u64
+    for i in 0u64..roots.intervals.len() {
+        let lo=roots.intervals[i].lo.clone()
+        let hi=roots.intervals[i].hi.clone()
+        let vl=variations(roots.chain.view_of(),lo)?
+        let vh=variations(roots.chain.view_of(),hi)?
+        if vl<=vh || vl-vh!=1u64 { fail EvalError.Certificate {} }
+        while bounded(move hi.sub(lo))? > tolerance {
+            steps+=1u64
+            if steps>32768u64 { fail EvalError.Limit {} }
+            let mid=bounded(move bounded(move hi.add(lo))?.div_i64(2)?)?
+            let vm=variations(roots.chain.view_of(),mid)?
+            // A midpoint that is the root belongs to the left half (lo,mid].
+            if vm==vh { hi=move mid }
+            else if vm==vl { lo=move mid }
+            else { fail EvalError.Certificate {} }
+        }
+        roots.intervals[i]=RealRootInterval {lo:move lo,hi:move hi}
+    }
+}
+
+/// Determine which multiplicity factor owns each isolated root.
+priv fn root_multiplicity_labels(roots: RealRootCertificate,factors: [MultiplicityFactor]) -> Vec<u64> fails { EvalError,std.DivByZero } {
+    let result=Vec.filled<u64>(roots.intervals.len(),0u64)
+    for f in factors {
+        let chain=sturm_chain(f.factor.view_of())?
+        for i in 0u64..roots.intervals.len() {
+            let interval=roots.intervals[i]
+            let vl=variations(chain.view_of(),interval.lo)?
+            let vh=variations(chain.view_of(),interval.hi)?
+            if vl<vh || vl-vh>1u64 { fail EvalError.Certificate {} }
+            if vl>vh {
+                if result[i]!=0u64 { fail EvalError.Certificate {} }
+                result[i]=f.multiplicity
+            }
+        }
+    }
+    for m in result.view_of() { if m==0u64 { fail EvalError.Certificate {} } }
+    result
+}
+
+pub fn detailed_real_roots(p: [rational.Rational],bits: u64) -> DetailedRealRoots fails { EvalError,std.DivByZero } {
+    let coeffs=poly_copy(p,65u64)?
+    if poly_zero(coeffs.view_of()) { fail std.DivByZero {} }
+    let _tol=root_tolerance(bits)?
+    let roots=isolate_real_roots(coeffs.view_of())?
+    refine_intervals(mut roots,bits)?
+    let factors=multiplicity_factors(coeffs.view_of())?
+    let multiplicities=root_multiplicity_labels(roots,factors.view_of())?
+    DetailedRealRoots {roots:move roots,leading:coeffs[coeffs.len()-1u64].clone(),factors:move factors,multiplicities:move multiplicities,precision_bits:bits}
+}
+
+/// Verify root isolation and width, monic square-free coprime factors, complete
+/// polynomial reconstruction, and the multiplicity label of every interval.
+pub fn verify_detailed_real_roots(p: [rational.Rational],w: DetailedRealRoots,bits: u64) -> bool fails { EvalError,std.DivByZero } {
+    let coeffs=poly_copy(p,65u64)?
+    if poly_zero(coeffs.view_of()) || bits!=w.precision_bits || coeffs[coeffs.len()-1u64]!=w.leading { return false }
+    let tolerance=root_tolerance(bits)?
+    if !verify_real_roots(coeffs.view_of(),w.roots)? || w.factors.len()>64u64 || w.multiplicities.len()!=w.roots.intervals.len() { return false }
+    for interval in w.roots.intervals.view_of() {
+        if bounded(move interval.hi.sub(interval.lo))? > tolerance { return false }
+    }
+    let reconstructed=Vec.filled<rational.Rational>(1u64,w.leading.clone())
+    let squarefree=Vec.filled<rational.Rational>(1u64,rational.Rational.one())
+    let previous=0u64
+    for f in w.factors.view_of() {
+        let q=poly_copy(f.factor.view_of(),65u64)?
+        if q.len()<2u64 || !q[q.len()-1u64].is_one() || f.multiplicity<=previous || f.multiplicity>64u64 { return false }
+        previous=f.multiplicity
+        let dq=differentiate(q.view_of(),1u64)?
+        let squarecheck=polynomial_gcd(q.view_of(),dq.view_of())?
+        if !verify_polynomial_gcd(q.view_of(),dq.view_of(),squarecheck)? || squarecheck.gcd.len()!=1u64 || !squarecheck.gcd[0].is_one() { return false }
+        let common=polynomial_gcd(q.view_of(),squarefree.view_of())?
+        if !verify_polynomial_gcd(q.view_of(),squarefree.view_of(),common)? || common.gcd.len()!=1u64 || !common.gcd[0].is_one() { return false }
+        squarefree=poly_mul(squarefree.view_of(),q.view_of())?
+        if squarefree.len()>65u64 { return false }
+        for _ in 0u64..f.multiplicity {
+            reconstructed=poly_mul(reconstructed.view_of(),q.view_of())?
+            if reconstructed.len()>coeffs.len() { return false }
+        }
+    }
+    if !poly_equal(coeffs.view_of(),reconstructed.view_of()) { return false }
+    let labels=root_multiplicity_labels(w.roots,w.factors.view_of())?
+    for i in 0u64..labels.len() { if labels[i]!=w.multiplicities[i] { return false } }
+    true
+}

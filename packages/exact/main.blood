@@ -151,6 +151,29 @@ priv fn dispatch(args: [str], json: bool) -> str fails { EvalError, std.Malforme
         exclusions.push("]")
         return if json { "{\"status\":\"EXACT\",\"kind\":\"symbolic_rational\",\"numerator\":${n},\"denominator\":${d},\"excluded_polynomials\":${exclusions}}" } else { "EXACT numerator=${n} denominator=${d} excluded_polynomials=${exclusions}" }
     }
+    if args.len()>=3u64 && args[0]=="real-roots-details" {
+        let bits=small_nat(args[1])?
+        if bits>256u64 { fail EvalError.Limit {} }
+        let coeffs=parse_values(args,2u64,65u64)?
+        if poly_zero(coeffs.view_of()) {
+            return if json { "{\"status\":\"EXACT\",\"kind\":\"detailed_real_roots\",\"solution\":\"ALL_REAL\"}" } else { "EXACT all real numbers" }
+        }
+        let w=detailed_real_roots(coeffs.view_of(),bits)?
+        if !verify_detailed_real_roots(coeffs.view_of(),w,bits)? { fail EvalError.Certificate {} }
+        let lead=w.leading.to_str()
+        let labels=format_pivots(w.multiplicities.view_of())
+        let roots=format_real_root_result(w.roots,json)
+        let factors=std.text.with_capacity(64u64)
+        factors.push("[")
+        for i in 0u64..w.factors.len() {
+            if i!=0u64 { factors.push(",") }
+            let c=format_values(w.factors[i].factor.view_of(),json)
+            let m=w.factors[i].multiplicity
+            if json { factors.push("{\"multiplicity\":${m},\"coefficients\":${c}}") } else { factors.push("(${m}:${c})") }
+        }
+        factors.push("]")
+        return if json { "{\"status\":\"EXACT\",\"kind\":\"detailed_real_roots\",\"solution\":\"ISOLATED\",\"precision_bits\":${bits},\"leading\":\"${lead}\",\"multiplicities\":${labels},\"factors\":${factors},\"root_certificate\":${roots}}" } else { "EXACT precision_bits=${bits} multiplicities=${labels} factors=${factors} ${roots}" }
+    }
     if args.len()>=2u64 && args[0]=="real-roots" {
         let coeffs=parse_values(args,1u64,65u64)?
         if poly_zero(coeffs.view_of()) {
@@ -272,7 +295,7 @@ priv fn dispatch(args: [str], json: bool) -> str fails { EvalError, std.Malforme
         }
     }
     if json { return status("INVALID", "usage", true) }
-    "USAGE exact 'expression' | poly-diff order c0 c1 ... | poly-integrate order c0 c1 ... | poly-at x c0 c1 ... | poly-div countA a0 ... b0 ... | poly-gcd countA a0 ... b0 ... | rational-simplify countA a0 ... b0 ... | quadratic a b c | real-roots c0 c1 ... | symbolic expression | symbolic-integrate expression | symbolic-solve expression | symbolic-diff order expression | symbolic-at x expression | linear rows cols augmented-row-major"
+    "USAGE exact 'expression' | poly-diff order c0 c1 ... | poly-integrate order c0 c1 ... | poly-at x c0 c1 ... | poly-div countA a0 ... b0 ... | poly-gcd countA a0 ... b0 ... | rational-simplify countA a0 ... b0 ... | quadratic a b c | real-roots c0 c1 ... | real-roots-details bits c0 c1 ... | symbolic expression | symbolic-integrate expression | symbolic-solve expression | symbolic-diff order expression | symbolic-at x expression | linear rows cols augmented-row-major"
 }
 
 pub fn main() needs { std.sys.Stdio, std.sys.Env } fails { std.sys.IoError } {

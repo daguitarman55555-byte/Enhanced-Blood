@@ -1,0 +1,26 @@
+namespace exact
+
+test "real root details certify refinement and multiplicities" {
+    let f=symbolic("(x-1)^3*(x+2)^2")?
+    let p=f.numerator.view_of()
+    let w=detailed_real_roots(p,32u64)?
+    assert verify_detailed_real_roots(p,w,32u64)?
+    assert w.multiplicities.len()==2u64
+    assert w.multiplicities[0]==2u64 && w.multiplicities[1]==3u64
+    assert w.roots.intervals[0].lo<rational.Rational.from_i64(-2)
+    assert w.roots.intervals[0].hi>=rational.Rational.from_i64(-2)
+    assert bounded(move w.roots.intervals[1].hi.sub(w.roots.intervals[1].lo))?<=root_tolerance(32u64)?
+    w.multiplicities[0]=1u64
+    assert !verify_detailed_real_roots(p,w,32u64)?
+}
+test "real root details retain nonreal factors and constants" {
+    let f=symbolic("2*(x^2+1)^2")?
+    let w=detailed_real_roots(f.numerator.view_of(),8u64)?
+    assert verify_detailed_real_roots(f.numerator.view_of(),w,8u64)?
+    assert w.multiplicities.len()==0u64
+    assert w.factors.len()==1u64 && w.factors[0].multiplicity==2u64
+    let c=symbolic("-3")?
+    let z=detailed_real_roots(c.numerator.view_of(),8u64)?
+    assert verify_detailed_real_roots(c.numerator.view_of(),z,8u64)?
+    assert z.factors.len()==0u64
+}

@@ -1,15 +1,15 @@
-name: Validate rational integration draft
+name: Validate native exact draft
 
 on:
   push:
-    branches: [draft/rational-integration-v006]
+    branches: [draft/rational-integration-v006, draft/root-details-v007]
   workflow_dispatch:
 
 permissions:
   contents: read
 
 concurrency:
-  group: rational-integration-draft
+  group: native-exact-${{ github.ref }}
   cancel-in-progress: true
 
 jobs:
