@@ -1,0 +1,7 @@
+Package {
+    name: "gravity"
+    entry: "gravity.main"
+    deps: [Dep { name: "math", caps: [] }]
+    caps: [.Stdio]
+    test_caps: []
+}
