@@ -1,0 +1,35 @@
+namespace gravity
+
+pub struct NewtonianField {
+    pub a: Vec<math.DVec3>,
+    pub u: Vec<f64>,
+}
+
+// One square root per unordered pair, rather than separate directed
+// acceleration and potential passes. Requires noncoincident finite states.
+pub fn pairwise_field(b: [Body]) -> NewtonianField {
+    let a = Vec.filled<math.DVec3>(b.len(),math.DVec3.ZERO)
+    let u = Vec.filled<f64>(b.len(),0.0)
+    for i in 0u64..b.len() {
+        for j in (i+1u64)..b.len() {
+            let d = b[j].r.sub(b[i].r)
+            let q = d.length_sq()
+            let inv = 1.0/std.f64.sqrt(q)
+            let g = d.scale(inv/q)
+            a[i] = a[i].add(g.scale(b[j].mu))
+            a[j] = a[j].sub(g.scale(b[i].mu))
+            u[i] += b[j].mu*inv
+            u[j] += b[i].mu*inv
+        }
+    }
+    NewtonianField { a, u }
+}
+
+pub fn rhs_pairwise(b: [Body]) -> Vec<math.DVec3> {
+    let f = pairwise_field(b)
+    let out = Vec.with_capacity<math.DVec3>(b.len())
+    for i in 0u64..b.len() {
+        out.push(eih_acceleration(b,f.u.view_of(),f.a.view_of(),i))
+    }
+    out
+}
