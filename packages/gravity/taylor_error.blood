@@ -8,14 +8,14 @@ pub struct TaylorError {
 }
 
 // Difference between order p and p-2, not a certified remainder.
-pub fn taylor_error(w: NewtonTaylor, h: f64, atol_r: f64, atol_v: f64, rtol: f64) -> TaylorError {
+pub fn taylor_error_owned(w: NewtonTaylor, h: f64, atol_r: f64, atol_v: f64, rtol: f64) -> (NewtonTaylor,TaylorError) {
     let p = w.order
     let s = p+1u64
     let er = 0.0
     let ev = 0.0
     let ratio = 0.0
     let finite = p >= 2u64 && h != 0.0 && std.f64.is_finite(h) && atol_r > 0.0 && atol_v > 0.0 && rtol >= 0.0
-    if !finite { return TaylorError { position: er, velocity: ev, ratio, finite } }
+    if !finite { return (move w,TaylorError { position: er, velocity: ev, ratio, finite }) }
     for i in 0u64..(3u64*w.n) {
         let base = i*s
         let a = w.r[base+p]
@@ -36,7 +36,7 @@ pub fn taylor_error(w: NewtonTaylor, h: f64, atol_r: f64, atol_v: f64, rtol: f64
         ev = std.f64.max(ev,dv)
         ratio = std.f64.max(ratio,std.f64.max(rr,rv))
     }
-    TaylorError { position: er, velocity: ev, ratio, finite }
+    (move w,TaylorError { position: er, velocity: ev, ratio, finite })
 }
 
 // Evaluate position and its derivative at any normalized time in [0,1].
