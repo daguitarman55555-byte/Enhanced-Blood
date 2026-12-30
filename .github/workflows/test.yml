@@ -1,6 +1,10 @@
 # Runs the documented entry point on Linux. The compiler archive is pinned by hash.
 name: test
-on: [push, pull_request, workflow_dispatch]
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
 permissions:
   contents: read
 jobs:
@@ -16,8 +20,12 @@ jobs:
           SHA256: 48d8559540831112ae35d5699db990eec5176566eee8e3ac29505fd34e62c1e6
         run: |
           sudo apt-get update && sudo apt-get install -y clang lld
-          curl -fsSL -o blood.tar.gz "$BLOOD_URL"
+          curl -fsSL --retry 3 -o blood.tar.gz "$BLOOD_URL"
           echo "$SHA256  blood.tar.gz" | sha256sum -c
-          mkdir -p "$RUNNER_TEMP/blood" && tar -xzf blood.tar.gz -C "$RUNNER_TEMP/blood" --strip-components=1
-          rm blood.tar.gz; echo "$RUNNER_TEMP/blood" >> "$GITHUB_PATH"
+          mkdir -p "$RUNNER_TEMP/blood" && tar -xzf blood.tar.gz -C "$RUNNER_TEMP/blood"
+          rm blood.tar.gz
+          bin="$(find "$RUNNER_TEMP/blood" -type f -name blood -perm -u=x -print -quit)"
+          test -n "$bin"
+          dirname "$bin" >> "$GITHUB_PATH"
+      - run: blood --version && clang --version
       - run: bash scripts/test-enhanced-toolchain.sh
