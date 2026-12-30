@@ -1,85 +1,27 @@
-# v0.0.6 - independent audit
+# v0.0.6 — certified symbolic rational solving and wider inventory
 
-Start: `4193fdbe193ed3b5c27a8056d0fc626feb9c8ff9`. Upstream pin: Blood 0.0.26,
-`5e39bf1df33b6f948a10ad29dc8060682bf0233d`. Host: Ubuntu 24.04 under WSL 2, x86-64, Clang 18.1.3.
+Baseline: Enhanced Blood v0.0.5 commit 4193fdbe193ed3b5c27a8056d0fc626feb9c8ff9, Blood 0.0.26 source 5e39bf1df33b6f948a10ad29dc8060682bf0233d, Linux x86_64 LLVM/Clang/LLD 19.1.7.
 
-## Coverage, stated plainly
+## Correctness
 
-The workspace holds about 4.8 million lines in 7,200 files. Nobody has read them all. The ledger
-(`docs/audits/ledger.json`, `python3 scripts/audit-ledger.py summary`) records for each file what was
-done to exactly its current content:
+- Rebuilt the patched K2 standard-library store (388 sealed source files, including 0004).
+- Full native exact package: 18/18 tests passed, zero lint findings. Full external suite passed: 2,431 previous and 572 new independent symbolic algebra/calculus/domain/zero-set checks, **3,003 total**. Code map: 294 definitions, 1,284 valid edges. Audit resume and source inventory contracts passed.
+- Symbolic rational arithmetic with exact domain constraints, exact evaluation, differentiation through order 64 (including fallback for intermediate growth), exact distinct real equation roots on the original domain. All rational simplifications with nonconstant denominator and all GCD root filters are verified natively. Root certificates are independently verified; the expression parser's entire execution trace is not serialized. See EXACT_API.md for supported grammar and budgets.
+- Complete source inventory traversed 6,571 Blood files, 231,087,434 bytes, no missing files. Includes tracked upstream and tracked/unignored outer source. Token counts are approximate lexical search aids, not semantic findings, AST relations or profiler measurements. See audits/source-inventory-v6-summary.json and scripts/source-inventory.py to reproduce the full per-file hash/coverage report.
+- Compiler native lint: smaller-first checkpoint now 22/2384 selected files completed, 8 timed-out attempts (22 clean, no lint findings). The two previously audited map/query files are distinct, giving 24 historical compiler files. Rational package: 6/6 selected non-manifest files, zero findings. Historical lint coverage in inventory: 703 files (673 std, 24 compiler, 6 rational). Prior std report predates 0004, whose four affected files were separately checked in v0.0.5; this is not proof of current full semantic coverage.
 
-- **Read line by line:** `packages/exact`, all scripts, tools, tests and patches of this repository except
-  the code-map viewer page, the large-integer sources, `blas.Ref`, and the latch.
-- **Lint and type check completed, no human reading:** all of `std`, `compiler`, `pkg`, `apps`, `tools`, `bench`.
-- **Run by tests:** `std`, `pkg`, `compiler`.
+## Performance
 
-A clean lint or a passing test is not an audit of the algorithm inside. The compiler front end, IR,
-optimizer and back end were **not** read.
+The derivative recurrence avoids reducing a rational fraction between each derivative order; one final rational reduction is verified. It falls back to the previous stepwise strategy if the unreduced polynomial exceeds bounds.
 
-## Previous claims, checked again
+Paired CLI measurements (15 runs per build, same v0.0.4 store, same staged symbolic implementation and equivalent numerators/denominators) against the stepwise precursor:
+- 12th derivative of 1/(1+x²): 1.29x.
+- 16th derivative of (x+1)/(1+x²): 3.97x.
+- 16th derivative of 1/(2+x³): 4.39x.
+- 7th derivative of (x³-3x+1)/(x³+x+2): 2.18x.
 
-| Claim | Result |
-| --- | --- |
-| Patches 0001-0004 apply to the pin | confirmed |
-| 14 native and 2,431 external exact checks | confirmed |
-| Power-of-two speedups 8.8x, 47.9x, 481x | confirmed: 9.7x, 55.5x, 420x here |
-| Patched std store builds and passes | confirmed, now with 0004 and 0005 |
-| Compiler-wide lint | was incomplete; now complete: 0 errors, 336 warnings, 18,938 advice |
-| Self-hosted build | had never finished; now three stages, byte-identical |
+Separate smoke reproduction with fresh isolated builds and the rebuilt patched store (5 runs each) measured 1.58x, 4.51x, 5.84x and 2.98x respectively. Includes process startup and JSON serialization; these are localized workloads, not language-wide speedups. Raw samples: audits/symbolic-recurrence-v6.json and audits/symbolic-recurrence-v6-smoke.json. Reproduce with `bash scripts/benchmark-symbolic.sh --runs 15`.
 
-## Defects found
+## Remaining gates
 
-| Defect | Resolution |
-| --- | --- |
-| The quadratic verifier accepted an answer with its rational roots left out | Fixed; tampering test added |
-| Real-root isolation gave up (`RESOURCE_LIMIT`) on ordinary inputs, such as random degree 32 | Primitive remainder chains and integer sign tests; up to 39x faster |
-| `0` and `+-1` refused exponents above the limit although the answer is trivial | Fixed |
-| `linear` with a wrong number of entries reported a resource limit | Reports `INVALID` |
-| `scripts/apply-patches.sh` and `benchmark-pow.sh` silently moved an existing upstream checkout off local commits | They no longer touch an existing checkout. This happened during the audit; the commit was recovered |
-| `scripts/apply-patches.sh` failed when run twice once two patches touched the same lines | Rewritten; tested on fresh, partial, complete and foreign-edit checkouts |
-| The README said the compiler rebuild was unvalidated and called the scope 0.0.4 | Rewritten |
-| Upstream: `Latch.wait` and `Semaphore.acquire` ignore cancellation, so `with_timeout` hangs | Added `Latch.wait_cancel`, `Semaphore.acquire_cancel`. The old calls keep their meaning, so upstream's four skipped tests stay skipped |
-| Upstream: large-integer division, conversion to text and parsing took quadratic time | Recursive division, number-theoretic transform, divide and conquer |
-| Upstream: matrix products were a scalar triple loop | `blas.Fast`, `blas.FastPar` |
-| During development: modular remainder left a short dividend unreduced, so some reducible polynomials were called irreducible | Found by the independent oracle before any release; fixed |
-
-## Test failures that remain, and why
-
-The failing sets on the patched and the pristine tree were compared by name.
-
-| Suite | Run | Failed | Pristine upstream |
-| --- | --: | --: | --- |
-| `std` | 5,585 | 6 | the same causes; see below |
-| `pkg` | 13,884 (191 refused) | 95, all in `ui` | the same 95 |
-| `compiler` | 19,094 | 662 cases, 648 names | the same 648 |
-
-The table is from Clang 18 without extra libraries. The causes became clear once Clang 23.1.8 and the missing
-development libraries were installed:
-
-- `compiler`, all five patches, Clang 23: 19,094 run, 44 failed (43 names). 33 of the 43 were caused by `BLOOD_STD_STORE`
-  pointing at a custom store during that run. Rerun without it, 7 failed on the patched tree and 10 on pristine
-  upstream, and the 7 are among the 10. No failure is caused by the patches. Five of the ten exceed a 30 second limit;
-  the others inspect how the Clang binary or its headers are found, and Clang is behind a launcher script here.
-- `ui`: an earlier version of this report blamed a missing display. That was wrong: the tests need `clang-23`,
-  `pkg-config` and the Wayland, FreeType, HarfBuzz, Fontconfig and xkbcommon development files. With them the two test files
-  that still failed pass, 105 of 105.
-- The 191 refusals needed blst, secp256k1, OpenBLAS, OpenSSL 3.5 and ngtcp2 1.16 or later. With them `bls` and `kzg` pass
-  34 of 34, `quic` and `http/h3` 114 of 114, `tls` and `crypto` 584 of 584.
-- `std`: three needed libc headers and pass with them, two `CStr` tests time out under the WSL crash handler, and
-  `term_wake_open ... (b994)` is flaky. Repeated alone it failed 4 of 40 times on pristine upstream and 0 of
-  40 patched; under load 6 of 25 and 5 of 25. It compares process-wide descriptor counts while
-  other threads run.
-
-**One unresolved intermittent failure.** In one clean-checkout run
-`std.sync.Channel<u64>: cancelled parked sender decrements full_wake_pending and relays room to sibling`
-failed (`channel_tests.blood:3565`, `0 != 2`: the sibling was not registered as parked). `std/sync/channel.blood`
-and its tests are unmodified. It did not recur on the patched tree in 30 runs of the same command, 25 runs of the suite
-and 120 single runs, half of them under load, nor on pristine upstream in 25 and 120. The test waits a bounded number of rounds for
-another task, so slow scheduling is a plausible cause, but it is not proven, and a patch effect is not excluded.
-
-## Not investigated further
-
-- 13 `silent_catch`/`empty_catch_swallow` and similar warnings outside tests were looked at only where noted:
-  the gRPC case closes the connection on a connection error, which is intended.
-- 82 non-test `needless_clone` advice items in the compiler. None can be fixed automatically and none was profiled as hot.
+Compiler-wide lint, package audit, formal proof, runtime profiling and full self-host/stage-two verification remain incomplete. The prior full self-host build exited 137; the current pass attempted a bounded check-only probe of blood.drive.main with one worker and warm selfhost cache. It timed out at 120.17 s, recorded max child RSS 2,436,920 KiB, and produced no JSON verdict. This is a timeout, not a compiler error or a successful self-host check. Higher-degree complex roots/multiplicities, multivariate/transcendental symbolic math, exact integration and cross-platform testing remain open. No claim of a universal solver or bug-free compiler.

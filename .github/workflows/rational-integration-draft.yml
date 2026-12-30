@@ -1,0 +1,75 @@
+name: Validate native exact draft
+
+on:
+  push:
+    branches: [draft/rational-integration-v006, draft/root-details-v007, draft/hermite-opt-v008]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: native-exact-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  native-exact:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 25
+    env:
+      BLOOD_JOBS: '1'
+    steps:
+      - name: Check out exact draft revision and pinned upstream
+        shell: bash
+        run: |
+          set -euo pipefail
+          git init .
+          git remote add origin https://github.com/daguitarman55555-byte/Enhanced-Blood.git
+          git fetch --depth=1 origin "$GITHUB_SHA"
+          git checkout --detach FETCH_HEAD
+          git submodule update --init --depth=1 upstream
+          test "$(git -C upstream rev-parse HEAD)" = 5e39bf1df33b6f948a10ad29dc8060682bf0233d
+      - name: Install LLVM 19 and verify pinned Blood bootstrap
+        shell: bash
+        run: |
+          set -euo pipefail
+          sudo apt-get update -q
+          sudo apt-get install -y --no-install-recommends clang-19 llvm-19 lld-19 libclang-cpp19
+          archive="$RUNNER_TEMP/blood-0.0.26-linux-x86_64.tar.gz"
+          curl --fail --location --retry 3 --max-time 180 https://github.com/anomalyco/blood/releases/download/v0.0.26/blood-0.0.26-linux-x86_64.tar.gz -o "$archive"
+          printf '%s  %s\n' '48d8559540831112ae35d5699db990eec5176566eee8e3ac29505fd34e62c1e6' "$archive" | sha256sum -c -
+          mkdir -p "$RUNNER_TEMP/blood-bootstrap"
+          tar -xzf "$archive" -C "$RUNNER_TEMP/blood-bootstrap"
+          bin="$(find "$RUNNER_TEMP/blood-bootstrap" -type f -name blood -perm -u=x -print -quit)"
+          test -n "$bin"
+          printf '%s\n' "$(dirname "$bin")" /usr/lib/llvm-19/bin >> "$GITHUB_PATH"
+          printf 'BLOOD_CACHE_DIR=%s\n' "$RUNNER_TEMP/blood-cache" >> "$GITHUB_ENV"
+      - name: Verify compiler and run the exact package gate
+        shell: bash
+        run: |
+          set -euo pipefail
+          blood --version
+          clang --version
+          bash scripts/test.sh
+          blood --json lint packages/exact
+      - name: Rebuild and test the patched standard-library store
+        shell: bash
+        run: |
+          set -euo pipefail
+          bash scripts/test-enhanced-toolchain.sh
+      - name: Compare Hermite integration against v0.0.8
+        if: github.ref == 'refs/heads/draft/hermite-opt-v008'
+        shell: bash
+        run: |
+          set -euo pipefail
+          scratch="$RUNNER_TEMP/hermite-baseline"
+          mkdir -p "$scratch/upstream/pkg"
+          git fetch --depth=1 origin c1a4c7738b4d11d2a00b65947f7d2e0e2e4aabec
+          git archive c1a4c7738b4d11d2a00b65947f7d2e0e2e4aabec packages/exact workspace.blood | tar -x -C "$scratch"
+          cp -a upstream/pkg/rational "$scratch/upstream/pkg/"
+          export BLOOD_STD_STORE="$(find "$PWD/build" -maxdepth 1 -type d -name 'enhanced-std.*' -print -quit)"
+          test -n "$BLOOD_STD_STORE"
+          (cd "$scratch" && blood build exact.main -o "$RUNNER_TEMP/hermite-baseline-exe")
+          echo 'HERMITE_BENCHMARK_JSON_START'
+          python3 benchmarks/compare_hermite.py "$RUNNER_TEMP/hermite-baseline-exe" "$PWD/build/exact" --runs 15
+          echo 'HERMITE_BENCHMARK_JSON_END'

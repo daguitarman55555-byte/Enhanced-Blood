@@ -37,3 +37,11 @@ The default selects project definitions (including private definitions and tests
 Each output is deterministic in its symbol/edge ordering. The implementation batches compiler queries and uses indexed sets and maps to avoid repeated per-symbol subprocesses. It never parses source with regular expressions to guess dependencies. It reuses the native compiler's incremental store, rather than keeping a stale private cache. Focus queries operate on a local snapshot and take no compiler processes.
 
 Limitations: the released compiler's direct callers API omits self-edges and only enumerates edges whose target was requested. Outgoing edges to unselected definitions may be absent. External call targets, FFI, runtime behavior, unresolved dynamic dispatch and data-flow analysis are not guaranteed to be fully represented. This is an external map command built on native compiler functionality rather than a newly self-hosted compiler command.
+
+## Whole-source audit inventory (separate from semantic code map)
+
+```sh
+python3 scripts/source-inventory.py --audit docs/audits/std-v4.json docs/audits/compiler-map-v4.json docs/audits/compiler-small-v6.json
+```
+
+Writes build/source-inventory.json with sorted paths, SHA-256, byte/line counts, approximate lexical loop, clone, allocation, growth and sort-token counts, historical completed lint flags and missing files. It enumerates tracked upstream Blood files (including fixtures and manifest data) and tracked/unignored outer additions. This does not parse ASTs, resolve calls, validate correctness, or prove hotspots. Ordinary comments and quoted strings are skipped; nested comments and interpolation are not parsed. Use compiler-authoritative map and native lint for semantic facts, and profiling for actual performance. Historical lint flags reflect explicitly supplied checkpoints, not a fresh lint run.

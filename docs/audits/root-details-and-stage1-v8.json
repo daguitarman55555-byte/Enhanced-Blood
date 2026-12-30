@@ -1,0 +1,36 @@
+{
+  "root_ci": {
+    "run_id": 52671640892,
+    "job_id": 163004092625,
+    "validated_commit": "e96eef059c47563cd717477c24076ff46545fc60",
+    "conclusion": "success",
+    "native_passed": 23,
+    "external_comparisons": 3222,
+    "new_details": 88,
+    "lint": {
+      "count": 0,
+      "errors": 0,
+      "warnings": 0,
+      "advice": 0
+    },
+    "std_store_files": 388,
+    "definitions": 314,
+    "edges": 1428,
+    "rebuilt_store_gate": "success"
+  },
+  "selfhost": {
+    "run_id": 52670507245,
+    "job_id": 163000383857,
+    "stage_one_build": "success",
+    "wall_seconds": 311.77,
+    "peak_rss_kib": 7809868,
+    "version": "Blood 0.0.26 (store vintage #33f2e756)",
+    "stage_one_test": "refused_incompatible_bootstrap_std_store_before_tests",
+    "stage_two": "not_attempted_in_first_run",
+    "corrected_run_id": 52671925443
+  },
+  "compiler_audit": {
+    "run_id": 52670904163,
+    "status": "pending_at_publication"
+  }
+}

@@ -1,0 +1,5 @@
+# Hermite performance draft
+
+Candidate: reuse modular residues in Hermite matrix construction rather than perform repeated polynomial divisions; verify the monic GCD split using D'/V and smaller cofactors S instead of rerunning extended GCD over D and D'. Direct construction retained as limit fallback. Native cross-check compares matrices; forged-factor regression verifies certificate rejection. The paired benchmark compares unchanged exact CLI certificates versus v0.0.8, including process launch, raw samples, and unsupported workloads. Only measured tested improvements may be promoted.
+
+CI audit run [52670904163](https://github.com/daguitarman55555-byte/Enhanced-Blood/actions/runs/52670904163), job 163001706335, resumed previous 22/2384 smaller-first checkpoint. Timeout 660 seconds, exit 124 with atomic checkpoint: 61/2384 completed (39 new), 21 failed attempts, zero errors/warnings/advice for completed files, 63 distinct historical compiler files including targeted map/query checks. The successful CI job collected a partial checkpoint, not a completed compiler audit.

@@ -20,6 +20,8 @@ test "reject invalid expressions" {
             std.Malformed { .. } => { rejected = true; rational.Rational.zero() },
             EvalError.FreeVariable {} | EvalError.Undecided {} | EvalError.Domain {} | EvalError.UnknownName { .. } | EvalError.NotCount {} | EvalError.Limit {} => rational.Rational.zero(),
             EvalError.NonIntegerExponent {} => rational.Rational.zero(),
+            EvalError.Unsupported {} => rational.Rational.zero(),
+            EvalError.Certificate {} => rational.Rational.zero(),
             std.DivByZero {} => rational.Rational.zero(),
             std.Overflow {} => rational.Rational.zero(),
         }

@@ -1,8 +1,12 @@
-# Milestone 0.0.6 validation
+# Milestone 0.0.10 validation
 
 Run date: 2026-12-29. Ubuntu 24.04 under WSL 2, AMD Ryzen 9 9900X3D, 31 GB, Clang 18.1.3, Blood 0.0.26.
 
 ## From a clean checkout
+
+After the merge with main (v0.0.9), on 2026-12-30 with Clang 23.1.8: 35 of 35 native `packages/exact` tests, 357 of 357 changed
+upstream tests, and 19 external suites passed, including main's root-detail (88), rational-expression (572) and Hermite (131) cases.
+The list below is from before the merge.
 
 `bash scripts/test-enhanced-toolchain.sh` builds a new std store from the patched source (390 files) and runs, with that store:
 
@@ -34,7 +38,7 @@ blood build blood.drive.main --db /tmp/db1 -o ../build/s1
 sha256sum ../build/s1 ../build/s2 ../build/s3
 ```
 
-Stage 3 then linted, checked and tested the tree; see [the audit](AUDIT_006.md) for the failures it shares with pristine upstream.
+Stage 3 then linted, checked and tested the tree; see [the audit](AUDIT_010.md) for the failures it shares with pristine upstream.
 
 ## WebAssembly
 
@@ -78,3 +82,7 @@ Run date: 2026-12-29. Linux x86-64, Intel Xeon Platinum 8573C environment. Boots
 - AI inspection command successfully returned structured check, lint and map results for the exact package.
 - Second full self-host attempt with BLOOD_JOBS=1 was killed after 6m23s (exit 137); no compiler executable. A measured source patch and passing standard-library tests do not substitute for a self-hosted compiler.
 - Patched standard-library store build succeeded: 388 source files sealed in a K2 sysroot. The released bootstrap plus patched store is a working integrated toolchain. Using BLOOD_STD_STORE pointed at that fresh store and a separate compiler cache, the exact package typecheck, all five native tests, native build and all 1,422 external cases passed again. This does not establish full compiler self-hosting.
+
+## 0.0.9 follow-up
+
+Both native store gates passed: 25/25 native tests, 3,222 independent external cases each, zero exact lint findings, 319 definitions and 1,459 valid relationships. Compiler audit checkpoint 61/2,384 (partial); 39 new files. Hermite benchmark and limitations in [AUDIT_009.md](AUDIT_009.md). Stage one store validation now successful; stage two pending.

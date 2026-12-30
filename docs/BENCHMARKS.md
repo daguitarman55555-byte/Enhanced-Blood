@@ -22,7 +22,7 @@ bash scripts/benchmark-pow.sh
 
 The script creates and removes an isolated worktree and does not change your checked-out upstream files. Results land in build/benchmarks.
 
-# v0.0.6 kernels
+# v0.0.10 kernels
 
 Measured 2026-12-29 on an AMD Ryzen 9 9900X3D (12 cores, AVX-512), Linux x86-64 under WSL 2, Blood 0.0.26
 compiler, release builds. Nothing else of ours was running, but a desktop machine is never fully quiet.
@@ -78,7 +78,7 @@ The v0.0.2 power benchmark reproduces here: 9.7x, 55.5x and 420x for powers of t
 
 ## Exact solver
 
-| Real roots of | v0.0.5 | v0.0.6 |
+| Real roots of | v0.0.5 | v0.0.10 |
 |---|--:|--:|
 | Wilkinson, degree 40 | 332 ms | 30 ms |
 | Wilkinson, degree 64 | `RESOURCE_LIMIT` | 108 ms |

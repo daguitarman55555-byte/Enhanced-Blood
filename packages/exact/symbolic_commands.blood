@@ -155,7 +155,7 @@ priv fn symbolic_command(args: [str], json: bool) -> Option<str> fails { EvalErr
     .None
 }
 
-/// Commands on numeric arrays added in v0.0.6. `.None` when `args[0]` is not one of them.
+/// Commands on numeric arrays added in v0.0.10. `.None` when `args[0]` is not one of them.
 priv fn algebra_command(args: [str], json: bool) -> Option<str> fails { EvalError, std.Malformed, std.DivByZero, std.Overflow } {
     let cmd = args[0]
     if cmd == "factor" && args.len() >= 2u64 {

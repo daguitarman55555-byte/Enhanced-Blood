@@ -1,0 +1,29 @@
+{
+  "run_id": 52669473287,
+  "job_id": 162996944013,
+  "validated_commit": "53e47e7971b0d419e09145a57958556000f1365e",
+  "conclusion": "success",
+  "source_gate": {
+    "native_passed": 21,
+    "native_failed": 0,
+    "external_comparisons": 3134,
+    "hermite_comparisons": 131,
+    "lint": {
+      "count": 0,
+      "errors": 0,
+      "warnings": 0,
+      "advice": 0
+    },
+    "map": {
+      "definitions": 304,
+      "edges": 1355
+    }
+  },
+  "rebuilt_store_gate": {
+    "native_passed": 21,
+    "external_comparisons": 3134,
+    "sealed_std_files": 388,
+    "hermite_comparisons": 131
+  },
+  "limitations": "no full selfhost compiler or compiler-wide lint; no new performance multiplier"
+}

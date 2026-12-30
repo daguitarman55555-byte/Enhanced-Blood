@@ -2,7 +2,7 @@
 
 Experimental extension of the Blood language for rigorous scientific computing and AI-assisted programming. The complete upstream source is pinned as a Git submodule; enhancements are maintained as reviewable patches until their test and release gates pass.
 
-## Current scope (0.0.6, development)
+## Current scope (0.0.10, development)
 
 Blood itself, 0.0.26 at commit `5e39bf1df33b6f948a10ad29dc8060682bf0233d`, plus five patches and this repository's own packages and tools:
 
@@ -10,7 +10,7 @@ Blood itself, 0.0.26 at commit `5e39bf1df33b6f948a10ad29dc8060682bf0233d`, plus 
 - **Exact mathematics** (`packages/exact`). Rational arithmetic, polynomials, factorization over Q, certified real and complex roots, inequalities, linear systems, small matrices, symbolic derivatives, vector calculus, some integrals, series, limits of fractions, certified enclosures. Every answer states whether it is exact, conditional, an interval, or unavailable.
 - **AI tools.** Incremental code index, bounded execution with structured diagnostics, a repair benchmark, compact JSON everywhere.
 
-It is not a finished language or a general mathematical solver. What is missing, and why, is listed for each of the 50 project objectives in [GPT_HANDOFF.md](GPT_HANDOFF.md). See also the [roadmap](docs/ROADMAP.md), [exact API](docs/EXACT_API.md), [AI tools](docs/AI_TOOLS.md), [benchmarks](docs/BENCHMARKS.md), [validation](docs/VALIDATION.md) and the [v0.0.6 audit](docs/AUDIT_006.md).
+It is not a finished language or a general mathematical solver. What is missing, and why, is listed for each of the 50 project objectives in [GPT_HANDOFF.md](GPT_HANDOFF.md). See also the [roadmap](docs/ROADMAP.md), [exact API](docs/EXACT_API.md), [AI tools](docs/AI_TOOLS.md), [benchmarks](docs/BENCHMARKS.md), [validation](docs/VALIDATION.md) and the [v0.0.10 audit](docs/AUDIT_010.md). Earlier audits: [v0.0.9](docs/AUDIT_009.md), [v0.0.8](docs/AUDIT_008.md), [v0.0.7](docs/AUDIT_007.md), [v0.0.6](docs/AUDIT_006.md).
 
 ## Getting started
 
@@ -108,3 +108,9 @@ See the audit document for full upstream batch options and execution limits.
 The first command emits Bézout and divisibility witnesses; the second simplifies while preserving excluded denominator roots; the third represents both exact roots of x²-2. These commands extend the existing rational expression grammar rather than changing it.
 
 Exact algebraic real roots: `./build/exact --json real-roots -2 0 0 1` returns a certified defining polynomial and rational isolating interval (not a decimal approximation). See [exact API](docs/EXACT_API.md).
+
+Symbolic rational functions: `./build/exact --json symbolic "(x^2-1)/(x-1)"`, `symbolic-diff 2 "1/(1+x^2)"`, and `symbolic-solve "(x-1)^2/(x-1)*(x+2)"` (safely excludes x=1, returns -2 as an exact isolated root). To inventory all tracked Blood sources and generate lexical hotspot candidates, run `python3 scripts/source-inventory.py`. This is not semantic lint.
+
+Exact rational integration: `./build/exact --json symbolic-integrate '1/(1+x^2)^2'` emits a certified polynomial + proper rational + exact algebraic logarithm RootSum representation. See [integration design](docs/RATIONAL_INTEGRATION_DESIGN.md) and [API](docs/EXACT_API.md).
+
+Certified root details: `./build/exact --json real-roots-details 128 -2 0 1` returns exact algebraic root representations, intervals no wider than 2^-128, and certified multiplicities. Higher-degree nonreal root isolation is still pending.

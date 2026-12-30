@@ -1,0 +1,912 @@
+namespace exact
+
+@derive(Copy, Eq)
+pub enum SymFn {
+    Sin,
+    Cos,
+    Exp,
+    Ln,
+    Sqrt,
+}
+
+/// A canonical node. Children are arena ids that are always smaller than their parent's id.
+/// Rational constants are `Linear` nodes without terms.
+pub enum SymNode {
+    Var { name: str },
+    Pi {},
+    Call { f: SymFn, arg: u64 },
+    /// `base^exp`, `exp` not 0 or 1.
+    Power { base: u64, exp: i64 },
+    /// Two or more factors with distinct bases, in canonical order.
+    Product { factors: Vec<u64> },
+    /// `constant + sum coeffs[i] * terms[i]`, nonzero coefficients, terms in canonical order.
+    Linear { constant: rational.Rational, coeffs: Vec<rational.Rational>, terms: Vec<u64> },
+}
+
+@derive(Copy, Eq)
+pub enum SymRelation {
+    NonZero,
+    Positive,
+    NonNegative,
+}
+
+/// `value` must satisfy `relation` against zero for the input expression to be defined over R.
+@derive(Copy, Eq)
+pub struct SymCondition {
+    pub relation: SymRelation,
+    pub value: u64,
+}
+
+@derive(Copy)
+priv struct SymFactor {
+    base: u64,
+    exp: i64,
+}
+
+/// Hash-consed expressions: equal canonical forms share one id, so `==` on ids is canonical equality.
+pub struct SymArena {
+    pub nodes: Vec<SymNode>,
+    pub conditions: Vec<SymCondition>,
+    priv index: Map<str, u64>,
+}
+
+priv const SYM_NODES: u64 = 20_000
+priv const SYM_EXP: i64 = 256
+
+pub fn SymArena.new() -> SymArena {
+    SymArena { nodes: [], conditions: [], index: Map.new() }
+}
+
+priv fn SymArena.intern(mut a: SymArena, move key: str, move node: SymNode) -> u64 fails { EvalError } {
+    if a.index.get_view(key) is .Some(id) { return id }
+    if a.nodes.len() >= SYM_NODES { fail EvalError.Limit {} }
+    let id = a.nodes.len()
+    a.nodes.push(move node)
+    a.index.insert(move key, id)
+    id
+}
+
+pub fn SymArena.number(mut a: SymArena, x: rational.Rational) -> u64 fails { EvalError } {
+    check_bound(x)?
+    a.intern("l${x.to_str()}", SymNode.Linear { constant: x.clone(), coeffs: [], terms: [] })?
+}
+
+priv fn SymArena.int(mut a: SymArena, n: i64) -> u64 fails { EvalError } { a.number(rational.Rational.from_i64(n))? }
+
+pub fn SymArena.variable(mut a: SymArena, name: str) -> u64 fails { EvalError } {
+    a.intern("v${name}", SymNode.Var { name: name.clone() })?
+}
+
+/// The rational value of a constant node.
+pub fn SymArena.value(a: SymArena, id: u64) -> Option<rational.Rational> {
+    match a.nodes[id] {
+        .Linear { constant, terms, .. } => if terms.len() == 0u64 { Option.Some(constant.clone()) } else { Option<rational.Rational>.None },
+        _ => .None,
+    }
+}
+
+priv fn SymArena.is_zero(a: SymArena, id: u64) -> bool { a.value(id) is .Some(v) && v.is_zero() }
+
+priv fn sym_rank(n: SymNode) -> u64 {
+    match n {
+        .Var { .. } => 0u64,
+        .Pi {} => 1u64,
+        .Call { .. } => 2u64,
+        .Power { .. } => 3u64,
+        .Product { .. } => 4u64,
+        .Linear { .. } => 5u64,
+    }
+}
+
+priv fn fn_name(f: SymFn) -> str {
+    match f {
+        .Sin => "sin",
+        .Cos => "cos",
+        .Exp => "exp",
+        .Ln => "ln",
+        .Sqrt => "sqrt",
+    }
+}
+
+/// Structural total order, independent of the order in which nodes were created.
+priv fn SymArena.compare(a: SymArena, x: u64, y: u64) -> Ordering {
+    if x == y { return Ordering.Equal }
+    let rx = sym_rank(a.nodes[x])
+    let ry = sym_rank(a.nodes[y])
+    if rx != ry { return std.Ord.cmp(rx, ry) }
+    match a.nodes[x] {
+        .Var { name } => if a.nodes[y] is .Var { name: other } { std.Ord.cmp(name, other) } else { Ordering.Equal },
+        .Pi {} => Ordering.Equal,
+        .Call { f, arg } => {
+            if a.nodes[y] is .Call { f: g, arg: other } {
+                if f != g { std.Ord.cmp(fn_name(f), fn_name(g)) } else { a.compare(arg, other) }
+            } else { Ordering.Equal }
+        },
+        .Power { base, exp } => {
+            if a.nodes[y] is .Power { base: b2, exp: e2 } {
+                let c = a.compare(base, b2)
+                if c != Ordering.Equal { c } else { std.Ord.cmp(e2, exp) }
+            } else { Ordering.Equal }
+        },
+        .Product { factors } => {
+            if a.nodes[y] is .Product { factors: other } { a.compare_lists(factors.view_of(), other.view_of()) } else { Ordering.Equal }
+        },
+        .Linear { constant, coeffs, terms } => {
+            if a.nodes[y] is .Linear { constant: c2, coeffs: k2, terms: t2 } {
+                let c = a.compare_lists(terms.view_of(), t2.view_of())
+                if c != Ordering.Equal { return c }
+                for i in 0u64..coeffs.len() {
+                    let d = coeffs[i].cmp(k2[i])
+                    if d != Ordering.Equal { return d }
+                }
+                constant.cmp(c2)
+            } else { Ordering.Equal }
+        },
+    }
+}
+
+priv fn SymArena.compare_lists(a: SymArena, x: [u64], y: [u64]) -> Ordering {
+    for i in 0u64..x.len() {
+        if i >= y.len() { return Ordering.Greater }
+        let c = a.compare(x[i], y[i])
+        if c != Ordering.Equal { return c }
+    }
+    if x.len() < y.len() { Ordering.Less } else { Ordering.Equal }
+}
+
+priv struct LinearParts {
+    constant: rational.Rational,
+    coeffs: Vec<rational.Rational>,
+    terms: Vec<u64>,
+}
+
+priv fn SymArena.parts(a: SymArena, id: u64) -> LinearParts {
+    match a.nodes[id] {
+        .Linear { constant, coeffs, terms } => LinearParts { constant: constant.clone(), coeffs: coeffs.clone(), terms: terms.clone() },
+        _ => LinearParts { constant: rational.Rational.zero(), coeffs: Vec.filled(1u64, rational.Rational.one()), terms: Vec.filled(1u64, id) },
+    }
+}
+
+priv fn SymArena.linear(mut a: SymArena, move p: LinearParts) -> u64 fails { EvalError } {
+    if p.terms.len() == 1u64 && p.constant.is_zero() && p.coeffs[0].is_one() { return p.terms[0] }
+    check_bound(p.constant)?
+    let key = "l${p.constant.to_str()}"
+    for i in 0u64..p.terms.len() {
+        check_bound(p.coeffs[i])?
+        key.push("|${p.coeffs[i].to_str()}*${p.terms[i]}")
+    }
+    a.intern(move key, SymNode.Linear { constant: move p.constant, coeffs: move p.coeffs, terms: move p.terms })?
+}
+
+/// `x + scale * y`
+priv fn SymArena.add_scaled(mut a: SymArena, x: u64, y: u64, scale: rational.Rational) -> u64 fails { EvalError } {
+    let p = a.parts(x)
+    let q = a.parts(y)
+    let out = LinearParts { constant: p.constant.add(q.constant.mul(scale)), coeffs: [], terms: [] }
+    let i = 0u64
+    let j = 0u64
+    while i < p.terms.len() || j < q.terms.len() {
+        let c = if i == p.terms.len() { Ordering.Greater } else if j == q.terms.len() { Ordering.Less } else { a.compare(p.terms[i], q.terms[j]) }
+        if c == Ordering.Less {
+            out.coeffs.push(p.coeffs[i].clone())
+            out.terms.push(p.terms[i])
+            i += 1u64
+        } else {
+            let k = q.coeffs[j].mul(scale)
+            if c == Ordering.Equal { k = k.add(p.coeffs[i]); i += 1u64 }
+            if !k.is_zero() {
+                out.coeffs.push(move k)
+                out.terms.push(q.terms[j])
+            }
+            j += 1u64
+        }
+    }
+    a.linear(move out)?
+}
+
+pub fn SymArena.add(mut a: SymArena, x: u64, y: u64) -> u64 fails { EvalError } { a.add_scaled(x, y, rational.Rational.one())? }
+
+pub fn SymArena.sub(mut a: SymArena, x: u64, y: u64) -> u64 fails { EvalError } { a.add_scaled(x, y, rational.Rational.from_i64(-1))? }
+
+pub fn SymArena.scale(mut a: SymArena, x: u64, k: rational.Rational) -> u64 fails { EvalError } {
+    if k.is_zero() { return a.int(0)? }
+    let p = a.parts(x)
+    p.constant = p.constant.mul(k)
+    for i in 0u64..p.coeffs.len() { p.coeffs[i] = p.coeffs[i].mul(k) }
+    a.linear(move p)?
+}
+
+/// Splits nonzero `x` into `content * product factors`. A sum becomes one primitive factor whose
+/// first coefficient is positive, so proportional sums share a base.
+priv fn SymArena.factors(mut a: SymArena, x: u64) -> (rational.Rational, Vec<SymFactor>) fails { EvalError, std.DivByZero } {
+    let p = a.parts(x)
+    let out = Vec.new<SymFactor>()
+    if p.terms.len() == 0u64 { return (p.constant.clone(), move out) }
+    let content = p.coeffs[0].clone()
+    let base = p.terms[0]
+    if p.terms.len() > 1u64 || !p.constant.is_zero() {
+        let all = p.coeffs.clone()
+        all.push(p.constant.clone())
+        let inverse = primitive_scale(all.view_of())?
+        if p.coeffs[0].is_neg() { inverse = inverse.neg() }
+        content = inverse.recip()?
+        base = a.scale(x, inverse)?
+        out.push(SymFactor { base, exp: 1i64 })
+        return (move content, move out)
+    }
+    a.push_factors(base, 1i64, mut out)
+    (move content, move out)
+}
+
+priv fn SymArena.push_factors(a: SymArena, term: u64, times: i64, mut out: Vec<SymFactor>) {
+    match a.nodes[term] {
+        .Product { factors } => { for f in factors { a.push_factors(f, times, mut out) } },
+        .Power { base, exp } => out.push(SymFactor { base, exp: exp * times }),
+        _ => out.push(SymFactor { base: term, exp: times }),
+    }
+}
+
+/// `coeff * product factors`, merging equal bases and applying `sqrt(u)^2 = u` and
+/// `exp(u) * exp(v) = exp(u + v)`. Both hold wherever the operands are defined.
+priv fn SymArena.build(mut a: SymArena, move coeff: rational.Rational, move factors: Vec<SymFactor>, depth: u64) -> u64 fails { EvalError, std.DivByZero, std.Overflow } {
+    if depth > 64u64 { fail EvalError.Limit {} }
+    let merged = Vec.new<SymFactor>()
+    let exponent = a.int(0)?
+    let has_exp = false
+    for f in factors {
+        if a.nodes[f.base] is .Call { f: g, arg } && g == SymFn.Exp {
+            exponent = a.add_scaled(exponent, arg, rational.Rational.from_i64(f.exp))?
+            has_exp = true
+            continue
+        }
+        let found = false
+        for i in 0u64..merged.len() {
+            if merged[i].base == f.base {
+                merged[i].exp = merged[i].exp + f.exp
+                found = true
+            }
+        }
+        if !found { merged.push(f) }
+    }
+    let extra = a.int(1)?
+    let kept = Vec.new<SymFactor>()
+    if has_exp && !a.is_zero(exponent) {
+        let e = a.call(SymFn.Exp, exponent)?
+        if a.nodes[e] is .Call { .. } { kept.push(SymFactor { base: e, exp: 1i64 }) } else { extra = e }
+    }
+    for f in merged {
+        if f.exp > SYM_EXP || f.exp < -SYM_EXP { fail EvalError.Limit {} }
+        if f.exp == 0i64 { continue }
+        if a.nodes[f.base] is .Call { f: g, arg } && g == SymFn.Sqrt && f.exp != 1i64 {
+            let odd = f.exp & 1i64
+            let p = a.power_at((arg), (f.exp - odd) / 2i64, depth + 1u64)?
+            extra = a.mul_at(extra, p, depth + 1u64)?
+            if odd == 1i64 { kept.push(SymFactor { base: f.base, exp: 1i64 }) }
+            continue
+        }
+        kept.push(f)
+    }
+    if !(a.value(extra) is .Some(v) && v.is_one()) {
+        // The rewritten part may share bases with the kept part.
+        let rest = a.build(move coeff, move kept, depth + 1u64)?
+        return a.mul_at(rest, extra, depth + 1u64)?
+    }
+    if kept.len() == 0u64 { return a.number(coeff)? }
+    kept.sort_by { p, q => a.compare(p.base, q.base) }
+    let ids = Vec.with_capacity<u64>(kept.len())
+    for f in kept {
+        ids.push(if f.exp == 1i64 { f.base } else { a.intern("p${f.base}^${f.exp}", SymNode.Power { base: f.base, exp: f.exp })? })
+    }
+    if ids.len() == 1u64 { return a.scale(ids[0], coeff)? }
+    let key = "m"
+    for id in ids { key.push("${id},") }
+    let product = a.intern(move key, SymNode.Product { factors: move ids })?
+    a.scale(product, coeff)?
+}
+
+priv fn SymArena.mul_at(mut a: SymArena, x: u64, y: u64, depth: u64) -> u64 fails { EvalError, std.DivByZero, std.Overflow } {
+    if a.value(x) is .Some(v) { return a.scale(y, v)? }
+    if a.value(y) is .Some(v) { return a.scale(x, v)? }
+    let (c, f) = a.factors(x)?
+    let (d, g) = a.factors(y)?
+    for i in g { f.push(i) }
+    a.build(bounded(move c.mul(d))?, move f, depth)?
+}
+
+pub fn SymArena.mul(mut a: SymArena, x: u64, y: u64) -> u64 fails { EvalError, std.DivByZero, std.Overflow } { a.mul_at(x, y, 0u64)? }
+
+priv fn SymArena.power_at(mut a: SymArena, x: u64, n: i64, depth: u64) -> u64 fails { EvalError, std.DivByZero, std.Overflow } {
+    if n > SYM_EXP || n < -SYM_EXP { fail EvalError.Limit {} }
+    if n == 0i64 { return a.int(1)? }
+    if n == 1i64 { return x }
+    let (c, f) = a.factors(x)?
+    let (nb, db) = c.bit_lengths()
+    let mag = if n < 0i64 { -n } else { n }
+    if (nb + db) * mag.to_u64() > 16_384u64 { fail EvalError.Limit {} }
+    for i in 0u64..f.len() {
+        if f[i].exp > SYM_EXP || f[i].exp < -SYM_EXP { fail EvalError.Limit {} }
+        f[i].exp = f[i].exp * n
+    }
+    a.build(bounded(move c.pow(n.to_i32())?)?, move f, depth)?
+}
+
+/// Integer power. A negative exponent of canonical zero is a division by zero; the caller records
+/// the domain condition for any other base.
+pub fn SymArena.power(mut a: SymArena, x: u64, n: i64) -> u64 fails { EvalError, std.DivByZero, std.Overflow } { a.power_at(x, n, 0u64)? }
+
+/// Records that the current expression needs `value relation 0`, deciding constants immediately.
+pub fn SymArena.require(mut a: SymArena, relation: SymRelation, value: u64) fails { EvalError, std.DivByZero } {
+    if a.value(value) is .Some(v) {
+        if relation == SymRelation.NonZero && v.is_zero() { fail std.DivByZero {} }
+        if (relation == SymRelation.Positive && !v.is_pos()) || (relation == SymRelation.NonNegative && v.is_neg()) { fail EvalError.Domain {} }
+        return
+    }
+    let c = SymCondition { relation, value }
+    for old in a.conditions { if old == c { return } }
+    a.conditions.push(c)
+}
+
+/// `2 * (value / pi)` when `value` is a multiple of `pi / 2`, modulo 4.
+priv fn SymArena.quarter_turns(a: SymArena, id: u64) -> Option<u64> {
+    let p = a.parts(id)
+    if p.terms.len() != 1u64 || !p.constant.is_zero() || !(a.nodes[p.terms[0]] is .Pi {}) { return .None }
+    let twice = p.coeffs[0].mul_i64(2)
+    if !twice.is_int() { return .None }
+    let low = twice.num().to_i64_wrapping() & 3i64
+    .Some(low.to_u64())
+}
+
+/// `f(x)` over the reals. The caller records domain conditions with `require`.
+pub fn SymArena.call(mut a: SymArena, f: SymFn, x: u64) -> u64 fails { EvalError, std.DivByZero } {
+    let v = a.value(x)
+    let input = x
+    match f {
+        .Exp => {
+            if v is .Some(c) && c.is_zero() { return a.int(1)? }
+            if a.nodes[x] is .Call { f: g, arg } && g == SymFn.Ln { return arg }
+        },
+        .Ln => {
+            if v is .Some(c) && c.is_one() { return a.int(0)? }
+            if a.nodes[x] is .Call { f: g, arg } && g == SymFn.Exp { return arg }
+        },
+        .Sqrt => {
+            if v is .Some(c) {
+                if c.is_neg() { fail EvalError.Domain {} }
+                let r = rational_sqrt(c)?
+                if r.len() > 0u64 { return a.number(r[0])? }
+            }
+        },
+        .Sin => {
+            if v is .Some(c) && c.is_zero() { return a.int(0)? }
+            if a.quarter_turns(x) is .Some(q) { return a.int(if q == 1u64 { 1i64 } else if q == 3u64 { -1i64 } else { 0i64 })? }
+            if a.leading_negative(x) {
+                let y = a.scale(x, rational.Rational.from_i64(-1))?
+                let s = a.intern("fsin:${y}", SymNode.Call { f, arg: y })?
+                return a.scale(s, rational.Rational.from_i64(-1))?
+            }
+        },
+        .Cos => {
+            if v is .Some(c) && c.is_zero() { return a.int(1)? }
+            if a.quarter_turns(x) is .Some(q) { return a.int(if q == 0u64 { 1i64 } else if q == 2u64 { -1i64 } else { 0i64 })? }
+            if a.leading_negative(x) { input = a.scale(x, rational.Rational.from_i64(-1))? }
+        },
+    }
+    a.intern("f${fn_name(f)}:${input}", SymNode.Call { f, arg: input })?
+}
+
+priv fn SymArena.leading_negative(a: SymArena, id: u64) -> bool {
+    let p = a.parts(id)
+    if p.coeffs.len() == 0u64 { p.constant.is_neg() } else { p.coeffs[0].is_neg() }
+}
+
+/// Applies `f` and records where it is defined.
+priv fn SymArena.apply(mut a: SymArena, f: SymFn, x: u64) -> u64 fails { EvalError, std.DivByZero } {
+    if f == SymFn.Ln { a.require(SymRelation.Positive, x)? }
+    if f == SymFn.Sqrt { a.require(SymRelation.NonNegative, x)? }
+    a.call(f, x)?
+}
+
+priv fn SymArena.divide(mut a: SymArena, x: u64, y: u64) -> u64 fails { EvalError, std.DivByZero, std.Overflow } {
+    a.require(SymRelation.NonZero, y)?
+    let inverse = a.power(y, -1i64)?
+    a.mul(x, inverse)?
+}
+
+/// Real power: integer exponents exactly, half-integers through `sqrt`, anything else as
+/// `exp(y * ln(x))`, which restricts the domain to `x > 0`.
+priv fn SymArena.raise(mut a: SymArena, x: u64, y: u64) -> u64 fails { EvalError, std.DivByZero, std.Overflow } {
+    if a.value(y) is .Some(e) {
+        let twice = e.mul_i64(2)
+        if twice.is_int() {
+            let n = twice.num().to_i64_checked() catch { std.Overflow {} => { fail EvalError.Limit {} } }
+            if n < 0i64 { a.require(SymRelation.NonZero, x)? }
+            if n > 2i64 * SYM_EXP || n < -2i64 * SYM_EXP { fail EvalError.Limit {} }
+            if n % 2i64 == 0i64 { return a.power(x, n / 2i64)? }
+            let root = a.apply(SymFn.Sqrt, x)?
+            return a.power(root, n)?
+        }
+    }
+    let log = a.apply(SymFn.Ln, x)?
+    let e = a.mul(y, log)?
+    a.call(SymFn.Exp, e)?
+}
+
+priv fn is_name_byte(c: u8, first: bool) -> bool {
+    (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || c == '_' || (!first && c >= '0' && c <= '9')
+}
+
+priv fn SymArena.parse_at(mut a: SymArena, src: [u8], mut p: Parser, min_bp: u64, depth: u64) -> u64 fails { EvalError, std.Malformed, std.DivByZero, std.Overflow } {
+    if depth > 64u64 { fail EvalError.Limit {} }
+    let c = peek(src, mut p)
+    let lhs: u64 = if c == '(' {
+        p.at += 1u64
+        let x = a.parse_at(src, mut p, 0u64, depth + 1u64)?
+        if peek(src, mut p) != ')' { fail EvalError.Syntax { at: p.at } }
+        p.at += 1u64
+        x
+    } else if c == '+' || c == '-' {
+        p.at += 1u64
+        let x = a.parse_at(src, mut p, 5u64, depth + 1u64)?
+        if c == '-' { a.scale(x, rational.Rational.from_i64(-1))? } else { x }
+    } else if is_name_byte(c, true) {
+        let start = p.at
+        while p.at < src.len() && is_name_byte(src[p.at], false) { p.at += 1u64 }
+        if p.at - start > 32u64 { fail EvalError.Limit {} }
+        let name = std.text.from_utf8_lossy(src[start..p.at])
+        if peek(src, mut p) == '(' {
+            p.at += 1u64
+            let x = a.parse_at(src, mut p, 0u64, depth + 1u64)?
+            if peek(src, mut p) != ')' { fail EvalError.Syntax { at: p.at } }
+            p.at += 1u64
+            if name == "sin" { a.apply(SymFn.Sin, x)? }
+            else if name == "cos" { a.apply(SymFn.Cos, x)? }
+            else if name == "exp" { a.apply(SymFn.Exp, x)? }
+            else if name == "ln" { a.apply(SymFn.Ln, x)? }
+            else if name == "sqrt" { a.apply(SymFn.Sqrt, x)? }
+            else if name == "tan" {
+                let s = a.apply(SymFn.Sin, x)?
+                let k = a.apply(SymFn.Cos, x)?
+                a.divide(s, k)?
+            } else { fail EvalError.UnknownName { at: start } }
+        } else if name == "pi" { a.intern("pi", SymNode.Pi {})? } else { a.variable(name)? }
+    } else {
+        let x = number(src, mut p, false)?
+        a.number(x)?
+    }
+    while true {
+        let op = peek(src, mut p)
+        let (lb, rb) = if op == '+' || op == '-' { (1u64, 2u64) } else if op == '*' || op == '/' { (3u64, 4u64) } else if op == '^' { (6u64, 5u64) } else { break }
+        if lb < min_bp { break }
+        p.at += 1u64
+        let rhs = a.parse_at(src, mut p, rb, depth + 1u64)?
+        lhs = if op == '+' { a.add(lhs, rhs)? } else if op == '-' { a.sub(lhs, rhs)? } else if op == '*' { a.mul(lhs, rhs)? } else if op == '/' { a.divide(lhs, rhs)? } else { a.raise(lhs, rhs)? }
+    }
+    lhs
+}
+
+/// Parses into canonical form, recording every domain condition of the text as written, including
+/// those of subexpressions that cancel: `x/x` is `1` with the condition `x != 0`.
+pub fn SymArena.parse(mut a: SymArena, input: str) -> u64 fails { EvalError, std.Malformed, std.DivByZero, std.Overflow } {
+    let src: [u8] = input
+    if src.len() > 4096u64 { fail EvalError.Limit {} }
+    let p = Parser { at: 0u64 }
+    let id = a.parse_at(src, mut p, 0u64, 0u64)?
+    let _c = peek(src, mut p)
+    if p.at != src.len() { fail EvalError.Syntax { at: p.at } }
+    id
+}
+
+priv fn SymArena.write(a: SymArena, id: u64, tight: bool, mut out: str) fails { EvalError } {
+    if out.len() > 1_000_000u64 { fail EvalError.Limit {} }
+    match a.nodes[id] {
+        .Var { name } => out.push(name),
+        .Pi {} => out.push("pi"),
+        .Call { f, arg } => {
+            out.push("${fn_name(f)}(")
+            a.write(arg, false, mut out)?
+            out.push(")")
+        },
+        .Power { base, exp } => {
+            a.write(base, true, mut out)?
+            if exp < 0i64 { out.push("^(${exp})") } else { out.push("^${exp}") }
+        },
+        .Product { factors } => {
+            for i in 0u64..factors.len() {
+                if i != 0u64 { out.push("*") }
+                a.write(factors[i], true, mut out)?
+            }
+        },
+        .Linear { constant, coeffs, terms } => {
+            let plain = terms.len() == 0u64 && constant.is_int() && !constant.is_neg()
+            if tight && !plain { out.push("(") }
+            for i in 0u64..terms.len() {
+                let k = coeffs[i].abs()
+                if coeffs[i].is_neg() { out.push(if i == 0u64 { "-" } else { " - " }) } else if i != 0u64 { out.push(" + ") }
+                if !k.is_one() { out.push("${k.to_str()}*") }
+                a.write(terms[i], true, mut out)?
+            }
+            if terms.len() == 0u64 { out.push(constant.to_str()) }
+            else if !constant.is_zero() { out.push(if constant.is_neg() { " - " } else { " + " }); out.push(constant.abs().to_str()) }
+            if tight && !plain { out.push(")") }
+        },
+    }
+}
+
+/// Text that `parse` reads back to the same canonical form.
+pub fn SymArena.show(a: SymArena, id: u64) -> str fails { EvalError } {
+    let out = std.text.with_capacity(64u64)
+    a.write(id, false, mut out)?
+    out
+}
+
+/// Rebuilds `id` bottom-up with `from` replaced by `to`, recording domain conditions of the result.
+pub fn SymArena.substitute(mut a: SymArena, id: u64, from: u64, to: u64, mut memo: Map<u64, u64>) -> u64 fails { EvalError, std.DivByZero, std.Overflow } {
+    if id == from { return to }
+    if memo.get_view(id) is .Some(done) { return done }
+    let node = a.nodes[id].clone()
+    let out = match node {
+        .Var { .. } | .Pi {} => id,
+        .Call { f, arg } => {
+            let x = a.substitute(arg, from, to, mut memo)?
+            if x == arg { id } else { a.apply(f, x)? }
+        },
+        .Power { base, exp } => {
+            let b = a.substitute(base, from, to, mut memo)?
+            if b == base { id } else {
+                if exp < 0i64 { a.require(SymRelation.NonZero, b)? }
+                a.power(b, exp)?
+            }
+        },
+        .Product { factors } => {
+            let acc = a.int(1)?
+            for f in factors {
+                let x = a.substitute(f, from, to, mut memo)?
+                acc = a.mul(acc, x)?
+            }
+            acc
+        },
+        .Linear { constant, coeffs, terms } => {
+            let acc = a.number(constant)?
+            for i in 0u64..terms.len() {
+                let x = a.substitute(terms[i], from, to, mut memo)?
+                acc = a.add_scaled(acc, x, coeffs[i])?
+            }
+            acc
+        },
+    }
+    memo.insert(id, out)
+    out
+}
+
+/// Partial derivative by the variable node `by`. `memo` shares work between common subexpressions.
+pub fn SymArena.derivative(mut a: SymArena, id: u64, by: u64, mut memo: Map<u64, u64>) -> u64 fails { EvalError, std.DivByZero, std.Overflow } {
+    if id == by { return a.int(1)? }
+    if memo.get_view(id) is .Some(done) { return done }
+    let node = a.nodes[id].clone()
+    let out = match node {
+        .Var { .. } | .Pi {} => a.int(0)?,
+        .Linear { coeffs, terms, .. } => {
+            let acc = a.int(0)?
+            for i in 0u64..terms.len() {
+                let d = a.derivative(terms[i], by, mut memo)?
+                acc = a.add_scaled(acc, d, coeffs[i])?
+            }
+            acc
+        },
+        .Power { base, exp } => {
+            let d = a.derivative(base, by, mut memo)?
+            let p = a.power(base, exp - 1i64)?
+            let q = a.mul(p, d)?
+            a.scale(q, rational.Rational.from_i64(exp))?
+        },
+        .Product { factors } => {
+            let acc = a.int(0)?
+            for i in 0u64..factors.len() {
+                let term = a.derivative(factors[i], by, mut memo)?
+                if a.is_zero(term) { continue }
+                for j in 0u64..factors.len() { if j != i { term = a.mul(term, factors[j])? } }
+                acc = a.add(acc, term)?
+            }
+            acc
+        },
+        .Call { f, arg } => {
+            let d = a.derivative(arg, by, mut memo)?
+            if a.is_zero(d) { d } else {
+                let outer = match f {
+                    .Sin => a.call(SymFn.Cos, arg)?,
+                    .Cos => {
+                        let s = a.call(SymFn.Sin, arg)?
+                        a.scale(s, rational.Rational.from_i64(-1))?
+                    },
+                    .Exp => id,
+                    .Ln => a.power(arg, -1i64)?,
+                    .Sqrt => {
+                        a.require(SymRelation.NonZero, arg)?
+                        let r = a.power(id, -1i64)?
+                        a.scale(r, rational.Rational.from_ratio(1, 2)?)?
+                    },
+                }
+                a.mul(outer, d)?
+            }
+        },
+    }
+    memo.insert(id, out)
+    out
+}
+
+pub fn SymArena.diff(mut a: SymArena, id: u64, by: u64) -> u64 fails { EvalError, std.DivByZero, std.Overflow } {
+    let memo: Map<u64, u64> = Map.new()
+    a.derivative(id, by, mut memo)?
+}
+
+priv fn SymArena.expand_product(mut a: SymArena, x: u64, y: u64) -> u64 fails { EvalError, std.DivByZero, std.Overflow } {
+    let p = a.parts(x)
+    let q = a.parts(y)
+    if (p.terms.len() + 1u64) * (q.terms.len() + 1u64) > 16_384u64 { fail EvalError.Limit {} }
+    let acc = a.scale(y, p.constant)?
+    for i in 0u64..p.terms.len() {
+        let row = LinearParts { constant: rational.Rational.zero(), coeffs: [], terms: [] }
+        let sum = a.linear(move row)?
+        for j in 0u64..q.terms.len() {
+            let t = a.mul(p.terms[i], q.terms[j])?
+            sum = a.add_scaled(sum, t, q.coeffs[j])?
+        }
+        sum = a.add_scaled(sum, p.terms[i], q.constant)?
+        acc = a.add_scaled(acc, sum, p.coeffs[i])?
+    }
+    acc
+}
+
+/// Fully distributed form: a polynomial in atoms (variables, `pi`, function values and inverse
+/// powers) with `cos(u)^2` rewritten to `1 - sin(u)^2`. The value never changes on the domain.
+pub fn SymArena.expand(mut a: SymArena, id: u64, depth: u64) -> u64 fails { EvalError, std.DivByZero, std.Overflow } {
+    if depth > 64u64 { fail EvalError.Limit {} }
+    let node = a.nodes[id].clone()
+    match node {
+        .Var { .. } | .Pi {} => id,
+        .Call { f, arg } => {
+            let x = a.expand(arg, depth + 1u64)?
+            if x == arg { id } else { a.call(f, x)? }
+        },
+        .Linear { constant, coeffs, terms } => {
+            let acc = a.number(constant)?
+            for i in 0u64..terms.len() {
+                let t = a.expand(terms[i], depth + 1u64)?
+                acc = a.add_scaled(acc, t, coeffs[i])?
+            }
+            acc
+        },
+        .Product { factors } => {
+            let acc = a.int(1)?
+            for f in factors {
+                let t = a.expand(f, depth + 1u64)?
+                acc = a.expand_product(acc, t)?
+            }
+            // Merging factors can expose sqrt(u)^2 or cos(u)^2; those terms expand again.
+            if acc == id { id } else { a.expand(acc, depth + 1u64)? }
+        },
+        .Power { base, exp } => {
+            let b = a.expand(base, depth + 1u64)?
+            if exp < 0i64 { return if b == base { id } else { a.power(b, exp)? } }
+            if a.nodes[b] is .Call { f, arg } && f == SymFn.Cos {
+                let s = a.call(SymFn.Sin, arg)?
+                let s2 = a.power(s, 2i64)?
+                let one = a.int(1)?
+                let square = a.sub(one, s2)?
+                let acc = if exp % 2i64 == 1i64 { b } else { one }
+                for _i in 0i64..(exp / 2i64) { acc = a.expand_product(acc, square)? }
+                return acc
+            }
+            if a.nodes[b] is .Linear { .. } {
+                let acc = b
+                for _i in 1i64..exp { acc = a.expand_product(acc, b)? }
+                return acc
+            }
+            if b == base { id } else { a.power(b, exp)? }
+        },
+    }
+}
+
+/// `(numerator, denominator)`, both free of negative powers outside function arguments.
+priv fn SymArena.fraction(mut a: SymArena, id: u64, depth: u64) -> (u64, u64) fails { EvalError, std.DivByZero, std.Overflow } {
+    if depth > 64u64 { fail EvalError.Limit {} }
+    let node = a.nodes[id].clone()
+    match node {
+        .Var { .. } | .Pi {} | .Call { .. } => (id, a.int(1)?),
+        .Power { base, exp } => {
+            let (n, d) = a.fraction(base, depth + 1u64)?
+            if exp > 0i64 { (a.power(n, exp)?, a.power(d, exp)?) } else { (a.power(d, -exp)?, a.power(n, -exp)?) }
+        },
+        .Product { factors } => {
+            let num = a.int(1)?
+            let den = num
+            for f in factors {
+                let (n, d) = a.fraction(f, depth + 1u64)?
+                num = a.mul(num, n)?
+                den = a.mul(den, d)?
+            }
+            (num, den)
+        },
+        .Linear { constant, coeffs, terms } => {
+            let num = a.number(constant)?
+            let den = a.int(1)?
+            for i in 0u64..terms.len() {
+                let (n, d) = a.fraction(terms[i], depth + 1u64)?
+                if d == den { num = a.add_scaled(num, n, coeffs[i])?; continue }
+                let left = a.mul(num, d)?
+                let right = a.mul(n, den)?
+                num = a.add_scaled(left, right, coeffs[i])?
+                den = a.mul(den, d)?
+            }
+            (num, den)
+        },
+    }
+}
+
+priv fn SymArena.rational_only(a: SymArena, id: u64) -> bool {
+    match a.nodes[id] {
+        .Var { .. } => true,
+        .Pi {} | .Call { .. } => false,
+        .Power { base, .. } => a.rational_only(base),
+        .Product { factors } => {
+            for f in factors { if !a.rational_only(f) { return false } }
+            true
+        },
+        .Linear { terms, .. } => {
+            for t in terms { if !a.rational_only(t) { return false } }
+            true
+        },
+    }
+}
+
+/// Whether `id` is zero wherever it is defined: `.Some(true)` and `.Some(false)` are proofs,
+/// `.None` means that this procedure cannot decide it. Complete for rational functions over Q.
+pub fn SymArena.vanishes(mut a: SymArena, id: u64) -> Option<bool> fails { EvalError, std.DivByZero, std.Overflow } {
+    let (n, d) = a.fraction(id, 0u64)?
+    let den = a.expand(d, 0u64)?
+    if a.is_zero(den) { fail std.DivByZero {} }
+    let num = a.expand(n, 0u64)?
+    // Function arguments can hide fractions, so one more pass settles nested rewrites.
+    num = a.expand(num, 0u64)?
+    if a.is_zero(num) { return .Some(true) }
+    if a.value(num) is .Some(_) || a.rational_only(num) { return .Some(false) }
+    .None
+}
+
+priv fn SymArena.depends(a: SymArena, id: u64, on: u64) -> bool {
+    if id == on { return true }
+    match a.nodes[id] {
+        .Var { .. } | .Pi {} => false,
+        .Call { arg, .. } => a.depends(arg, on),
+        .Power { base, .. } => a.depends(base, on),
+        .Product { factors } => {
+            for f in factors { if a.depends(f, on) { return true } }
+            false
+        },
+        .Linear { terms, .. } => {
+            for t in terms { if a.depends(t, on) { return true } }
+            false
+        },
+    }
+}
+
+/// The derivative of `id` when `id` is affine in `x`, i.e. its slope does not contain `x`.
+priv fn SymArena.slope(mut a: SymArena, id: u64, x: u64) -> Option<u64> fails { EvalError, std.DivByZero, std.Overflow } {
+    let d = a.diff(id, x)?
+    if a.is_zero(d) || a.depends(d, x) { return .None }
+    .Some(d)
+}
+
+/// Antiderivative of `x^n * g(l)`, `l` affine in `x`, by repeated parts. `turns` counts sin/cos steps.
+priv fn SymArena.integrate_parts(mut a: SymArena, x: u64, n: i64, f: SymFn, arg: u64, slope: u64) -> u64 fails { EvalError, std.DivByZero, std.Overflow } {
+    let inv = a.divide(a.int(1)?, slope)?
+    let acc = a.int(0)?
+    let coeff = a.int(1)?
+    let kind = f
+    let k = n
+    while true {
+        // The antiderivative of kind(l) is sign * next(l) / slope.
+        let next = if kind == SymFn.Exp { SymFn.Exp } else if kind == SymFn.Sin { SymFn.Cos } else { SymFn.Sin }
+        let g = a.call(next, arg)?
+        coeff = a.mul(coeff, inv)?
+        if kind == SymFn.Sin { coeff = a.scale(coeff, rational.Rational.from_i64(-1))? }
+        let xk = a.power(x, k)?
+        let term = a.mul(a.mul(coeff, xk)?, g)?
+        acc = a.add(acc, term)?
+        if k == 0i64 { return acc }
+        coeff = a.scale(coeff, rational.Rational.from_i64(-k))?
+        kind = next
+        k -= 1i64
+    }
+    acc
+}
+
+priv fn SymArena.integrate_term(mut a: SymArena, id: u64, x: u64) -> Option<u64> fails { EvalError, std.DivByZero, std.Overflow } {
+    let constant = a.int(1)?
+    let n = 0i64
+    let rest = Vec.new<SymFactor>()
+    let all = Vec.new<SymFactor>()
+    a.push_factors(id, 1i64, mut all)
+    for f in all {
+        if f.base == x { n += f.exp }
+        else if a.depends(f.base, x) { rest.push(f) }
+        else {
+            let p = a.power(f.base, f.exp)?
+            constant = a.mul(constant, p)?
+        }
+    }
+    let body = if rest.len() == 0u64 {
+        if n == -1i64 {
+            // ln(x^2)/2 is an antiderivative of 1/x on both sides of zero.
+            let sq = a.power(x, 2i64)?
+            let l = a.call(SymFn.Ln, sq)?
+            a.scale(l, rational.Rational.from_ratio(1, 2)?)?
+        } else {
+            let p = a.power(x, n + 1i64)?
+            a.scale(p, rational.Rational.from_ratio(1, n + 1i64)?)?
+        }
+    } else if rest.len() == 1u64 {
+        let f = rest[0]
+        if a.nodes[f.base] is .Call { f: g, arg } && f.exp == 1i64 && n >= 0i64 && n <= 32i64 {
+            if g == SymFn.Ln || g == SymFn.Sqrt {
+                if n != 0i64 { return .None }
+                let .Some(s) = a.slope(arg, x)? else { return .None }
+                let inv = a.divide(a.int(1)?, s)?
+                if g == SymFn.Ln {
+                    let t = a.mul(arg, f.base)?
+                    a.mul(a.sub(t, arg)?, inv)?
+                } else {
+                    let t = a.mul(arg, f.base)?
+                    a.scale(a.mul(t, inv)?, rational.Rational.from_ratio(2, 3)?)?
+                }
+            } else {
+                let .Some(s) = a.slope(arg, x)? else { return .None }
+                a.integrate_parts(x, n, g, arg, s)?
+            }
+        } else if n == 0i64 {
+            let .Some(s) = a.slope(f.base, x)? else { return .None }
+            let inv = a.divide(a.int(1)?, s)?
+            let p = if f.exp == -1i64 {
+                let sq = a.power(f.base, 2i64)?
+                let l = a.call(SymFn.Ln, sq)?
+                a.scale(l, rational.Rational.from_ratio(1, 2)?)?
+            } else {
+                let q = a.power(f.base, f.exp + 1i64)?
+                a.scale(q, rational.Rational.from_ratio(1, f.exp + 1i64)?)?
+            }
+            a.mul(p, inv)?
+        } else { return .None }
+    } else { return .None }
+    .Some(a.mul(constant, body)?)
+}
+
+/// An antiderivative in `x` for sums of supported terms, or `.None`. The result is returned only
+/// after its derivative was proved equal to the integrand.
+pub fn SymArena.integral(mut a: SymArena, id: u64, x: u64) -> Option<u64> fails { EvalError, std.DivByZero, std.Overflow } {
+    for pass in 0u64..2u64 {
+        let form = if pass == 0u64 { id } else { a.expand(id, 0u64)? }
+        let p = a.parts(form)
+        let acc = a.scale(x, p.constant)?
+        let ok = for i in 0u64..p.terms.len() {
+            if a.integrate_term(p.terms[i], x)? is .Some(t) { acc = a.add_scaled(acc, t, p.coeffs[i])? } else { break false }
+        } else { true }
+        if !ok { continue }
+        let back = a.diff(acc, x)?
+        let gap = a.sub(back, id)?
+        if a.vanishes(gap)? is .Some(zero) && zero { return .Some(acc) }
+    }
+    .None
+}
+
+/// `id` with the variable node `from` replaced by `to`. The recorded conditions are replaced too, so
+/// a value outside the original domain fails even when the offending part cancelled.
+pub fn SymArena.at(mut a: SymArena, id: u64, from: u64, to: u64) -> u64 fails { EvalError, std.DivByZero, std.Overflow } {
+    let memo: Map<u64, u64> = Map.new()
+    let old = move a.conditions
+    a.conditions = []
+    for c in old {
+        let v = a.substitute(c.value, from, to, mut memo)?
+        a.require(c.relation, v)?
+    }
+    a.substitute(id, from, to, mut memo)?
+}

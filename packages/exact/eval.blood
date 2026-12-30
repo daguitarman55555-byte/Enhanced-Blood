@@ -14,6 +14,8 @@ pub enum EvalError {
     FreeVariable {},
     /// The working precision cannot separate a value from zero; internal to `enclose`.
     Undecided {},
+    Unsupported {},
+    Certificate {},
 }
 
 @derive(Copy)
@@ -150,6 +152,8 @@ pub fn evaluate(input: str) -> rational.Rational fails { EvalError, std.Malforme
         EvalError.UnknownName { at } => { fail EvalError.UnknownName { at } },
         EvalError.FreeVariable {} => { fail EvalError.FreeVariable {} },
         EvalError.Undecided {} => { fail EvalError.Undecided {} },
+        EvalError.Unsupported {} => { fail EvalError.Unsupported {} },
+        EvalError.Certificate {} => { fail EvalError.Certificate {} },
         EvalError.NonIntegerExponent {} => {
             let _valid = evaluate_mode(input, true)?
             fail EvalError.NonIntegerExponent {}

@@ -14,13 +14,14 @@ exe="$PWD/build/exact"; logs="$(mktemp -d)"; trap 'rm -rf "$logs"' EXIT
 pids=(); names=()
 start() { local name="$1"; shift; "$@" > "$logs/$name" 2>&1 & pids+=("$!"); names+=("$name"); }
 for suite in differential algebra_differential json_contract audit_boundaries poly_certificates quadratic_certificates \
-    real_root_certificates square_free_inequality symbolic_oracle algebra_v6; do
+    real_root_certificates square_free_inequality expression_oracle algebra_v6 real_root_details symbolic_oracle hermite_oracle; do
     start "$suite" python3 "tests/$suite.py" "$exe"
 done
 start bigint python3 tests/bigint_large_differential.py "$PWD/build/bigint-probe"
 start batch python3 tests/batch_cases.py "$exe" "$PWD/build/cases.json"
 start code_map python3 tests/code_map_contract.py
 start audit_resume python3 tests/audit_resume_contract.py
+start source_inventory python3 tests/source_inventory_contract.py
 start ai_tools python3 tests/ai_tools_contract.py
 failed=0
 for i in "${!pids[@]}"; do

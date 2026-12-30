@@ -63,6 +63,33 @@ This is a scoped engineering milestone, not a claim of completion or a measured 
 
 ## v0.0.6 continuation
 
+- [x] Rebuilt the patched standard-library sysroot including patch 0004; full exact integration suite passed.
+- [x] Native symbolic rational grammar, domain-preserving simplification and exact differentiation/evaluation/equation solving.
+- [x] Repeated derivative recurrence with fallback; independently validated and benchmarked against stepwise reduction.
+- [x] Complete tracked Blood source inventory and lexical candidate report, with historical lint coverage distinguished from semantic proof.
+- [ ] Complete compiler-wide native lint and upstream package triage.
+- [ ] Self-hosted compiler and stage-two verification; general symbolic calculus and algebraic/complex arithmetic.
+
+## v0.0.7 continuation
+
+- [x] Certified exact rational Hermite integration and algebraic-logarithm RootSum representation.
+- [x] Independent 125 reference integrations and additional domain/status assertions; native bootstrap and rebuilt patched store validated via GitHub Actions.
+- [x] Bounded native CI fallback when interactive executor is unavailable.
+- [ ] Benchmark rational integration against equivalent exact workloads.
+- [ ] Full compiler-wide semantic audit, hotspot profiling and self-host/stage-two gates.
+- [ ] General symbolic integration, multivariate algebra and higher-degree complex root isolation.
+
+## v0.0.8 continuation
+
+- [x] Native exact root multiplicities, verified square-free factor reconstruction and interval width refinement.
+- [x] Both baseline and rebuilt patched-store test gates passed via CI.
+- [x] First full stage-one self-host compiler executable successfully built in CI.
+- [ ] Stage-one test gate with compiler-specific rebuilt store; stage-two build and verification. A corrected run is underway.
+- [ ] Compiler-wide audit resumed on separate bounded CI branch; await checkpoint.
+- [ ] Full performance validation, multivariate/special-function math and complex root isolation.
+
+## v0.0.10 continuation
+
 - [x] Self-hosted build with patches 0001-0004: three stages, byte-identical.
 - [x] Exact factorization, multiplicities, complex roots, inequalities, symbolic calculus and enclosures (see `docs/AUDIT_006.md`).
 - [x] Packed AVX2/AVX-512 matrix products in pure Blood (`blas.Fast`, `blas.FastPar`).
