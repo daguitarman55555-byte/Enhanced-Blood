@@ -1,0 +1,31 @@
+namespace gravity
+
+// Geometric units. Signed radial and polar Mino-time velocities.
+// Second-order separated equations avoid manual sign flips at turning points.
+// Exterior Boyer-Lindquist chart only; excludes the coordinate axis.
+@derive(Copy)
+pub struct KerrMino {
+    pub r: f64,
+    pub ur: f64,
+    pub theta: f64,
+    pub utheta: f64,
+    pub t: f64,
+    pub phi: f64,
+}
+
+// Caller supplies sin(theta), cos(theta) from the current state.
+// Returns None outside the supported coordinate chart.
+pub fn kerr_mino_rhs(s: KerrMino, m: f64, a: f64, e: f64, lz: f64, q: f64, kappa: f64, st: f64, ct: f64) -> Option<KerrMino> {
+    let r = s.r
+    let delta = r*r-2.0*m*r+a*a
+    let st2 = st*st
+    if m <= 0.0 || a*a > m*m || r <= m+std.f64.sqrt(m*m-a*a) || delta <= 0.0 || st2 <= 0.0 { return .None }
+    let p = e*(r*r+a*a)-a*lz
+    let k = kappa*r*r+(lz-a*e)*(lz-a*e)+q
+    let ar = 2.0*e*r*p-(r-m)*k-delta*kappa*r
+    let ath = a*a*(kappa-e*e)*st*ct+lz*lz*ct/(st2*st)
+    let dt = (r*r+a*a)*p/delta+a*(lz-a*e*st2)
+    let dp = a*p/delta+lz/st2-a*e
+    if !std.f64.is_finite(ar) || !std.f64.is_finite(ath) || !std.f64.is_finite(dt) || !std.f64.is_finite(dp) { return .None }
+    .Some(KerrMino { r:s.ur,ur:ar,theta:s.utheta,utheta:ath,t:dt,phi:dp })
+}
