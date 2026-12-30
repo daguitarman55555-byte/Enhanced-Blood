@@ -1,0 +1,36 @@
+namespace gravity
+
+// EIH acceleration in harmonic barycentric coordinates, SI units.
+// All bodies must have finite, distinct positions and weak-field velocities.
+// Precompute Newtonian potentials and accelerations once per RHS evaluation.
+pub fn potentials(bodies: [Body]) -> Vec<f64> {
+    let out = Vec.filled<f64>(bodies.len(),0.0)
+    for i in 0u64..bodies.len() {
+        for j in 0u64..bodies.len() {
+            if i == j { continue }
+            out[i] += bodies[j].mu / std.f64.sqrt(bodies[i].r.sub(bodies[j].r).length_sq())
+        }
+    }
+    out
+}
+
+pub fn eih_acceleration(bodies: [Body], u: [f64], an: [math.DVec3], i: u64) -> math.DVec3 {
+    let a = an[i]
+    let vi = bodies[i].v
+    let vi2 = vi.length_sq()
+    let c2 = C*C
+    for j in 0u64..bodies.len() {
+        if i == j { continue }
+        let d = bodies[i].r.sub(bodies[j].r)
+        let q = d.length_sq()
+        let inv = 1.0 / std.f64.sqrt(q)
+        let vj = bodies[j].v
+        let radial = d.dot(vj)*inv
+        let scalar = -4.0*u[i]-u[j]+vi2+2.0*vj.length_sq()-4.0*vi.dot(vj)-1.5*radial*radial-0.5*d.dot(an[j])
+        let factor = bodies[j].mu*inv/q/c2
+        a = a.add(d.scale(-factor*scalar))
+        a = a.add(vi.sub(vj).scale(factor*d.dot(vi.scale(4.0).sub(vj.scale(3.0)))))
+        a = a.add(an[j].scale(3.5*bodies[j].mu*inv/c2))
+    }
+    a
+}
