@@ -1,0 +1,189 @@
+namespace exact
+
+/// For a consistent system, the solution set is x = particular + sum(t_j * basis_j).
+/// basis is a flat list of nullspace basis vectors; pivots identify the constrained columns.
+/// witness contains rank row-combinations of original equations, proving the pivot minor has rank.
+pub struct AffineSolution {
+    pub particular: Vec<rational.Rational>,
+    pub basis: Vec<rational.Rational>,
+    pub pivots: Vec<u64>,
+    pub witness: Vec<rational.Rational>,
+}
+
+pub enum LinearSolution {
+    Affine { value: AffineSolution },
+    Inconsistent { witness: Vec<rational.Rational> },
+}
+
+/// Two bounded exact matrix-vector products; no use of the elimination algorithm.
+priv fn dot_row(matrix: [rational.Rational], vector: [rational.Rational], row: u64, width: u64, cols: u64) -> rational.Rational fails { EvalError } {
+    let sum = rational.Rational.zero()
+    for c in 0u64..cols {
+        let term = bounded(move matrix[row * width + c].mul(vector[c]))?
+        sum = bounded(move sum.add(term))?
+    }
+    sum
+}
+
+priv fn column_mix(matrix: [rational.Rational], weights: [rational.Rational], width: u64, col: u64) -> rational.Rational fails { EvalError } {
+    let sum = rational.Rational.zero()
+    for r in 0u64..weights.len() {
+        let term = bounded(move weights[r].mul(matrix[r * width + col]))?
+        sum = bounded(move sum.add(term))?
+    }
+    sum
+}
+
+/// Verify a certificate directly against the original augmented matrix, not via row reduction.
+pub fn verify_linear(input: [rational.Rational], rows: u64, cols: u64, result: LinearSolution) -> bool fails { EvalError } {
+    if rows == 0u64 || cols == 0u64 || rows > 16u64 || cols > 16u64 || input.len() != rows * (cols + 1u64) {
+        return false
+    }
+    for v in input { let _v = bounded(move v.clone())? }
+    let width = cols + 1u64
+    match result {
+        .Inconsistent { witness } => {
+            if witness.len() != rows { return false }
+            for v in witness { let _v = bounded(move v.clone())? }
+            let w = witness.view_of()
+            for c in 0u64..cols {
+                if !column_mix(input, w, width, c)?.is_zero() { return false }
+            }
+            column_mix(input, w, width, cols)?.is_one()
+        },
+        .Affine { value } => {
+            let rank = value.pivots.len()
+            if rank > rows || rank > cols || value.particular.len() != cols || value.basis.len() != (cols - rank) * cols || value.witness.len() != rank * rows {
+                return false
+            }
+            for v in value.particular { let _v = bounded(move v.clone())? }
+            for v in value.basis { let _v = bounded(move v.clone())? }
+            for v in value.witness { let _v = bounded(move v.clone())? }
+            for i in 0u64..rank {
+                let p = value.pivots[i]
+                if p >= cols || (i > 0u64 && p <= value.pivots[i - 1u64]) { return false }
+            }
+            let particular = value.particular.view_of()
+            for r in 0u64..rows {
+                if dot_row(input, particular, r, width, cols)? != input[r * width + cols] {
+                    return false
+                }
+            }
+            // The pivot-column submatrix of W*A is the identity, proving rank >= rank.
+            let all_weights = value.witness.view_of()
+            for i in 0u64..rank {
+                let weights = all_weights[i * rows..(i + 1u64) * rows]
+                for j in 0u64..rank {
+                    let m = column_mix(input, weights, width, value.pivots[j])?
+                    if i == j {
+                        if !m.is_one() { return false }
+                    } else if !m.is_zero() { return false }
+                }
+            }
+            // Basis vectors are null and form the identity on free coordinates,
+            // proving nullity >= cols - rank and completing the rank proof.
+            let all_basis = value.basis.view_of()
+            let pidx = 0u64
+            let free_index = 0u64
+            for c in 0u64..cols {
+                if pidx < rank && value.pivots[pidx] == c {
+                    pidx += 1u64
+                } else {
+                    for j in 0u64..(cols - rank) {
+                        let m = all_basis[j * cols + c]
+                        if j == free_index {
+                            if !m.is_one() { return false }
+                        } else if !m.is_zero() { return false }
+                    }
+                    free_index += 1u64
+                }
+            }
+            for j in 0u64..(cols - rank) {
+                let vec = all_basis[j * cols..(j + 1u64) * cols]
+                for r in 0u64..rows {
+                    if !dot_row(input, vec, r, width, cols)?.is_zero() { return false }
+                }
+            }
+            true
+        },
+    }
+}
+
+/// Exact Gauss-Jordan with row-operation witnesses. Bounded rectangular systems.
+pub fn solve_linear(input: [rational.Rational], rows: u64, cols: u64) -> LinearSolution fails { EvalError, std.DivByZero } {
+    if rows == 0u64 || cols == 0u64 || rows > 16u64 || cols > 16u64 {
+        fail EvalError.Limit {}
+    }
+    if input.len() != rows * (cols + 1u64) { fail EvalError.Syntax { at: 0u64 } }
+    let width = cols + 1u64 + rows
+    let a = Vec.with_capacity<rational.Rational>(rows * width)
+    for r in 0u64..rows {
+        for c in 0u64..(cols + 1u64) {
+            a.push(bounded(move input[r * (cols + 1u64) + c].clone())?)
+        }
+        for c in 0u64..rows {
+            a.push(if r == c { rational.Rational.one() } else { rational.Rational.zero() })
+        }
+    }
+    let pivots = Vec.with_capacity<u64>(cols)
+    let rank = 0u64
+    for c in 0u64..cols {
+        if rank == rows { break }
+        let p = rank
+        while p < rows && a[p * width + c].is_zero() { p += 1u64 }
+        if p == rows { continue }
+        if p != rank {
+            for j in 0u64..width {
+                let temp = a[p * width + j].clone()
+                a[p * width + j] = a[rank * width + j].clone()
+                a[rank * width + j] = temp
+            }
+        }
+        let pivot = a[rank * width + c].clone()
+        for j in c..width {
+            a[rank * width + j] = bounded(move a[rank * width + j].div(pivot)?)?
+        }
+        for r in 0u64..rows {
+            if r == rank { continue }
+            let scale = a[r * width + c].clone()
+            if scale.is_zero() { continue }
+            for j in c..width {
+                let term = bounded(move scale.mul(a[rank * width + j]))?
+                a[r * width + j] = bounded(move a[r * width + j].sub(term))?
+            }
+        }
+        pivots.push(c)
+        rank += 1u64
+    }
+    for r in rank..rows {
+        let rhs = a[r * width + cols].clone()
+        if !rhs.is_zero() {
+            let witness = Vec.with_capacity<rational.Rational>(rows)
+            for j in 0u64..rows {
+                witness.push(bounded(move a[r * width + cols + 1u64 + j].div(rhs)?)?)
+            }
+            return LinearSolution.Inconsistent { witness }
+        }
+    }
+    let particular = Vec.filled<rational.Rational>(cols, rational.Rational.zero())
+    let basis = Vec.with_capacity<rational.Rational>((cols - rank) * cols)
+    let witness = Vec.with_capacity<rational.Rational>(rank * rows)
+    for i in 0u64..rank {
+        particular[pivots[i]] = a[i * width + cols].clone()
+        for j in 0u64..rows {
+            witness.push(a[i * width + cols + 1u64 + j].clone())
+        }
+    }
+    let pidx = 0u64
+    for c in 0u64..cols {
+        if pidx < rank && pivots[pidx] == c {
+            pidx += 1u64
+        } else {
+            let vec = Vec.filled<rational.Rational>(cols, rational.Rational.zero())
+            vec[c] = rational.Rational.one()
+            for i in 0u64..rank { vec[pivots[i]] = a[i * width + c].neg() }
+            for v in vec { basis.push(v.clone()) }
+        }
+    }
+    LinearSolution.Affine { value: AffineSolution { particular, basis, pivots, witness } }
+}

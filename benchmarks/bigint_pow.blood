@@ -1,0 +1,26 @@
+namespace powbench
+
+priv fn sample(k: u64, exponent: u32, count: u64, dense: bool) -> (u64, u64) {
+    let base = std.bigint.BigInt.one().shl(k)
+    let b = if dense { base.add(std.bigint.BigInt.from_u64(3u64)) } else { base.clone() }
+    let e = exponent.black_box()
+    let _warm = b.pow(e).bit_len().black_box()
+    let start = std.perf.now_ns()
+    let sum: u64 = 0u64
+    for _ in 0u64..count {
+        let z = b.pow(e)
+        sum += z.bit_len().black_box()
+    }
+    (std.perf.now_ns() - start, sum)
+}
+
+pub fn main() needs { std.sys.Stdio } fails { std.sys.IoError } {
+    for dense in [false, true] {
+        for (k, exponent, count) in [(1u64, 1024u32, 2000u64), (64u64, 128u32, 1000u64), (1024u64, 128u32, 100u64)] {
+            for _ in 0..7 {
+                let (ns, sum) = sample(k, exponent, count, dense)
+                std.sys.Stdio.write_out("${dense},${k},${exponent},${count},${ns},${sum}\n")?
+            }
+        }
+    }
+}

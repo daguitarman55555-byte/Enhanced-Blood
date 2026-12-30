@@ -1,0 +1,56 @@
+namespace exact
+
+/// Coefficients are ascending in powers of x. Empty coefficient arrays are invalid.
+/// The output keeps its coefficient positions, including zero coefficients.
+pub fn differentiate(coeffs: [rational.Rational], order: u64) -> Vec<rational.Rational> fails { EvalError } {
+    if coeffs.len() == 0u64 || coeffs.len() > 257u64 || order > 256u64 {
+        fail EvalError.Limit {}
+    }
+    let out = Vec.with_capacity<rational.Rational>(coeffs.len())
+    if order >= coeffs.len() {
+        out.push(rational.Rational.zero())
+        return out
+    }
+    for i in order..coeffs.len() {
+        let a = bounded(move coeffs[i].clone())?
+        for j in 0u64..order {
+            a = bounded(move a.mul_i64((i - j).to_i64()))?
+        }
+        out.push(a)
+    }
+    out
+}
+
+/// Repeated antiderivative with all integration constants set to zero.
+pub fn integrate(coeffs: [rational.Rational], order: u64) -> Vec<rational.Rational> fails { EvalError, std.DivByZero } {
+    if coeffs.len() == 0u64 || coeffs.len() > 257u64 || order > 256u64 || coeffs.len() + order > 257u64 {
+        fail EvalError.Limit {}
+    }
+    let out = Vec.with_capacity<rational.Rational>(coeffs.len() + order)
+    for _ in 0u64..order {
+        out.push(rational.Rational.zero())
+    }
+    for i in 0u64..coeffs.len() {
+        let a = bounded(move coeffs[i].clone())?
+        for j in 0u64..order {
+            a = bounded(move a.div_i64((i + j + 1u64).to_i64())?)?
+        }
+        out.push(a)
+    }
+    out
+}
+
+/// Horner evaluation is exact over Q, with an explicit intermediate size budget.
+pub fn polynomial_at(coeffs: [rational.Rational], x: rational.Rational) -> rational.Rational fails { EvalError } {
+    if coeffs.len() == 0u64 || coeffs.len() > 257u64 { fail EvalError.Limit {} }
+    let _x = bounded(move x.clone())?
+    let a = rational.Rational.zero()
+    let i = coeffs.len()
+    while i > 0u64 {
+        i -= 1u64
+        let c = bounded(move coeffs[i].clone())?
+        a = bounded(move a.mul(x))?
+        a = bounded(move a.add(c))?
+    }
+    a
+}

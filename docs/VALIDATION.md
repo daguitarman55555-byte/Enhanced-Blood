@@ -17,3 +17,12 @@ Run date: 2026-12-29. Linux x86-64, Intel Xeon Platinum 8573C environment. Boots
 - Exact evaluator was built with the official compiler's bundled std library, not the patched compiler. The patched standard-library tests are separate evidence.
 - No committed speedup measurement yet. A one-shift specialization is an algorithmic improvement on dyadic powers, not evidence of a general runtime speedup. Dense-base regression benchmarks and broad compiler tests are required.
 - Exact results are currently provided for bounded rational arithmetic, not the full mathematics domain; Python oracle is a differential test, not a formal proof checker.
+
+## 0.0.2 follow-up
+
+- Fixed CPU-affinity, interleaved benchmark: targeted dyadic speedups 8.78x, 47.85x and 481.22x. Non-dyadic control medians within 3.5%. See BENCHMARKS.md for methodology and raw data; this supersedes the earlier "no committed speedup" note.
+- Full upstream BigInt test file: 56/56 passed. Upstream rational package: 20/20 passed.
+- Exact library: 5/5 native tests, 500 expression oracle cases, 12 boundary/precedence cases, 600 polynomial oracle cases, 300 linear certificates (25 unique, 146 affine, 129 inconsistent), 10 JSON contract cases. Zero lint findings.
+- AI inspection command successfully returned structured check, lint and map results for the exact package.
+- Second full self-host attempt with BLOOD_JOBS=1 was killed after 6m23s (exit 137); no compiler executable. A measured source patch and passing standard-library tests do not substitute for a self-hosted compiler.
+- Patched standard-library store build succeeded: 388 source files sealed in a K2 sysroot. The released bootstrap plus patched store is a working integrated toolchain. Using BLOOD_STD_STORE pointed at that fresh store and a separate compiler cache, the exact package typecheck, all five native tests, native build and all 1,422 external cases passed again. This does not establish full compiler self-hosting.

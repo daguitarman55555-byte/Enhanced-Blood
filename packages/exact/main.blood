@@ -1,21 +1,126 @@
 namespace exact
 
-pub fn main() needs { std.sys.Stdio, std.sys.Env } fails { std.sys.IoError } {
-    let args = std.os.args()
-    if args.len() != 1u64 {
-        std.sys.Stdio.write_out("USAGE exact 'expression'\n")?
-        return
+priv fn format_values(values: [rational.Rational], json: bool) -> str {
+    let out = std.text.with_capacity(64u64)
+    out.push("[")
+    for i in 0u64..values.len() {
+        if i != 0u64 { out.push(",") }
+        if json { out.push("\"") }
+        out.push(values[i].to_str())
+        if json { out.push("\"") }
     }
-    let output = try {
+    out.push("]")
+    out
+}
+
+priv fn format_pivots(values: [u64]) -> str {
+    let out = std.text.with_capacity(64u64)
+    out.push("[")
+    for i in 0u64..values.len() {
+        if i != 0u64 { out.push(",") }
+        out.push("${values[i]}")
+    }
+    out.push("]")
+    out
+}
+
+priv fn small_nat(s: str) -> u64 fails { EvalError, std.Malformed, std.DivByZero, std.Overflow } {
+    let x = evaluate(s)?
+    if x.den().bit_len() != 1u64 || x.num().bit_len() > 10u64 { fail EvalError.Limit {} }
+    let n = x.num().to_i64_checked()?
+    if n < 0i64 { fail EvalError.Limit {} }
+    n.to_u64()
+}
+
+priv fn parse_values(args: [str], start: u64, max_count: u64) -> Vec<rational.Rational> fails { EvalError, std.Malformed, std.DivByZero, std.Overflow } {
+    if start > args.len() || args.len() - start > max_count { fail EvalError.Limit {} }
+    let vals = Vec.with_capacity<rational.Rational>(args.len() - start)
+    for i in start..args.len() { vals.push(evaluate(args[i])?) }
+    vals
+}
+
+// The only strings passed to status are internal constant labels, never user text.
+priv fn status(code: str, message: str, json: bool) -> str {
+    if json { return "{\"status\":\"${code}\",\"message\":\"${message}\"}" }
+    if message == "" { return code.clone() }
+    "${code} ${message}"
+}
+
+priv fn rational_result(value: rational.Rational, json: bool) -> str {
+    let text = value.to_str()
+    if json { return "{\"status\":\"EXACT\",\"kind\":\"rational\",\"value\":\"${text}\"}" }
+    "EXACT ${text}"
+}
+
+priv fn dispatch(args: [str], json: bool) -> str fails { EvalError, std.Malformed, std.DivByZero, std.Overflow } {
+    if args.len() == 1u64 {
         let value = evaluate(args[0])?
-        "EXACT ${value.to_str()}"
+        return rational_result(value, json)
+    }
+    if args.len() >= 3u64 {
+        let cmd = args[0]
+        if cmd == "poly-diff" || cmd == "poly-integrate" || cmd == "poly-at" {
+            let coeffs = parse_values(args, 2u64, 257u64)?
+            if cmd == "poly-at" {
+                let x = evaluate(args[1])?
+                let y = polynomial_at(coeffs.view_of(), x)?
+                return rational_result(y, json)
+            }
+            let order = small_nat(args[1])?
+            let result = if cmd == "poly-diff" {
+                differentiate(coeffs.view_of(), order)?
+            } else {
+                integrate(coeffs.view_of(), order)?
+            }
+            let formatted = format_values(result.view_of(), json)
+            return if json { "{\"status\":\"EXACT\",\"kind\":\"polynomial\",\"coefficients\":${formatted}}" } else { "EXACT COEFFS ${formatted}" }
+        }
+        if cmd == "linear" {
+            let rows = small_nat(args[1])?
+            let cols = small_nat(args[2])?
+            let matrix = parse_values(args, 3u64, 272u64)?
+            let result = solve_linear(matrix.view_of(), rows, cols)?
+            if !verify_linear(matrix.view_of(), rows, cols, result)? {
+                return status("INTERNAL_ERROR", "certificate verification failed", json)
+            }
+            match result {
+                .Inconsistent { witness } => {
+                    let formatted = format_values(witness.view_of(), json)
+                    return if json { "{\"status\":\"PROVEN_UNSAT\",\"kind\":\"linear\",\"witness\":${formatted}}" } else { "PROVEN_UNSAT witness=${formatted}" }
+                },
+                .Affine { value } => {
+                    let kind = if value.pivots.len() == cols { "UNIQUE" } else { "AFFINE" }
+                    let part = format_values(value.particular.view_of(), json)
+                    let basis = format_values(value.basis.view_of(), json)
+                    let pivots = format_pivots(value.pivots.view_of())
+                    let witness = format_values(value.witness.view_of(), json)
+                    return if json {
+                        "{\"status\":\"EXACT\",\"kind\":\"linear\",\"solution\":\"${kind}\",\"particular\":${part},\"basis\":${basis},\"pivots\":${pivots},\"witness\":${witness}}"
+                    } else {
+                        "EXACT ${kind} particular=${part} basis=${basis} pivots=${pivots} witness=${witness}"
+                    }
+                },
+            }
+        }
+    }
+    if json { return status("INVALID", "usage", true) }
+    "USAGE exact 'expression' | poly-diff order c0 c1 ... | poly-integrate order c0 c1 ... | poly-at x c0 c1 ... | linear rows cols augmented-row-major"
+}
+
+pub fn main() needs { std.sys.Stdio, std.sys.Env } fails { std.sys.IoError } {
+    let all_args = std.os.args()
+    let args: [str] = all_args
+    let json = args.len() > 0u64 && args[0] == "--json"
+    let start = if json { 1u64 } else { 0u64 }
+    let output = try {
+        dispatch(args[start..args.len()], json)?
     } catch {
-        EvalError.Syntax { at } => "INVALID syntax at byte ${at}",
-        EvalError.Limit {} => "RESOURCE_LIMIT",
-        EvalError.NonIntegerExponent {} => "UNSUPPORTED non-integer exponent",
-        std.Malformed { .. } => "INVALID numeric literal",
-        std.DivByZero {} => "UNDEFINED division by zero",
-        std.Overflow {} => "RESOURCE_LIMIT",
+        EvalError.Syntax { at } => if json { "{\"status\":\"INVALID\",\"message\":\"syntax\",\"byte_offset\":${at}}" } else { "INVALID syntax at byte ${at}" },
+        EvalError.Limit {} => status("RESOURCE_LIMIT", "", json),
+        EvalError.NonIntegerExponent {} => status("UNSUPPORTED", "non-integer exponent", json),
+        std.Malformed { .. } => status("INVALID", "numeric literal", json),
+        std.DivByZero {} => status("UNDEFINED", "division by zero", json),
+        std.Overflow {} => status("RESOURCE_LIMIT", "", json),
     }
     std.sys.Stdio.write_out("${output}\n")?
 }

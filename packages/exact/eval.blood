@@ -1,11 +1,13 @@
 namespace exact
 
+@derive(Copy)
 pub enum EvalError {
     Syntax { at: u64 },
     Limit {},
     NonIntegerExponent {},
 }
 
+@derive(Copy)
 priv struct Parser {
     priv at: u64,
 }

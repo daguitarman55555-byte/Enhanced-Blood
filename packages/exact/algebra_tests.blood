@@ -1,0 +1,78 @@
+namespace exact
+
+test "exact polynomial derivatives antiderivatives and evaluation" {
+    let coeffs: [rational.Rational; 4] = [
+        rational.Rational.from_i64(1), rational.Rational.from_i64(2),
+        rational.Rational.from_i64(3), rational.Rational.from_i64(4)
+    ]
+    let d = differentiate(coeffs, 2u64)?
+    assert d.len() == 2u64
+    assert d[0].to_str() == "6"
+    assert d[1].to_str() == "24"
+    let a = integrate(coeffs, 3u64)?
+    let back = differentiate(a.view_of(), 3u64)?
+    assert back.len() == coeffs.len()
+    for i in 0u64..coeffs.len() { assert back[i] == coeffs[i] }
+    assert polynomial_at(coeffs, rational.Rational.parse("1/2")?)?.to_str() == "13/4"
+    let same = integrate(coeffs, 0u64)?
+    assert same.len() == coeffs.len()
+    for i in 0u64..coeffs.len() { assert same[i] == coeffs[i] }
+    let zero = differentiate(coeffs, 10u64)?
+    assert zero.len() == 1u64 && zero[0].is_zero()
+}
+
+priv fn matrix(values: [i64]) -> Vec<rational.Rational> {
+    let out = Vec.with_capacity<rational.Rational>(values.len())
+    for v in values { out.push(rational.Rational.from_i64(v)) }
+    out
+}
+
+test "unique affine and inconsistent linear certificates" {
+    let a = matrix([1i64, 2i64, 5i64, 3i64, -1i64, 4i64])
+    let x = solve_linear(a.view_of(), 2u64, 2u64)?
+    assert verify_linear(a.view_of(), 2u64, 2u64, x)?
+    match x {
+        .Affine { value } => {
+            assert value.pivots.len() == 2u64
+            assert value.particular[0].to_str() == "13/7"
+            assert value.particular[1].to_str() == "11/7"
+        },
+        .Inconsistent { .. } => { assert false },
+    }
+    let b = matrix([1i64, 2i64, 5i64, 2i64, 4i64, 10i64])
+    let y = solve_linear(b.view_of(), 2u64, 2u64)?
+    assert verify_linear(b.view_of(), 2u64, 2u64, y)?
+    match y {
+        .Affine { value } => {
+            assert value.pivots.len() == 1u64
+            assert value.basis[0].to_str() == "-2"
+            assert value.basis[1].is_one()
+        },
+        .Inconsistent { .. } => { assert false },
+    }
+    let c = matrix([1i64, 2i64, 5i64, 2i64, 4i64, 11i64])
+    let z = solve_linear(c.view_of(), 2u64, 2u64)?
+    assert verify_linear(c.view_of(), 2u64, 2u64, z)?
+    match z {
+        .Affine { .. } => { assert false },
+        .Inconsistent { witness } => {
+            assert witness[0].to_str() == "-2"
+            assert witness[1].is_one()
+        },
+    }
+    // The witness for one input must not be accepted for a different input.
+    assert !verify_linear(b.view_of(), 2u64, 2u64, z)?
+}
+
+test "verification rejects forged solution and rank witnesses" {
+    let a = matrix([1i64, 2i64, 5i64, 2i64, 4i64, 10i64])
+    let forged = LinearSolution.Affine { value: AffineSolution {
+        particular: matrix([5i64, 0i64]),
+        basis: matrix([-2i64, 1i64]),
+        pivots: Vec.filled<u64>(1u64, 0u64),
+        witness: matrix([0i64, 0i64]),
+    } }
+    assert !verify_linear(a.view_of(), 2u64, 2u64, forged)?
+    let invalid = LinearSolution.Inconsistent { witness: matrix([0i64, 0i64]) }
+    assert !verify_linear(a.view_of(), 2u64, 2u64, invalid)?
+}

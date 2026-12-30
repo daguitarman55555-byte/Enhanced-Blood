@@ -2,14 +2,16 @@
 
 Experimental extension of the Blood language for rigorous scientific computing and AI-assisted programming. The complete upstream source is pinned as a Git submodule; enhancements are maintained as reviewable patches until their test and release gates pass.
 
-## Current scope (0.0.1, development)
+## Current scope (0.0.2, development)
 
 - Blood 0.0.26 baseline, upstream commit `5e39bf1df33b6f948a10ad29dc8060682bf0233d`.
 - Native Blood exact rational expression evaluator; uses upstream `rational` and `std.bigint` rather than floating point.
-- Experimental signed power-of-two BigInt exponentiation patch.
+- Measured signed power-of-two BigInt exponentiation optimization (8.78–481.22x on three targeted workloads; non-dyadic controls within 3.5%).
+- Exact polynomial calculus, rational rectangular linear systems, and independently checkable certificates.
+- AI-friendly JSON result protocol and an inspector for compiler diagnostics, lints, module maps and source outlines.
 - Native tests and an independent deterministic Python Fraction oracle.
 
-This is not a finished compiler or general-purpose mathematical solver. The supported arithmetic subset is evaluated exactly; other forms must not be presented as proven answers. See [roadmap](docs/ROADMAP.md) and [validation](docs/VALIDATION.md).
+This is not a finished compiler or general-purpose mathematical solver. The supported arithmetic subset is evaluated exactly; other forms must not be presented as proven answers. See [roadmap](docs/ROADMAP.md), [validation](docs/VALIDATION.md), [benchmarks](docs/BENCHMARKS.md), and [certificate protocol](docs/EXACT_API.md).
 
 ## Getting started
 
@@ -44,4 +46,33 @@ The submodule keeps its upstream license and notices. Licensing of original addi
 
 ## Exact expression contract
 
-ASCII integer and finite decimal literals, parentheses, unary plus/minus, addition, subtraction, multiplication, division, and integer exponentiation. Powers associate to the right and bind more tightly than unary signs; `-2^2 = -4`. Inputs are never converted to floating point. `0^0 = 1` follows the underlying rational library's algebraic convention. Division by zero and negative powers of zero are undefined; non-integer powers are unsupported. No variables, implicit multiplication, scientific notation, radicals, functions, symbolic calculus or natural-language questions yet. Input length, literal length, parse depth, exponent magnitude and intermediate bit size are restricted to prevent unbounded resource use. Limits are conservative. Status prefixes are machine-readable; CLI process exit is currently zero for mathematical status results.
+ASCII integer and finite decimal literals, parentheses, unary plus/minus, addition, subtraction, multiplication, division, and integer exponentiation. Powers associate to the right and bind more tightly than unary signs; `-2^2 = -4`. Inputs are never converted to floating point. `0^0 = 1` follows the underlying rational library's algebraic convention. Division by zero and negative powers of zero are undefined; non-integer powers are unsupported. No implicit multiplication, scientific notation, radicals, functions, general symbolic expressions or natural-language questions yet. Polynomial calculus and linear systems are supported through explicit coefficient/matrix commands. Input length, literal length, parse depth, exponent magnitude and intermediate bit size are restricted to prevent unbounded resource use. Limits are conservative. Status prefixes are machine-readable; CLI process exit is currently zero for mathematical status results.
+
+## Exact algebra and AI tools
+
+Coefficients are supplied in ascending order (constant first). Numbers or rational expressions may be used as scalar arguments.
+
+~~~sh
+./build/exact poly-diff 2 1 2 3 4
+# EXACT COEFFS [6,24]  (6 + 24*x)
+./build/exact poly-integrate 1 1 2 3
+# EXACT COEFFS [0,1,1,1]  (x + x^2 + x^3)
+./build/exact poly-at 1/2 1 2 3
+# EXACT 11/4
+./build/exact linear 2 2 1 2 5 3 -1 4
+# EXACT UNIQUE particular=[13/7,11/7] ...
+./build/exact --json '1/3'
+# {"status":"EXACT","kind":"rational","value":"1/3"}
+python3 scripts/ai-inspect.py
+bash scripts/benchmark-pow.sh
+~~~
+
+Matrix input is row-major, with the final entry of each row the right-hand side. The solver verifies every certificate against the original input before emitting EXACT or PROVEN_UNSAT. All exact numeric JSON values are strings so that AI tools and JavaScript clients preserve arbitrary precision. Integration returns the canonical antiderivative with integration constants set to zero; its general family adds a polynomial of degree less than the integration order.
+
+To build and validate an Enhanced Blood toolchain using the baseline compiler and patched standard-library source (rather than rebuilding the entire compiler):
+
+~~~sh
+bash scripts/test-enhanced-toolchain.sh
+~~~
+
+It stages a new sealed standard-library store and runs the exact library tests using that store. Full self-hosting of the compiler is still a separate release gate.

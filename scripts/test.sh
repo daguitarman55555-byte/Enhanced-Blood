@@ -6,3 +6,5 @@ blood check exact.main
 blood test packages/exact
 blood build exact.main -o "$PWD/build/exact"
 python3 tests/differential.py "$PWD/build/exact"
+python3 tests/algebra_differential.py "$PWD/build/exact"
+python3 tests/json_contract.py "$PWD/build/exact"

@@ -26,7 +26,19 @@
 ## Phase 4 — solver
 - Exact algebra and equation solving, multivariable derivatives, integrals for supported classes, limits, linear differential equations, and provable inequalities.
 - Separate answers, assumptions, domain restrictions, certificates and unsupported cases.
-- Status taxonomy: EXACT, UNDEFINED, INVALID, UNSUPPORTED, RESOURCE_LIMIT; future PROVEN_UNSAT, CONDITIONAL and UNKNOWN.
+- Status taxonomy: EXACT, UNDEFINED, INVALID, UNSUPPORTED, RESOURCE_LIMIT; PROVEN_UNSAT; future CONDITIONAL and UNKNOWN.
 - Never claim a universal solver. General theorem proving and arbitrary equation solving have undecidable domains; elementary closed forms do not always exist. Exact representations may require unevaluated integrals or special functions, with proofs and explicit conventions.
 
 Release criteria: documented supported semantics, independent differential and property tests, compiler bootstrap, bounded failure modes, performance evidence, and a reproducible build. The current milestone is a development snapshot, not completion.
+
+
+## Midpoint checkpoint (requested stopping point)
+
+- [x] Pinned upstream source, tested released bootstrap, sealed patched standard-library store, and passed integration tests with that store.
+- [x] Measured isolated runtime optimization, exact parity and non-dyadic controls.
+- [x] Bounded exact rational arithmetic, arbitrary supported polynomial-order calculus, and certified rectangular linear systems.
+- [x] JSON exact results, native compiler diagnostics inspection and reproducible test/benchmark commands.
+- [ ] Self-hosted compiler rebuild and compiler-stage verification: environment has killed two builds (including one worker).
+- [ ] General symbolic algebra, algebraic numbers, automated calculus, and performance changes to the compiler's own frontend/backend remain later work.
+
+This is a scoped engineering milestone, not a claim of completion or a measured percentage of all possible language/solver functionality.
