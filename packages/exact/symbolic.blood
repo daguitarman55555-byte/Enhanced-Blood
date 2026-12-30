@@ -251,3 +251,23 @@ pub fn symbolic_zero_polynomial(f: Symbolic) -> Vec<rational.Rational> fails { E
     }
     allowed
 }
+
+/// Remove excluded roots with all their multiplicities, retaining the
+/// order of zeros at every point in the original rational expression domain.
+/// Each iteration removes a certified monic GCD and strictly lowers degree.
+pub fn symbolic_zero_polynomial_details(f: Symbolic) -> Vec<rational.Rational> fails { EvalError,std.DivByZero } {
+    let allowed=poly_copy(f.numerator.view_of(),65u64)?
+    if poly_zero(allowed.view_of()) { return allowed }
+    for e in f.excluded.view_of() {
+        while allowed.len()>1u64 {
+            let w=polynomial_gcd(allowed.view_of(),e.view_of())?
+            if !verify_polynomial_gcd(allowed.view_of(),e.view_of(),w)? { fail EvalError.Certificate {} }
+            if w.gcd.len()==1u64 { break }
+            if w.cofactor_a.len()>=allowed.len() { fail EvalError.Certificate {} }
+            allowed=move w.cofactor_a
+        }
+        if allowed.len()==1u64 { break }
+    }
+    allowed
+}
+

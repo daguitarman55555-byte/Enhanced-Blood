@@ -180,3 +180,9 @@ Method and check behind each answer:
 Limits: `factor` degree 32 and 65,536 recombinations; `complex-roots` degree 24; `matrix` 16 x 16;
 `enclose` 1,000 digits; `series` order 32; the 8,192-bit budget elsewhere. Functions: `sin`, `cos`, `exp`,
 `ln`, `sqrt`, and the constant `pi`, over the reals. `sin(x)^2 + cos(x)^2` is not reduced to 1.
+
+## Domain-aware symbolic zero multiplicities (combined release candidate)
+
+`./build/exact --json symbolic-solve-details 64 '(x-1)^4*(x+2)^3*(x-1)/(x-1)'`
+
+Returns exact real-root intervals and multiplicities restricted to the original domain (only -2, multiplicity 3, in this example). Interval width is at most 2^(-bits), bits 0..256, numerator degree at most 64. Verified GCD cofactors remove every occurrence of an excluded root; the nested detailed real-root certificate verifies isolation and multiplicity. The independent oracle accepts only positive rescalings of signed Sturm remainders, as required for the primitive chain. ALL_DOMAIN and PROVEN_UNSAT preserve their earlier meaning. Unsupported and resource-limit states are explicit.
