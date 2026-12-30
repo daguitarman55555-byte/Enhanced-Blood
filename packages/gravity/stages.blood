@@ -84,6 +84,7 @@ pub struct PersistentIntegrator {
     pub input: Vec<Body>,
     pub work: StageWorkspace,
     pub fsal_valid: bool,
+    pub trial_ready: bool,
     pub use_simd: bool,
     pub lanes: u64,
     pub error: f64,
@@ -94,10 +95,13 @@ pub fn persistent_integrator(b: [Body]) -> PersistentIntegrator {
     let input = Vec.with_capacity<Body>(b.len())
     for p in b { base.push(p); input.push(p) }
     let work = initialize_stages(b,stage_workspace(b.len()))
-    PersistentIntegrator { base,input,work,fsal_valid:false,use_simd:false,lanes:1u64,error:0.0 }
+    PersistentIntegrator { base,input,work,fsal_valid:false,trial_ready:false,use_simd:false,lanes:1u64,error:0.0 }
 }
 
 pub fn persistent_trial(p: PersistentIntegrator, h: f64, rtol: f64, atol_r: f64, atol_v: f64) -> PersistentIntegrator {
+    p.trial_ready = false
+    p.error = 2.0
+    if !std.f64.is_finite(h) || h <= 0.0 || !std.f64.is_finite(rtol) || rtol < 0.0 || !std.f64.is_finite(atol_r) || atol_r <= 0.0 || !std.f64.is_finite(atol_v) || atol_v <= 0.0 { return p }
     let n = p.work.n
     for k in 0u64..7u64 {
         p.work = build_dp_stage(p.base.view_of(),k,h,move p.work)
@@ -122,16 +126,18 @@ pub fn persistent_trial(p: PersistentIntegrator, h: f64, rtol: f64, atol_r: f64,
         let ev = dv.length()/(atol_v+rtol*std.f64.max(p.base[i].v.length(),end.v.length()))
         if !std.f64.is_finite(er) || !std.f64.is_finite(ev) { p.error = std.f64.max(p.error,2.0) } else { p.error = std.f64.max(p.error,std.f64.max(er,ev)) }
     }
+    p.trial_ready = true
     p
 }
 
 pub fn persistent_accept(p: PersistentIntegrator) -> PersistentIntegrator {
-    if p.error > 1.0 || !p.fsal_valid { return p }
+    if !p.trial_ready || !std.f64.is_finite(p.error) || p.error > 1.0 || !p.fsal_valid { return p }
     let n = p.work.n
     for i in 0u64..n {
         p.base[i] = p.work.stages[6u64*n+i]
         p.work.derivatives[i] = p.work.derivatives[6u64*n+i]
     }
+    p.trial_ready = false
     p
 }
 
@@ -142,7 +148,7 @@ pub fn persistent_backend(p: PersistentIntegrator, use_simd: bool) -> Persistent
 
 pub fn persistent_lanes(p: PersistentIntegrator, lanes: u64) -> PersistentIntegrator {
     let selected = if lanes == 2u64 || lanes == 4u64 { lanes } else { 1u64 }
-    if p.lanes != selected { p.fsal_valid = false }
+    if p.lanes != selected { p.fsal_valid = false; p.trial_ready = false }
     p.lanes = selected
     p.use_simd = selected != 1u64
     p
