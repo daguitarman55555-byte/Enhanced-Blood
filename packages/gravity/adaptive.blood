@@ -1,0 +1,28 @@
+namespace gravity
+
+// RK4 step doubling with fifth-order local extrapolation.
+// Caller retries rejected steps and bounds h. Position/velocity absolute
+// tolerances have distinct SI units. No state is accepted on rejection.
+pub struct AdaptiveTrial {
+    pub state: Vec<Body>,
+    pub error: f64,
+    pub accepted: bool,
+}
+
+pub fn adaptive_trial(b: [Body], h: f64, rtol: f64, atol_r: f64, atol_v: f64) -> AdaptiveTrial {
+    let coarse = coupled_step(b,h)
+    let half = coupled_step(b,h*0.5)
+    let fine = coupled_step(half.view_of(),h*0.5)
+    let out = Vec.with_capacity<Body>(b.len())
+    let error = 0.0
+    for i in 0u64..b.len() {
+        let dr = fine[i].r.sub(coarse[i].r).scale(1.0/15.0)
+        let dv = fine[i].v.sub(coarse[i].v).scale(1.0/15.0)
+        let er = dr.length()/(atol_r+rtol*std.f64.max(b[i].r.length(),fine[i].r.length()))
+        let ev = dv.length()/(atol_v+rtol*std.f64.max(b[i].v.length(),fine[i].v.length()))
+        error = std.f64.max(error,std.f64.max(er,ev))
+        if !std.f64.is_finite(er) || !std.f64.is_finite(ev) { error = 2.0 }
+        out.push(Body { mu: b[i].mu, r: fine[i].r.add(dr), v: fine[i].v.add(dv) })
+    }
+    AdaptiveTrial { state: out, error, accepted: error <= 1.0 }
+}
