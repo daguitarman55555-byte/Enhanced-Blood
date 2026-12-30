@@ -84,16 +84,24 @@ pub fn newton_taylor_step(b: [Body], h: f64, w: NewtonTaylor, out: Vec<Body>) ->
         }
     }
     for i in 0u64..n {
-        let pos = Vec.filled<f64>(3u64,0.0)
-        let vel = Vec.filled<f64>(3u64,0.0)
-        for c in 0u64..3u64 {
-            let base = (3u64*i+c)*s
-            for k in 0u64..s {
-                pos[c] += w.r[base+k]
-                if k > 0u64 { vel[c] += k.to_f64()*w.r[base+k]/h }
-            }
+        let base = 3u64*i*s
+        let x = w.r[base+w.order]
+        let y = w.r[base+s+w.order]
+        let z = w.r[base+2u64*s+w.order]
+        let vx = 0.0
+        let vy = 0.0
+        let vz = 0.0
+        let k = w.order
+        while k > 0u64 {
+            vx += x
+            vy += y
+            vz += z
+            k -= 1u64
+            x += w.r[base+k]
+            y += w.r[base+s+k]
+            z += w.r[base+2u64*s+k]
         }
-        out[i] = Body { mu: b[i].mu, r: math.DVec3.new(pos[0u64],pos[1u64],pos[2u64]), v: math.DVec3.new(vel[0u64],vel[1u64],vel[2u64]) }
+        out[i] = Body { mu: b[i].mu, r: math.DVec3.new(x,y,z), v: math.DVec3.new(vx/h,vy/h,vz/h) }
     }
     (move w,move out)
 }
