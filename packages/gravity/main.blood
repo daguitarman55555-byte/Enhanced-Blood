@@ -1,0 +1,61 @@
+namespace gravity
+
+// SI units; collision-free point masses. 1PN test-particle limit only.
+pub const C: f64 = 299792458.0
+
+@derive(Copy)
+pub struct Body {
+    pub mu: f64,
+    pub r: math.DVec3,
+    pub v: math.DVec3,
+}
+
+// Newtonian acceleration from every other body; no allocation.
+pub fn acceleration(bodies: [Body], i: u64) -> math.DVec3 {
+    let a = math.DVec3.ZERO
+    for j in 0u64..bodies.len() {
+        if i == j { continue }
+        let d = bodies[j].r.sub(bodies[i].r)
+        let q = d.length_sq()
+        let inv = 1.0 / std.f64.sqrt(q)
+        a = a.add(d.scale(bodies[j].mu * inv / q))
+    }
+    a
+}
+
+// Harmonic-coordinate Schwarzschild test-particle correction, O(c^-2).
+// r and v are relative to a fixed central mass; not full EIH.
+pub fn central_1pn(mu: f64, r: math.DVec3, v: math.DVec3) -> math.DVec3 {
+    let q = r.length_sq()
+    let inv = 1.0 / std.f64.sqrt(q)
+    let factor = mu * inv / q / (C * C)
+    r.scale(4.0 * mu * inv - v.length_sq()).add(v.scale(4.0 * r.dot(v))).scale(factor)
+}
+
+// Fixed-step RK4 for a test particle in a central 1PN field.
+priv fn central_acc(mu: f64, r: math.DVec3, v: math.DVec3) -> math.DVec3 {
+    let q = r.length_sq()
+    r.scale(-mu / (q * std.f64.sqrt(q))).add(central_1pn(mu,r,v))
+}
+
+pub fn central_step(mu: f64, b: Body, h: f64) -> Body {
+    let k1 = central_acc(mu,b.r,b.v)
+    let v2 = b.v.add(k1.scale(h * 0.5))
+    let k2 = central_acc(mu,b.r.add(b.v.scale(h * 0.5)),v2)
+    let v3 = b.v.add(k2.scale(h * 0.5))
+    let k3 = central_acc(mu,b.r.add(v2.scale(h * 0.5)),v3)
+    let v4 = b.v.add(k3.scale(h))
+    let k4 = central_acc(mu,b.r.add(v3.scale(h)),v4)
+    Body {
+        mu: b.mu,
+        r: b.r.add(b.v.add(v2.add(v3).scale(2.0)).add(v4).scale(h / 6.0)),
+        v: b.v.add(k1.add(k2.add(k3).scale(2.0)).add(k4).scale(h / 6.0)),
+    }
+}
+
+pub fn main() {
+    let mu = 132712440041939400000.0
+    let b = Body { mu: 0.0, r: math.DVec3.new(46000000000.0,0.0,0.0), v: math.DVec3.new(0.0,58980.0,0.0) }
+    for i in 0u64..1000u64 { b = central_step(mu,b,60.0) }
+    std.io.println("Mercury-like test orbit: x=${b.r.x} y=${b.r.y}")
+}
