@@ -1,0 +1,33 @@
+namespace gravity
+
+// Contiguous component arrays for future vectorized kernels.
+pub struct StateSoA {
+    pub x: Vec<f64>,
+    pub y: Vec<f64>,
+    pub z: Vec<f64>,
+    pub vx: Vec<f64>,
+    pub vy: Vec<f64>,
+    pub vz: Vec<f64>,
+    pub mu: Vec<f64>,
+}
+
+pub fn to_soa(b: [Body]) -> StateSoA {
+    let n = b.len()
+    let x = Vec.with_capacity<f64>(n)
+    let y = Vec.with_capacity<f64>(n)
+    let z = Vec.with_capacity<f64>(n)
+    let vx = Vec.with_capacity<f64>(n)
+    let vy = Vec.with_capacity<f64>(n)
+    let vz = Vec.with_capacity<f64>(n)
+    let mu = Vec.with_capacity<f64>(n)
+    for p in b {
+        x.push(p.r.x)
+        y.push(p.r.y)
+        z.push(p.r.z)
+        vx.push(p.v.x)
+        vy.push(p.v.y)
+        vz.push(p.v.z)
+        mu.push(p.mu)
+    }
+    StateSoA { x,y,z,vx,vy,vz,mu }
+}
