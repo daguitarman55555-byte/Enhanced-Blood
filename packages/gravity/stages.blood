@@ -75,3 +75,15 @@ pub fn build_dp_stage(b: [Body], k: u64, h: f64, w: StageWorkspace) -> StageWork
     }
     w
 }
+
+// Copy a stage into a reusable contiguous input buffer before force evaluation.
+pub fn stage_input(k: u64, input: Vec<Body>, w: StageWorkspace) -> Vec<Body> {
+    for i in 0u64..w.n { input[i] = w.stages[k*w.n+i] }
+    input
+}
+
+// Store an evaluated force in the corresponding derivative slot.
+pub fn store_stage_force(k: u64, w: StageWorkspace) -> StageWorkspace {
+    for i in 0u64..w.n { w.derivatives[k*w.n+i] = w.force.out[i] }
+    w
+}
