@@ -1,0 +1,40 @@
+namespace gravity
+
+pub struct GravityDiagnostics {
+    pub energy_per_g: f64,
+    pub momentum_per_g: math.DVec3,
+    pub angular_momentum_per_g: math.DVec3,
+    pub max_v_over_c: f64,
+    pub max_compactness: f64,
+    pub finite: bool,
+}
+
+ // Newtonian diagnostic quantities, not conserved 1PN invariants.
+pub fn gravity_diagnostics(b: [Body]) -> GravityDiagnostics {
+    let energy = 0.0
+    let momentum = math.DVec3.ZERO
+    let angular = math.DVec3.ZERO
+    let speed = 0.0
+    let compactness = 0.0
+    let finite = true
+    for i in 0u64..b.len() {
+        let p = b[i]
+        let v2 = p.v.length_sq()
+        energy += 0.5*p.mu*v2
+        momentum = momentum.add(p.v.scale(p.mu))
+        angular = angular.add(math.DVec3.new(p.r.y*p.v.z-p.r.z*p.v.y,p.r.z*p.v.x-p.r.x*p.v.z,p.r.x*p.v.y-p.r.y*p.v.x).scale(p.mu))
+        speed = std.f64.max(speed,std.f64.sqrt(v2)/C)
+        let potential = 0.0
+        if !std.f64.is_finite(p.mu) || p.mu < 0.0 || !std.f64.is_finite(p.r.length_sq()) || !std.f64.is_finite(v2) { finite = false }
+        for j in 0u64..b.len() {
+            if i == j { continue }
+            let r = p.r.sub(b[j].r).length()
+            if r <= 0.0 || !std.f64.is_finite(r) { finite = false; continue }
+            potential += b[j].mu/r
+            if j > i { energy -= p.mu*b[j].mu/r }
+        }
+        compactness = std.f64.max(compactness,potential/(C*C))
+    }
+    finite = finite && std.f64.is_finite(energy) && std.f64.is_finite(momentum.length_sq()) && std.f64.is_finite(angular.length_sq())
+    GravityDiagnostics { energy_per_g:energy,momentum_per_g:momentum,angular_momentum_per_g:angular,max_v_over_c:speed,max_compactness:compactness,finite }
+}
