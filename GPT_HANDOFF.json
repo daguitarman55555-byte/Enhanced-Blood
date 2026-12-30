@@ -5,13 +5,13 @@
   "This work started from v0.0.5 while main advanced to v0.0.9; both are merged here, and nothing from either side was dropped. The general expression engine is packages/exact/expressions.blood; symbolic.blood remains the rational-function engine from main.",
   "Previous claims were reproduced. The compiler now rebuilds itself in three byte-identical stages.",
   "New exact mathematics, faster large integers, fast matrix products, cancellable waits, and AI tools were added and tested against independent oracles.",
-  "Of the 50 objectives, 12 are done within stated limits, 24 are partial and 14 are not started. No compiler source was changed.",
+  "Of the 50 objectives, 12 are done within stated limits, 24 are partial and 14 are not started. Patches 0006 and 0008 change the compiler; every remaining test failure also occurs on pristine upstream.",
   "The tree has 4.8 million lines. Only this repository's own code and a few upstream files were read; the rest was linted, checked or tested. See the ledger."
  ],
  "commits": {
   "start": "4193fdbe193ed3b5c27a8056d0fc626feb9c8ff9",
   "merged_main": "bf7bb162412127f968432471c6154cdda1386b95",
-  "code": "c78fc4fc7947c356b04496b9b741c5244c461fda",
+  "code": "39fdc74bac99529b5194dfc1b4b41be4448d23bf",
   "end": "the commit that adds this file (`git log -1 -- GPT_HANDOFF.json`)",
   "upstream_pin": "5e39bf1df33b6f948a10ad29dc8060682bf0233d",
   "branch": "audit/independent-v0.0.6"
@@ -26,8 +26,8 @@
    "id": 1,
    "name": "Self-hosted compiler",
    "status": "done",
-   "evidence": "Rebuilds itself with all five patches (docs/VALIDATION.md)",
-   "remaining": "Compiler sources are upstream's, unmodified"
+   "evidence": "Rebuilds itself with all eight patches; stages 2 and 3 identical (docs/VALIDATION.md)",
+   "remaining": "One machine and platform only"
   },
   {
    "id": 2,
@@ -424,7 +424,7 @@
   }
  },
  "tests": {
-  "clean_clone": "35 exact and 357 upstream native tests and 19 external suites, all pass after the merge",
+  "clean_clone": "35 exact and 423 upstream native tests and 20 external suites, all pass",
   "std": "5585 run, 6 failed with Clang 18; the 3 needing headers pass with Clang 23",
   "pkg": "13884 run, 95 failed and 191 refused with Clang 18; the UI, crypto and QUIC groups behind them pass with Clang 23 and its libraries",
   "compiler": "19094 run with Clang 23, 44 failed; none is caused by the patches (docs/AUDIT_010.md)",
@@ -800,6 +800,21 @@
    "purpose": "all upstream changes of v0.0.10"
   },
   {
+   "path": "patches/0006-loop-source-and-literal-inference.patch",
+   "change": "added",
+   "purpose": "adapted for the merge"
+  },
+  {
+   "path": "patches/0007-bigint-gcd-limbs-modular-words.patch",
+   "change": "added",
+   "purpose": "adapted for the merge"
+  },
+  {
+   "path": "patches/0008-checked-conversions-and-brace-lint.patch",
+   "change": "added",
+   "purpose": "adapted for the merge"
+  },
+  {
    "path": "scripts/apply-patches.sh",
    "change": "modified",
    "purpose": "idempotent patch application"
@@ -870,6 +885,16 @@
    "purpose": "test suite or oracle"
   },
   {
+   "path": "tests/number_theory_differential.py",
+   "change": "added",
+   "purpose": "test suite or oracle"
+  },
+  {
+   "path": "tests/number_theory_probe.blood",
+   "change": "added",
+   "purpose": "test suite or oracle"
+  },
+  {
    "path": "tests/real_root_certificates.py",
    "change": "modified",
    "purpose": "test suite or oracle"
@@ -910,16 +935,57 @@
    "purpose": "this handoff, machine-readable"
   }
  ],
- "upstream_files_in_patch_0005": [
+ "upstream_files_in_patches": [
+  "compiler/check/expr/aggregate.blood",
+  "compiler/check/expr/assign.blood",
+  "compiler/check/expr/collection.blood",
+  "compiler/check/expr/scalar.blood",
+  "compiler/check/fails.blood",
+  "compiler/check/generic_tests.blood",
+  "compiler/check/loop_init_infer_tests.blood",
+  "compiler/check/pattern/refutable.blood",
+  "compiler/check/traits_concrete_tests.blood",
+  "compiler/check/types/obligations/defer.blood",
+  "compiler/check/types/obligations/elab.blood",
+  "compiler/check/untyped_lit_use_tests.blood",
+  "compiler/drive/cli_guide.blood",
+  "compiler/drive_core/why_summary.blood",
+  "compiler/drive_core/why_summary_tests.blood",
+  "compiler/ir/diag.blood",
+  "compiler/lint/bare_interp_tests.blood",
+  "compiler/lint/fixable_tests.blood",
+  "compiler/lint/lint_tests.blood",
+  "compiler/lint/rules/brace_name.blood",
+  "compiler/lint/types.blood",
+  "compiler/lint/walk_rules.blood",
+  "compiler/own/loop_source_tests.blood",
+  "compiler/own/mode/solve.blood",
+  "compiler/syntax/parse/expr.blood",
+  "compiler/syntax/parse_expr_tests.blood",
   "docs/guide/concurrency.md",
+  "docs/guide/ownership.md",
   "pkg/blas/README.md",
   "pkg/blas/fast.blood",
   "pkg/blas/fast_tests.blood",
   "pkg/blas/package.blood",
+  "pkg/rational/README.md",
+  "pkg/rational/diff_tests.blood",
+  "pkg/rational/gcd.blood",
+  "pkg/rational/rational.blood",
+  "pkg/rational/rational_tests.blood",
+  "skills/blood/SKILL.md",
+  "skills/blood/references/language.md",
+  "skills/blood/references/traps.md",
   "std/bigint.blood",
   "std/bigint/arith.blood",
+  "std/bigint/gcd.blood",
   "std/bigint/large.blood",
   "std/bigint_tests.blood",
+  "std/bits.blood",
+  "std/bits_tests.blood",
+  "std/num.blood",
+  "std/num_checked.blood",
+  "std/num_checked_tests.blood",
   "std/simd_gemm.blood",
   "std/sync/latch.blood",
   "std/sync/latch_tests.blood",

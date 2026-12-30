@@ -3,10 +3,10 @@
 - This work started from v0.0.5 while main advanced to v0.0.9; both are merged here, and nothing from either side was dropped. The general expression engine is packages/exact/expressions.blood; symbolic.blood remains the rational-function engine from main.
 - Previous claims were reproduced. The compiler now rebuilds itself in three byte-identical stages.
 - New exact mathematics, faster large integers, fast matrix products, cancellable waits, and AI tools were added and tested against independent oracles.
-- Of the 50 objectives, 12 are done within stated limits, 24 are partial and 14 are not started. No compiler source was changed.
+- Of the 50 objectives, 12 are done within stated limits, 24 are partial and 14 are not started. Patches 0006 and 0008 change the compiler; every remaining test failure also occurs on pristine upstream.
 - The tree has 4.8 million lines. Only this repository's own code and a few upstream files were read; the rest was linted, checked or tested. See the ledger.
 
-Start `4193fdbe193ed3b5c27a8056d0fc626feb9c8ff9`, merged with main `bf7bb162412127f968432471c6154cdda1386b95`, code `c78fc4fc7947c356b04496b9b741c5244c461fda`; the handoff itself is the next commit on `audit/independent-v0.0.6`.
+Start `4193fdbe193ed3b5c27a8056d0fc626feb9c8ff9`, merged with main `bf7bb162412127f968432471c6154cdda1386b95`, code `39fdc74bac99529b5194dfc1b4b41be4448d23bf`; the handoff itself is the next commit on `audit/independent-v0.0.6`.
 The same content for programs: `GPT_HANDOFF.json`.
 
 ## Reproduce
@@ -20,7 +20,7 @@ bash scripts/benchmark-kernels.sh
 python3 scripts/audit-ledger.py summary
 ```
 
-Results: 35 exact and 357 upstream native tests and 19 external suites, all pass after the merge. Full suites: std 5585 run, 6 failed with Clang 18; the 3 needing headers pass with Clang 23; pkg 13884 run, 95 failed and 191 refused with Clang 18; the UI, crypto and QUIC groups behind them pass with Clang 23 and its libraries; compiler 19094 run with Clang 23, 44 failed; none is caused by the patches (docs/AUDIT_010.md).
+Results: 35 exact and 423 upstream native tests and 20 external suites, all pass. Full suites: std 5585 run, 6 failed with Clang 18; the 3 needing headers pass with Clang 23; pkg 13884 run, 95 failed and 191 refused with Clang 18; the UI, crypto and QUIC groups behind them pass with Clang 23 and its libraries; compiler 19094 run with Clang 23, 44 failed; none is caused by the patches (docs/AUDIT_010.md).
 Self-build commands and hashes are in [docs/VALIDATION.md](docs/VALIDATION.md).
 
 ## Unresolved
@@ -46,7 +46,7 @@ Self-build commands and hashes are in [docs/VALIDATION.md](docs/VALIDATION.md).
 
 | # | Objective | Status | What exists | What is missing or blocks it |
 |--:|---|---|---|---|
-| 1 | Self-hosted compiler | **done** | Rebuilds itself with all five patches (docs/VALIDATION.md) | Compiler sources are upstream's, unmodified |
+| 1 | Self-hosted compiler | **done** | Rebuilds itself with all eight patches; stages 2 and 3 identical (docs/VALIDATION.md) | One machine and platform only |
 | 2 | Reproducible stage builds | **done** | Three stages byte-identical, SHA-256 0474252f... | One machine only; repeat on another host |
 | 3 | Lexer | **not started** | Lint, check and upstream tests only | No defect found by tools; source not read. Start: ledger `next`, upstream/compiler/ |
 | 4 | Parser and AST | **not started** | As 3 | As 3 |
@@ -156,26 +156,26 @@ Source goes through lexer, parser, resolver, type and ownership checks, IR and L
 | upstream/site | 121 | 62,720 | 0 | 0 | 0 | 0 | 0 |
 | upstream/bench | 135 | 41,677 | 0 | 88 | 88 | 0 | 0 |
 | upstream/.github | 46 | 14,568 | 0 | 0 | 0 | 0 | 0 |
+| patches | 8 | 5,657 | 0 | 0 | 0 | 0 | 0 |
 | packages/exact | 28 | 4,719 | 0 | 0 | 0 | 0 | 0 |
 | upstream/skills | 21 | 2,938 | 0 | 0 | 0 | 0 | 0 |
 | upstream/editors | 12 | 2,930 | 0 | 0 | 0 | 0 | 0 |
 | upstream/docs | 55 | 2,898 | 0 | 0 | 0 | 0 | 0 |
 | upstream/examples | 35 | 2,456 | 0 | 0 | 24 | 0 | 0 |
-| patches | 5 | 2,309 | 0 | 0 | 0 | 0 | 0 |
-| tests | 22 | 1,506 | 0 | 0 | 0 | 0 | 0 |
-| docs | 32 | 1,381 | 0 | 0 | 0 | 0 | 1 |
+| tests | 24 | 1,638 | 0 | 0 | 0 | 0 | 0 |
+| docs | 32 | 1,430 | 0 | 0 | 0 | 0 | 1 |
 | upstream | 10 | 1,368 | 0 | 0 | 0 | 0 | 0 |
+| (root) | 4 | 1,318 | 0 | 0 | 0 | 0 | 0 |
 | upstream/releases | 10 | 1,303 | 0 | 0 | 0 | 0 | 0 |
-| (root) | 4 | 1,279 | 0 | 0 | 0 | 0 | 2 |
 | benchmarks | 42 | 846 | 0 | 0 | 0 | 0 | 0 |
 | tools | 5 | 639 | 0 | 0 | 0 | 0 | 0 |
-| scripts | 14 | 564 | 0 | 0 | 0 | 0 | 0 |
-| .github | 2 | 98 | 0 | 0 | 0 | 0 | 0 |
-| **Total** | 7243 | 4,842,969 | 1 | 6345 | 6369 | 5572 | 3 |
+| scripts | 14 | 567 | 0 | 0 | 0 | 0 | 0 |
+| .github | 2 | 106 | 0 | 0 | 0 | 0 | 0 |
+| **Total** | 7248 | 4,846,548 | 1 | 6345 | 6369 | 5572 | 1 |
 
 ## Changed files
 
-Compared with main at v0.0.9. Upstream changes live only in `patches/`. Patch 0005 touches: `docs/guide/concurrency.md`, `pkg/blas/README.md`, `pkg/blas/fast.blood`, `pkg/blas/fast_tests.blood`, `pkg/blas/package.blood`, `std/bigint.blood`, `std/bigint/arith.blood`, `std/bigint/large.blood`, `std/bigint_tests.blood`, `std/simd_gemm.blood`, `std/sync/latch.blood`, `std/sync/latch_tests.blood`, `std/sync/semaphore.blood`, `std/sync/semaphore_tests.blood`.
+Compared with main at v0.0.9. Upstream changes live only in `patches/`. The patches touch: `compiler/check/expr/aggregate.blood`, `compiler/check/expr/assign.blood`, `compiler/check/expr/collection.blood`, `compiler/check/expr/scalar.blood`, `compiler/check/fails.blood`, `compiler/check/generic_tests.blood`, `compiler/check/loop_init_infer_tests.blood`, `compiler/check/pattern/refutable.blood`, `compiler/check/traits_concrete_tests.blood`, `compiler/check/types/obligations/defer.blood`, `compiler/check/types/obligations/elab.blood`, `compiler/check/untyped_lit_use_tests.blood`, `compiler/drive/cli_guide.blood`, `compiler/drive_core/why_summary.blood`, `compiler/drive_core/why_summary_tests.blood`, `compiler/ir/diag.blood`, `compiler/lint/bare_interp_tests.blood`, `compiler/lint/fixable_tests.blood`, `compiler/lint/lint_tests.blood`, `compiler/lint/rules/brace_name.blood`, `compiler/lint/types.blood`, `compiler/lint/walk_rules.blood`, `compiler/own/loop_source_tests.blood`, `compiler/own/mode/solve.blood`, `compiler/syntax/parse/expr.blood`, `compiler/syntax/parse_expr_tests.blood`, `docs/guide/concurrency.md`, `docs/guide/ownership.md`, `pkg/blas/README.md`, `pkg/blas/fast.blood`, `pkg/blas/fast_tests.blood`, `pkg/blas/package.blood`, `pkg/rational/README.md`, `pkg/rational/diff_tests.blood`, `pkg/rational/gcd.blood`, `pkg/rational/rational.blood`, `pkg/rational/rational_tests.blood`, `skills/blood/SKILL.md`, `skills/blood/references/language.md`, `skills/blood/references/traps.md`, `std/bigint.blood`, `std/bigint/arith.blood`, `std/bigint/gcd.blood`, `std/bigint/large.blood`, `std/bigint_tests.blood`, `std/bits.blood`, `std/bits_tests.blood`, `std/num.blood`, `std/num_checked.blood`, `std/num_checked_tests.blood`, `std/simd_gemm.blood`, `std/sync/latch.blood`, `std/sync/latch_tests.blood`, `std/sync/semaphore.blood`, `std/sync/semaphore_tests.blood`.
 
 | File | Change | Purpose |
 |---|---|---|
@@ -247,6 +247,9 @@ Compared with main at v0.0.9. Upstream changes live only in `patches/`. Patch 00
 | `packages/exact/symbolic_tests.blood` | modified | adapted for the merge |
 | `packages/exact/v6_tests.blood` | added | native tests for v0.0.10 |
 | `patches/0005-large-integers-matrix-kernels-cancellable-waits.patch` | added | all upstream changes of v0.0.10 |
+| `patches/0006-loop-source-and-literal-inference.patch` | added | adapted for the merge |
+| `patches/0007-bigint-gcd-limbs-modular-words.patch` | added | adapted for the merge |
+| `patches/0008-checked-conversions-and-brace-lint.patch` | added | adapted for the merge |
 | `scripts/apply-patches.sh` | modified | idempotent patch application |
 | `scripts/audit-ledger.py` | added | resumable audit ledger |
 | `scripts/benchmark-kernels.sh` | added | integer and matrix benchmarks |
@@ -261,6 +264,8 @@ Compared with main at v0.0.9. Upstream changes live only in `patches/`. Patch 00
 | `tests/bigint_probe.blood` | added | test suite or oracle |
 | `tests/code_map_contract.py` | modified | test suite or oracle |
 | `tests/expression_oracle.py` | added | test suite or oracle |
+| `tests/number_theory_differential.py` | added | test suite or oracle |
+| `tests/number_theory_probe.blood` | added | test suite or oracle |
 | `tests/real_root_certificates.py` | modified | test suite or oracle |
 | `tests/square_free_inequality.py` | added | test suite or oracle |
 | `tests/wasm_parity.mjs` | added | test suite or oracle |
