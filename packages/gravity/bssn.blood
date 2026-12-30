@@ -26,6 +26,7 @@ pub struct BssnWorkspace {
     pub momentum:f64,
     pub connection:f64,
     pub damping:f64,
+    pub dissipation:f64,
 }
 priv fn bssn_zero() -> BssnCell {
     BssnCell {g:[0.0;9],a:[0.0;9],phi:0.0,k:0.0,alpha:0.0,gamma:math.DVec3.ZERO}
@@ -67,7 +68,7 @@ pub fn bssn_workspace(grid:AdmGrid) -> Option<BssnWorkspace> {
     let .Some(p)=adm_workspace(grid) else {return .None}
     let .Some(c)=adm_workspace(grid) else {return .None}
     let n=grid.nx*grid.ny*grid.nz
-    .Some(BssnWorkspace {physical:move p,conformal:move c,p:Vec.filled<AdmCell>(n,adm_minkowski()),c:Vec.filled<AdmCell>(n,adm_minkowski()),delta:Vec.filled<math.DVec3>(n,math.DVec3.ZERO),stage:Vec.filled<BssnCell>(n,bssn_zero()),rhs:Vec.filled<BssnCell>(n,bssn_zero()),sum:Vec.filled<BssnCell>(n,bssn_zero()),steps:0u64,hamiltonian:0.0,momentum:0.0,connection:0.0,damping:0.1})
+    .Some(BssnWorkspace {physical:move p,conformal:move c,p:Vec.filled<AdmCell>(n,adm_minkowski()),c:Vec.filled<AdmCell>(n,adm_minkowski()),delta:Vec.filled<math.DVec3>(n,math.DVec3.ZERO),stage:Vec.filled<BssnCell>(n,bssn_zero()),rhs:Vec.filled<BssnCell>(n,bssn_zero()),sum:Vec.filled<BssnCell>(n,bssn_zero()),steps:0u64,hamiltonian:0.0,momentum:0.0,connection:0.0,damping:0.1,dissipation:0.0})
 }
 priv fn bssn_contracted(geo:AdmGeometry) -> math.DVec3 {
     let v:[f64;3]=[0.0;3]
@@ -75,7 +76,7 @@ priv fn bssn_contracted(geo:AdmGeometry) -> math.DVec3 {
     math.DVec3.new(v[0],v[1],v[2])
 }
 priv fn bssn_prepare(mut w:BssnWorkspace,data:[BssnCell],h:f64) -> bool {
-    if data.len()!=w.p.len() || !w.damping.is_finite() || w.damping<0.0 || h*w.damping>1.0{return false}
+    if data.len()!=w.p.len() || !w.dissipation.is_finite() || w.dissipation<0.0 || w.dissipation>0.5 || !w.damping.is_finite() || w.damping<0.0 || h*w.damping>1.0{return false}
     let gauge_speed=1.0
     for i in 0u64..data.len() {
         let .Some(a)=bssn_to_adm(data[i]) else {return false}
@@ -150,6 +151,7 @@ priv fn bssn_eval(mut w:BssnWorkspace,data:[BssnCell],h:f64) -> bool {
             }
         }
         da.gamma=math.DVec3.new(gam[0],gam[1],gam[2]).sub(delta.scale(w.damping))
+        if w.dissipation>0.0 {da=bssn_ko(data,w.physical.grid,p,da,w.dissipation)}
         if !da.k.is_finite() || !da.phi.is_finite() || !da.alpha.is_finite() || !da.gamma.is_finite(){return false}
         for i in 0u64..9u64 {if !da.g[i].is_finite() || !da.a[i].is_finite(){return false}}
         w.rhs[p]=da
@@ -161,6 +163,26 @@ priv fn bssn_add(a:BssnCell,b:BssnCell,h:f64) -> BssnCell {
     for i in 0u64..9u64 {v.g[i]+=h*b.g[i];v.a[i]+=h*b.a[i]}
     v.phi+=h*b.phi;v.k+=h*b.k;v.alpha+=h*b.alpha;v.gamma=v.gamma.add(b.gamma.scale(h))
     v
+}
+// Sixth derivative Kreiss-Oliger filter for fourth-order spatial scheme.
+// Periodic grid only. Constant modes vanish; Nyquist modes decay at eps/h.
+// Optional, off by default, and not a cure for puncture or boundary error.
+priv fn bssn_ko(data:[BssnCell],grid:AdmGrid,p:u64,rhs:BssnCell,eps:f64) -> BssnCell {
+    let out=rhs
+    let spacing:[f64;3]=[grid.dx,grid.dy,grid.dz]
+    for axis in 0u64..3u64 {
+        let factor=eps/(64.0*spacing[axis])
+        let weights:[f64;3]=[15.0,-6.0,1.0]
+        // Difference form cancels exactly for constant data.
+        for j in 0u64..3u64 {
+            let d=(j+1u64).to_i64()
+            let plus=adm_index(grid,p,axis,d);let minus=adm_index(grid,p,axis,-d)
+            let q=bssn_add(data[plus],data[p],-1.0)
+            let r=bssn_add(data[minus],data[p],-1.0)
+            out=bssn_add(out,bssn_add(q,r,1.0),factor*weights[j])
+        }
+    }
+    out
 }
 pub fn bssn_step(mut w:BssnWorkspace,mut data:Vec<BssnCell>,h:f64) -> bool {
     if !h.is_finite() || h<=0.0 || !bssn_eval(mut w,data.view_of(),h){return false}

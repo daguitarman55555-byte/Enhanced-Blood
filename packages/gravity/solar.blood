@@ -72,7 +72,7 @@ priv fn solar_visible_frame(b:[Body]) -> Option<str> {
 // Output a complete, directly loadable viewer document. Bounded allocation;
 // never return a truncated JSON document after a failed integration.
 pub fn solar_trajectory(days:u64) -> Option<str> {
-    solar_trajectory_physical_profile(days,true,true,1e-12,3600.0,4u64,9u64)
+    solar_trajectory_physical_profile(days,true,true,1e-12,3600.0,4u64,11u64)
 }
 pub fn solar_trajectory_model(days:u64,extended:bool,rtol:f64,max_h:f64) -> Option<str> {
     solar_trajectory_profile(days,extended,true,rtol,max_h,2u64)
@@ -81,9 +81,10 @@ pub fn solar_trajectory_profile(days:u64,extended:bool,perturbers:bool,rtol:f64,
     solar_trajectory_physical_profile(days,extended,perturbers,rtol,max_h,lanes,0u64)
 }
 pub fn solar_trajectory_physical_profile(days:u64,extended:bool,perturbers:bool,rtol:f64,max_h:f64,lanes:u64,profile:u64) -> Option<str> {
-    if profile>10u64 {return .None}
+    if profile>14u64 {return .None}
+    if (profile==11u64 || profile==13u64) && lanes!=4u64 {return .None}
     if days>3660u64 || (lanes!=1u64 && lanes!=2u64 && lanes!=4u64) {return .None}
-    let b=if profile>=4u64 {solar_kuiper_state(profile==5u64 || profile==7u64 || profile==10u64,profile>=6u64)} else if profile>=2u64 {solar_full_initial_state()} else if perturbers {solar_perturbing_state()} else {solar_model_initial_state()}
+    let b=if profile>=11u64 {solar_all_perturbers(false)} else if profile>=4u64 {solar_kuiper_state(profile==5u64 || profile==7u64 || profile==10u64,profile>=6u64)} else if profile>=2u64 {solar_full_initial_state()} else if perturbers {solar_perturbing_state()} else {solar_model_initial_state()}
     let initial=gravity_diagnostics(b.view_of())
     if !initial.finite {return .None}
     let sampler=trajectory_sampler(b.view_of(),lanes,1800.0)
@@ -92,10 +93,19 @@ pub fn solar_trajectory_physical_profile(days:u64,extended:bool,perturbers:bool,
         if profile>=9u64 {figures[2u64].orientation=3u64;tides[2u64].orientation=3u64}
         let .Some(configured)=persistent_extended(move sampler.integrator,figures.view_of(),tides.view_of(),solar_spin(),2460676.5-2451545.0) else {return .None}
         sampler.integrator=move configured
+        if profile==11u64 || profile==13u64 {
+            let .Some(configured)=persistent_major_count(move sampler.integrator,11u64) else {return .None}
+            sampler.integrator=move configured
+        }
+        if profile>=13u64 {
+            let .Some(a)=lunar_rigid_initial(2460676.5-2451545.0) else {return .None}
+            let .Some(configured)=persistent_rigid(move sampler.integrator,4u64,lunar_rigid_inertia(),a) else {return .None}
+            sampler.integrator=move configured
+        }
         let radiation:Vec<RadiationPressure>=[RadiationPressure {source:0u64,target:3u64,fraction:2e-14},RadiationPressure {source:0u64,target:4u64,fraction:1.44e-13}]
         let .Some(configured)=persistent_radiation(move sampler.integrator,radiation.view_of()) else {return .None}
         sampler.integrator=move configured
-        if profile==8u64 || profile==9u64 {
+        if profile==8u64 || profile==9u64 || profile>=11u64 {
             let rings:Vec<CircularRing>=[solar_circular_ring()]
             let .Some(configured)=persistent_rings(move sampler.integrator,rings.view_of()) else {return .None}
             sampler.integrator=move configured
@@ -111,8 +121,10 @@ pub fn solar_trajectory_physical_profile(days:u64,extended:bool,perturbers:bool,
     if profile>=4u64 {model="${model} + 9 further asteroids + 30 KBOs"} else if profile>=2u64 {model="${model} + 14 additional minor bodies"}
     if profile>=6u64 {model="EIH 1PN + solar frame dragging + Sun/Earth/Moon degree 2/5/6 gravity + delayed tides + radiation pressure + Pluto + 40 asteroids + 30 KBOs"}
     if profile==5u64 || profile==7u64 || profile==10u64 {model="${model} + 36-point integrated Kuiper belt ring"}
-    if profile==8u64 || profile==9u64 {model="${model} + 36-point prescribed Kuiper belt ring"}
-    if profile>=9u64 {model="${model} + DE440 PA attitude"}
+    if profile==8u64 || profile==9u64 || profile>=11u64 {model="${model} + 36-point prescribed Kuiper belt ring"}
+    if profile>=11u64 {model="EIH 1PN + solar frame dragging + Sun/Earth/Moon figure + delayed tides + radiation pressure + Pluto + all 343 asteroids + 30 KBOs + prescribed Kuiper belt ring"}
+    if profile==11u64 || profile==13u64 {model="${model} (major-pair 1PN; all Newtonian interactions)"}
+    if profile>=13u64 {model="${model} + independently evolved lunar rigid attitude"} else if profile>=9u64 {model="${model} + DE440 PA attitude"}
     out.push("{\"epoch_jd_tdb\":\"2460676.5\",\"frame\":\"SSB ecliptic J2000\",\"units\":\"SI\",\"sample_seconds\":86400,\"model\":\"${model}\",\"integrated_body_count\":${b.len()},\"names\":[\"Sun\",\"Mercury\",\"Venus\",\"Earth\",\"Moon\",\"Mars\",\"Jupiter\",\"Saturn\",\"Uranus\",\"Neptune\"],\"frames\":[")
     let .Some(first)=solar_visible_frame(sampler.integrator.base.view_of()) else {return .None}
     out.push(first)
@@ -122,6 +134,13 @@ pub fn solar_trajectory_physical_profile(days:u64,extended:bool,perturbers:bool,
         let .Some(frame)=solar_visible_frame(sampler.integrator.base.view_of()) else {return .None}
         out.push(",");out.push(frame)
     }
-    out.push("]}")
+    out.push("]")
+    if profile>=13u64 {
+        let a=rigid_axes(sampler.integrator.attitude)
+        let .Some(refa)=lunar_pa_axes(2460676.5-2451545.0+days.to_f64()) else {return .None}
+        let delta=std.f64.max(a.x.sub(refa.x).length(),std.f64.max(a.y.sub(refa.y).length(),a.z.sub(refa.z).length()))
+        out.push(",\"lunar_axis_max_chord\":${delta}")
+    }
+    out.push("}")
     .Some(out)
 }

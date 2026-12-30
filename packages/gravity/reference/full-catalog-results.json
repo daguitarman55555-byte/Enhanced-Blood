@@ -1,0 +1,776 @@
+{
+  "baseline_revision": "bca70036391e15c6478f1f8c76875f96a94973c6",
+  "compiler": "Blood 0.0.26 pinned + isolated Enhanced-Blood v0.0.10 std candidate",
+  "candidate_ref": "189a4bcd38d54dea29fc95d9a54301e5361d9b8f",
+  "native_tests": 57,
+  "catalog_count": 373,
+  "catalog_sha256": "7ada94f26d9da16321d5ab9c8e6ab1b4e65d14c33311d414965e80ee79d87b7e",
+  "notes": [
+    "Some timings concurrent; wall time is machine-dependent. No curve fitting.",
+    "Full-pair versus prefix agreement is empirical only.",
+    "Rigid 365 uses analytic PCK angular rates at initial epoch only, with later PA comparison for diagnostics.",
+    "Reduced certificate applies to normalized 3-body EIH ODE with exact decimal inputs, not observation uncertainties or all 384 bodies."
+  ],
+  "results": {
+    "all365": {
+      "integrated_bodies": 384,
+      "days": 365,
+      "model": "EIH 1PN + solar frame dragging + Sun/Earth/Moon figure + delayed tides + radiation pressure + Pluto + all 343 asteroids + 30 KBOs + prescribed Kuiper belt ring (major-pair 1PN; all Newtonian interactions) + DE440 PA attitude",
+      "errors": {
+        "0": {
+          "rms_m": 0.0,
+          "body_errors_m": {
+            "Sun": 0.0,
+            "Mercury": 0.0,
+            "Venus": 0.0,
+            "Earth": 0.0,
+            "Moon": 0.0,
+            "Mars": 0.0,
+            "Jupiter": 0.0,
+            "Saturn": 0.0,
+            "Uranus": 0.0,
+            "Neptune": 0.0
+          }
+        },
+        "1": {
+          "rms_m": 0.0006408491011345662,
+          "body_errors_m": {
+            "Sun": 8.690073079957565e-07,
+            "Mercury": 0.00026849658361886993,
+            "Venus": 0.00014074452734756624,
+            "Earth": 3.194860933766747e-05,
+            "Moon": 0.00044550880514282525,
+            "Mars": 9.667454450587606e-05,
+            "Jupiter": 0.00022023270181979897,
+            "Saturn": 0.000324496007051647,
+            "Uranus": 0.0016379327926722075,
+            "Neptune": 0.000984635364068706
+          }
+        },
+        "30": {
+          "rms_m": 0.10772144492302761,
+          "body_errors_m": {
+            "Sun": 6.5157039354977e-05,
+            "Mercury": 0.2891204216068124,
+            "Venus": 0.09397428230420914,
+            "Earth": 0.04917556740541547,
+            "Moon": 0.14316414729074156,
+            "Mars": 0.020985454592603467,
+            "Jupiter": 0.0017334850719454595,
+            "Saturn": 0.0019505006324798332,
+            "Uranus": 0.01587042849156575,
+            "Neptune": 0.0020075023315066984
+          }
+        },
+        "365": {
+          "rms_m": 3.5098731010557964,
+          "body_errors_m": {
+            "Sun": 0.008228415798081907,
+            "Mercury": 4.834403575286109,
+            "Venus": 5.464765963747662,
+            "Earth": 4.370461699745105,
+            "Moon": 6.125788729284939,
+            "Mars": 3.639337578802237,
+            "Jupiter": 0.2619806844552276,
+            "Saturn": 0.07289405818885057,
+            "Uranus": 0.005758410297973915,
+            "Neptune": 0.10916758565760078
+          }
+        },
+        "7": {
+          "rms_m": 0.007848194256764123,
+          "body_errors_m": {
+            "Sun": 6.350500088143359e-06,
+            "Mercury": 0.013569688472538114,
+            "Venus": 0.004576154216724622,
+            "Earth": 0.002342590070996219,
+            "Moon": 0.018454993937421935,
+            "Mars": 0.0016810927656792233,
+            "Jupiter": 0.0012043226431443241,
+            "Saturn": 0.0005925932992288631,
+            "Uranus": 0.0071804481946424826,
+            "Neptune": 0.002933063151786342
+          }
+        },
+        "90": {
+          "rms_m": 0.555718012554325,
+          "body_errors_m": {
+            "Sun": 0.0005348563029466279,
+            "Mercury": 1.297585596442958,
+            "Venus": 1.0555052902983022,
+            "Earth": 0.5072566028761578,
+            "Moon": 0.052353889908778865,
+            "Mars": 0.17131842600916522,
+            "Jupiter": 0.01644005562953437,
+            "Saturn": 0.011221270318631736,
+            "Uranus": 0.01624013043463265,
+            "Neptune": 0.01857101355865501
+          }
+        },
+        "180": {
+          "rms_m": 1.507156538704383,
+          "body_errors_m": {
+            "Sun": 0.002065122517405137,
+            "Mercury": 2.5528390485528822,
+            "Venus": 2.956864432786664,
+            "Earth": 2.156088257868527,
+            "Moon": 1.4947574627911508,
+            "Mars": 0.7528152628005013,
+            "Jupiter": 0.06402060480771203,
+            "Saturn": 0.024858717008762448,
+            "Uranus": 0.015261352323766637,
+            "Neptune": 0.021744066955873904
+          }
+        }
+      },
+      "wall_seconds": 47.858
+    },
+    "all730": {
+      "integrated_bodies": 384,
+      "days": 730,
+      "model": "EIH 1PN + solar frame dragging + Sun/Earth/Moon figure + delayed tides + radiation pressure + Pluto + all 343 asteroids + 30 KBOs + prescribed Kuiper belt ring (major-pair 1PN; all Newtonian interactions) + DE440 PA attitude",
+      "errors": {
+        "0": {
+          "rms_m": 0.0,
+          "body_errors_m": {
+            "Sun": 0.0,
+            "Mercury": 0.0,
+            "Venus": 0.0,
+            "Earth": 0.0,
+            "Moon": 0.0,
+            "Mars": 0.0,
+            "Jupiter": 0.0,
+            "Saturn": 0.0,
+            "Uranus": 0.0,
+            "Neptune": 0.0
+          }
+        },
+        "1": {
+          "rms_m": 0.0006408491011345662,
+          "body_errors_m": {
+            "Sun": 8.690073079957565e-07,
+            "Mercury": 0.00026849658361886993,
+            "Venus": 0.00014074452734756624,
+            "Earth": 3.194860933766747e-05,
+            "Moon": 0.00044550880514282525,
+            "Mars": 9.667454450587606e-05,
+            "Jupiter": 0.00022023270181979897,
+            "Saturn": 0.000324496007051647,
+            "Uranus": 0.0016379327926722075,
+            "Neptune": 0.000984635364068706
+          }
+        },
+        "30": {
+          "rms_m": 0.10772144492302761,
+          "body_errors_m": {
+            "Sun": 6.5157039354977e-05,
+            "Mercury": 0.2891204216068124,
+            "Venus": 0.09397428230420914,
+            "Earth": 0.04917556740541547,
+            "Moon": 0.14316414729074156,
+            "Mars": 0.020985454592603467,
+            "Jupiter": 0.0017334850719454595,
+            "Saturn": 0.0019505006324798332,
+            "Uranus": 0.01587042849156575,
+            "Neptune": 0.0020075023315066984
+          }
+        },
+        "365": {
+          "rms_m": 3.5098731010557964,
+          "body_errors_m": {
+            "Sun": 0.008228415798081907,
+            "Mercury": 4.834403575286109,
+            "Venus": 5.464765963747662,
+            "Earth": 4.370461699745105,
+            "Moon": 6.125788729284939,
+            "Mars": 3.639337578802237,
+            "Jupiter": 0.2619806844552276,
+            "Saturn": 0.07289405818885057,
+            "Uranus": 0.005758410297973915,
+            "Neptune": 0.10916758565760078
+          }
+        },
+        "7": {
+          "rms_m": 0.007848194256764123,
+          "body_errors_m": {
+            "Sun": 6.350500088143359e-06,
+            "Mercury": 0.013569688472538114,
+            "Venus": 0.004576154216724622,
+            "Earth": 0.002342590070996219,
+            "Moon": 0.018454993937421935,
+            "Mars": 0.0016810927656792233,
+            "Jupiter": 0.0012043226431443241,
+            "Saturn": 0.0005925932992288631,
+            "Uranus": 0.0071804481946424826,
+            "Neptune": 0.002933063151786342
+          }
+        },
+        "90": {
+          "rms_m": 0.555718012554325,
+          "body_errors_m": {
+            "Sun": 0.0005348563029466279,
+            "Mercury": 1.297585596442958,
+            "Venus": 1.0555052902983022,
+            "Earth": 0.5072566028761578,
+            "Moon": 0.052353889908778865,
+            "Mars": 0.17131842600916522,
+            "Jupiter": 0.01644005562953437,
+            "Saturn": 0.011221270318631736,
+            "Uranus": 0.01624013043463265,
+            "Neptune": 0.01857101355865501
+          }
+        },
+        "180": {
+          "rms_m": 1.507156538704383,
+          "body_errors_m": {
+            "Sun": 0.002065122517405137,
+            "Mercury": 2.5528390485528822,
+            "Venus": 2.956864432786664,
+            "Earth": 2.156088257868527,
+            "Moon": 1.4947574627911508,
+            "Mars": 0.7528152628005013,
+            "Jupiter": 0.06402060480771203,
+            "Saturn": 0.024858717008762448,
+            "Uranus": 0.015261352323766637,
+            "Neptune": 0.021744066955873904
+          }
+        },
+        "730": {
+          "rms_m": 6.262293827795441,
+          "body_errors_m": {
+            "Sun": 0.030702955582458225,
+            "Mercury": 10.08448195540494,
+            "Venus": 10.004633243970384,
+            "Earth": 8.925105378831896,
+            "Moon": 8.825052641420962,
+            "Mars": 5.6059992956288776,
+            "Jupiter": 1.1303739881777757,
+            "Saturn": 0.3041222308049852,
+            "Uranus": 0.03333698884569353,
+            "Neptune": 0.18761460705757116
+          }
+        }
+      },
+      "wall_seconds": 136.248
+    },
+    "all7": {
+      "integrated_bodies": 384,
+      "days": 7,
+      "model": "EIH 1PN + solar frame dragging + Sun/Earth/Moon figure + delayed tides + radiation pressure + Pluto + all 343 asteroids + 30 KBOs + prescribed Kuiper belt ring (major-pair 1PN; all Newtonian interactions) + DE440 PA attitude",
+      "errors": {
+        "0": {
+          "rms_m": 0.0,
+          "body_errors_m": {
+            "Sun": 0.0,
+            "Mercury": 0.0,
+            "Venus": 0.0,
+            "Earth": 0.0,
+            "Moon": 0.0,
+            "Mars": 0.0,
+            "Jupiter": 0.0,
+            "Saturn": 0.0,
+            "Uranus": 0.0,
+            "Neptune": 0.0
+          }
+        },
+        "1": {
+          "rms_m": 0.0006408491011345662,
+          "body_errors_m": {
+            "Sun": 8.690073079957565e-07,
+            "Mercury": 0.00026849658361886993,
+            "Venus": 0.00014074452734756624,
+            "Earth": 3.194860933766747e-05,
+            "Moon": 0.00044550880514282525,
+            "Mars": 9.667454450587606e-05,
+            "Jupiter": 0.00022023270181979897,
+            "Saturn": 0.000324496007051647,
+            "Uranus": 0.0016379327926722075,
+            "Neptune": 0.000984635364068706
+          }
+        },
+        "7": {
+          "rms_m": 0.007848194256764123,
+          "body_errors_m": {
+            "Sun": 6.350500088143359e-06,
+            "Mercury": 0.013569688472538114,
+            "Venus": 0.004576154216724622,
+            "Earth": 0.002342590070996219,
+            "Moon": 0.018454993937421935,
+            "Mars": 0.0016810927656792233,
+            "Jupiter": 0.0012043226431443241,
+            "Saturn": 0.0005925932992288631,
+            "Uranus": 0.0071804481946424826,
+            "Neptune": 0.002933063151786342
+          }
+        }
+      },
+      "wall_seconds": 1.235
+    },
+    "full7": {
+      "integrated_bodies": 384,
+      "days": 7,
+      "model": "EIH 1PN + solar frame dragging + Sun/Earth/Moon figure + delayed tides + radiation pressure + Pluto + all 343 asteroids + 30 KBOs + prescribed Kuiper belt ring + DE440 PA attitude",
+      "errors": {
+        "0": {
+          "rms_m": 0.0,
+          "body_errors_m": {
+            "Sun": 0.0,
+            "Mercury": 0.0,
+            "Venus": 0.0,
+            "Earth": 0.0,
+            "Moon": 0.0,
+            "Mars": 0.0,
+            "Jupiter": 0.0,
+            "Saturn": 0.0,
+            "Uranus": 0.0,
+            "Neptune": 0.0
+          }
+        },
+        "1": {
+          "rms_m": 0.0006408491011345662,
+          "body_errors_m": {
+            "Sun": 8.690073079957565e-07,
+            "Mercury": 0.00026849658361886993,
+            "Venus": 0.00014074452734756624,
+            "Earth": 3.194860933766747e-05,
+            "Moon": 0.00044550880514282525,
+            "Mars": 9.667454450587606e-05,
+            "Jupiter": 0.00022023270181979897,
+            "Saturn": 0.000324496007051647,
+            "Uranus": 0.0016379327926722075,
+            "Neptune": 0.000984635364068706
+          }
+        },
+        "7": {
+          "rms_m": 0.007848194256764123,
+          "body_errors_m": {
+            "Sun": 6.350500088143359e-06,
+            "Mercury": 0.013569688472538114,
+            "Venus": 0.004576154216724622,
+            "Earth": 0.002342590070996219,
+            "Moon": 0.018454993937421935,
+            "Mars": 0.0016810927656792233,
+            "Jupiter": 0.0012043226431443241,
+            "Saturn": 0.0005925932992288631,
+            "Uranus": 0.0071804481946424826,
+            "Neptune": 0.002933063151786342
+          }
+        }
+      },
+      "wall_seconds": 1.739
+    },
+    "fast365": {
+      "integrated_bodies": 384,
+      "days": 365,
+      "model": "EIH 1PN + solar frame dragging + Sun/Earth/Moon figure + delayed tides + radiation pressure + Pluto + all 343 asteroids + 30 KBOs + prescribed Kuiper belt ring (major-pair 1PN; all Newtonian interactions) + DE440 PA attitude",
+      "errors": {
+        "0": {
+          "rms_m": 0.0,
+          "body_errors_m": {
+            "Sun": 0.0,
+            "Mercury": 0.0,
+            "Venus": 0.0,
+            "Earth": 0.0,
+            "Moon": 0.0,
+            "Mars": 0.0,
+            "Jupiter": 0.0,
+            "Saturn": 0.0,
+            "Uranus": 0.0,
+            "Neptune": 0.0
+          }
+        },
+        "1": {
+          "rms_m": 0.001786036553698231,
+          "body_errors_m": {
+            "Sun": 3.8109191727033295e-07,
+            "Mercury": 0.00038323737915837297,
+            "Venus": 9.777836317425763e-05,
+            "Earth": 6.128160650693763e-05,
+            "Moon": 0.0021186095514573854,
+            "Mars": 5.583679644891528e-05,
+            "Jupiter": 6.22815775575855e-05,
+            "Saturn": 0.0012214658261834412,
+            "Uranus": 0.0013811746120950365,
+            "Neptune": 0.004883027072006578
+          }
+        },
+        "30": {
+          "rms_m": 0.10048238144803188,
+          "body_errors_m": {
+            "Sun": 6.33858275648205e-05,
+            "Mercury": 0.29222092621908435,
+            "Venus": 0.09418668776588249,
+            "Earth": 0.04729249563276487,
+            "Moon": 0.06220246866241641,
+            "Mars": 0.020063409448087197,
+            "Jupiter": 0.0004182892088531219,
+            "Saturn": 0.001474112749155086,
+            "Uranus": 0.005572781812079401,
+            "Neptune": 0.012696944645355694
+          }
+        },
+        "365": {
+          "rms_m": 6.956463653817604,
+          "body_errors_m": {
+            "Sun": 0.008241029301924394,
+            "Mercury": 2.676650168056519,
+            "Venus": 5.4581304014004335,
+            "Earth": 4.604408282355455,
+            "Moon": 20.31016235154053,
+            "Mars": 3.6317463408978328,
+            "Jupiter": 0.259537952257445,
+            "Saturn": 0.08385811369084027,
+            "Uranus": 0.012988626862710347,
+            "Neptune": 0.02722968851831423
+          }
+        },
+        "7": {
+          "rms_m": 0.014705077892062506,
+          "body_errors_m": {
+            "Sun": 5.651255559975594e-06,
+            "Mercury": 0.014257336924395445,
+            "Venus": 0.004573285722231635,
+            "Earth": 0.0021514445133330763,
+            "Moon": 0.042541924952152976,
+            "Mars": 0.0014403024032290514,
+            "Jupiter": 0.0005007616610664446,
+            "Saturn": 0.0002814615897475695,
+            "Uranus": 0.0024419098573069107,
+            "Neptune": 0.010742209174394416
+          }
+        },
+        "90": {
+          "rms_m": 0.7069433656157784,
+          "body_errors_m": {
+            "Sun": 0.0005312975620804167,
+            "Mercury": 1.291182397604602,
+            "Venus": 1.0571595413722599,
+            "Earth": 0.4887468953657421,
+            "Moon": 1.394403345870307,
+            "Mars": 0.17143591969477218,
+            "Jupiter": 0.015445108135847459,
+            "Saturn": 0.005335260197798079,
+            "Uranus": 0.004902135345410041,
+            "Neptune": 0.005926149084032149
+          }
+        },
+        "180": {
+          "rms_m": 2.360787966047959,
+          "body_errors_m": {
+            "Sun": 0.002068935923663774,
+            "Mercury": 2.1855844843425185,
+            "Venus": 2.956757753564148,
+            "Earth": 2.0992252176594195,
+            "Moon": 6.102451640283801,
+            "Mars": 0.7503269910865314,
+            "Jupiter": 0.06312264084264542,
+            "Saturn": 0.01576368985206374,
+            "Uranus": 0.002637719724869488,
+            "Neptune": 0.010243296811213484
+          }
+        }
+      },
+      "wall_seconds": 18.916
+    },
+    "balanced365": {
+      "integrated_bodies": 384,
+      "days": 365,
+      "model": "EIH 1PN + solar frame dragging + Sun/Earth/Moon figure + delayed tides + radiation pressure + Pluto + all 343 asteroids + 30 KBOs + prescribed Kuiper belt ring (major-pair 1PN; all Newtonian interactions) + DE440 PA attitude",
+      "errors": {
+        "0": {
+          "rms_m": 0.0,
+          "body_errors_m": {
+            "Sun": 0.0,
+            "Mercury": 0.0,
+            "Venus": 0.0,
+            "Earth": 0.0,
+            "Moon": 0.0,
+            "Mars": 0.0,
+            "Jupiter": 0.0,
+            "Saturn": 0.0,
+            "Uranus": 0.0,
+            "Neptune": 0.0
+          }
+        },
+        "1": {
+          "rms_m": 0.0014165631970971234,
+          "body_errors_m": {
+            "Sun": 5.36868489465063e-07,
+            "Mercury": 0.0003164833992669297,
+            "Venus": 4.586568701328678e-05,
+            "Earth": 9.315854684998803e-06,
+            "Moon": 0.0005800367140078311,
+            "Mars": 6.890255687022568e-05,
+            "Jupiter": 0.0004969695596660316,
+            "Saturn": 0.0009784977334494063,
+            "Uranus": 0.001777436075851775,
+            "Neptune": 0.003906309604190035
+          }
+        },
+        "30": {
+          "rms_m": 0.10508457055475266,
+          "body_errors_m": {
+            "Sun": 6.262852973193238e-05,
+            "Mercury": 0.2895374769730997,
+            "Venus": 0.09413335507051972,
+            "Earth": 0.049309138759260435,
+            "Moon": 0.12164139026592562,
+            "Mars": 0.020225435528904875,
+            "Jupiter": 0.001377533941180469,
+            "Saturn": 0.00611449684299736,
+            "Uranus": 0.007630405359062484,
+            "Neptune": 0.00017794652999405825
+          }
+        },
+        "365": {
+          "rms_m": 3.0558213244890933,
+          "body_errors_m": {
+            "Sun": 0.008245113957238337,
+            "Mercury": 4.588310080544952,
+            "Venus": 5.4475824487835185,
+            "Earth": 4.405862556124816,
+            "Moon": 3.1515182778084467,
+            "Mars": 3.6375316390361636,
+            "Jupiter": 0.26199704094391674,
+            "Saturn": 0.07027000104817745,
+            "Uranus": 0.016949550466513846,
+            "Neptune": 0.049309279144009475
+          }
+        },
+        "7": {
+          "rms_m": 0.008159056927886715,
+          "body_errors_m": {
+            "Sun": 4.983376125089859e-06,
+            "Mercury": 0.013641549440174457,
+            "Venus": 0.004595112819834129,
+            "Earth": 0.002413090749792632,
+            "Moon": 0.02082365136718328,
+            "Mars": 0.0015179631428000246,
+            "Jupiter": 0.0007458708716388325,
+            "Saturn": 0.0017310657386379684,
+            "Uranus": 0.003496094602446212,
+            "Neptune": 0.0009838073925668256
+          }
+        },
+        "90": {
+          "rms_m": 0.5587052925604173,
+          "body_errors_m": {
+            "Sun": 0.0005321726895585947,
+            "Mercury": 1.299971584715374,
+            "Venus": 1.0562652766857825,
+            "Earth": 0.5064250267252588,
+            "Moon": 0.17134153709226427,
+            "Mars": 0.17140273366155312,
+            "Jupiter": 0.01660601365258481,
+            "Saturn": 0.008371222558679328,
+            "Uranus": 0.015768548568386387,
+            "Neptune": 0.009782076925028341
+          }
+        },
+        "180": {
+          "rms_m": 1.5473783901591953,
+          "body_errors_m": {
+            "Sun": 0.002068958582298996,
+            "Mercury": 2.510341201256093,
+            "Venus": 2.9471637518435396,
+            "Earth": 2.1541651565595332,
+            "Moon": 1.9353098814000884,
+            "Mars": 0.7518182214295185,
+            "Jupiter": 0.06428811770561638,
+            "Saturn": 0.018226641099681033,
+            "Uranus": 0.007533951046716737,
+            "Neptune": 0.02455577380034377
+          }
+        }
+      },
+      "wall_seconds": 26.976
+    },
+    "rigid365-analytic": {
+      "integrated_bodies": 384,
+      "days": 365,
+      "model": "EIH 1PN + solar frame dragging + Sun/Earth/Moon figure + delayed tides + radiation pressure + Pluto + all 343 asteroids + 30 KBOs + prescribed Kuiper belt ring (major-pair 1PN; all Newtonian interactions) + independently evolved lunar rigid attitude",
+      "errors": {
+        "0": {
+          "rms_m": 0.0,
+          "body_errors_m": {
+            "Sun": 0.0,
+            "Mercury": 0.0,
+            "Venus": 0.0,
+            "Earth": 0.0,
+            "Moon": 0.0,
+            "Mars": 0.0,
+            "Jupiter": 0.0,
+            "Saturn": 0.0,
+            "Uranus": 0.0,
+            "Neptune": 0.0
+          }
+        },
+        "1": {
+          "rms_m": 0.0006408491011345662,
+          "body_errors_m": {
+            "Sun": 8.690073079957565e-07,
+            "Mercury": 0.00026849658361886993,
+            "Venus": 0.00014074452734756624,
+            "Earth": 3.194860933766747e-05,
+            "Moon": 0.00044550880514282525,
+            "Mars": 9.667454450587606e-05,
+            "Jupiter": 0.00022023270181979897,
+            "Saturn": 0.000324496007051647,
+            "Uranus": 0.0016379327926722075,
+            "Neptune": 0.000984635364068706
+          }
+        },
+        "30": {
+          "rms_m": 0.10770793216604174,
+          "body_errors_m": {
+            "Sun": 6.5157039354977e-05,
+            "Mercury": 0.2891204216068124,
+            "Venus": 0.09397428230420914,
+            "Earth": 0.049175567234410356,
+            "Moon": 0.14306244314320044,
+            "Mars": 0.020985454592603467,
+            "Jupiter": 0.0017334850719454595,
+            "Saturn": 0.0019505006324798332,
+            "Uranus": 0.01587042849156575,
+            "Neptune": 0.0020075023315066984
+          }
+        },
+        "365": {
+          "rms_m": 3.5255119075609667,
+          "body_errors_m": {
+            "Sun": 0.008228505926087865,
+            "Mercury": 4.834403575286109,
+            "Venus": 5.464765963747662,
+            "Earth": 4.377112619260616,
+            "Moon": 6.210262344699365,
+            "Mars": 3.639337578802237,
+            "Jupiter": 0.2619806844552276,
+            "Saturn": 0.07289405818885057,
+            "Uranus": 0.005758410297973915,
+            "Neptune": 0.10916758565760078
+          }
+        },
+        "7": {
+          "rms_m": 0.007848193856915828,
+          "body_errors_m": {
+            "Sun": 6.350500088143359e-06,
+            "Mercury": 0.013569688472538114,
+            "Venus": 0.004576154216724622,
+            "Earth": 0.002342590070996219,
+            "Moon": 0.018454992237021944,
+            "Mars": 0.0016810927656792233,
+            "Jupiter": 0.0012043226431443241,
+            "Saturn": 0.0005925932992288631,
+            "Uranus": 0.0071804481946424826,
+            "Neptune": 0.002933063151786342
+          }
+        },
+        "90": {
+          "rms_m": 0.5557313922803501,
+          "body_errors_m": {
+            "Sun": 0.0005348563029466279,
+            "Mercury": 1.297585596442958,
+            "Venus": 1.0555052902983022,
+            "Earth": 0.5072614811660539,
+            "Moon": 0.05370930608875226,
+            "Mars": 0.17131842600916522,
+            "Jupiter": 0.01644005562953437,
+            "Saturn": 0.011221270318631736,
+            "Uranus": 0.01624013043463265,
+            "Neptune": 0.01857101355865501
+          }
+        },
+        "180": {
+          "rms_m": 1.5052751233290778,
+          "body_errors_m": {
+            "Sun": 0.002065122517405137,
+            "Mercury": 2.5528390485528822,
+            "Venus": 2.956864432786664,
+            "Earth": 2.15634303981296,
+            "Moon": 1.4753049821913153,
+            "Mars": 0.7528152628005013,
+            "Jupiter": 0.06402060480771203,
+            "Saturn": 0.024858717008762448,
+            "Uranus": 0.015261352323766637,
+            "Neptune": 0.021744066955873904
+          }
+        }
+      },
+      "wall_seconds": 81.936,
+      "lunar_axis_max_chord": 3.7735989854829432e-06
+    },
+    "rigid30-analytic": {
+      "integrated_bodies": 384,
+      "days": 30,
+      "model": "EIH 1PN + solar frame dragging + Sun/Earth/Moon figure + delayed tides + radiation pressure + Pluto + all 343 asteroids + 30 KBOs + prescribed Kuiper belt ring (major-pair 1PN; all Newtonian interactions) + independently evolved lunar rigid attitude",
+      "errors": {
+        "0": {
+          "rms_m": 0.0,
+          "body_errors_m": {
+            "Sun": 0.0,
+            "Mercury": 0.0,
+            "Venus": 0.0,
+            "Earth": 0.0,
+            "Moon": 0.0,
+            "Mars": 0.0,
+            "Jupiter": 0.0,
+            "Saturn": 0.0,
+            "Uranus": 0.0,
+            "Neptune": 0.0
+          }
+        },
+        "1": {
+          "rms_m": 0.0006408491011345662,
+          "body_errors_m": {
+            "Sun": 8.690073079957565e-07,
+            "Mercury": 0.00026849658361886993,
+            "Venus": 0.00014074452734756624,
+            "Earth": 3.194860933766747e-05,
+            "Moon": 0.00044550880514282525,
+            "Mars": 9.667454450587606e-05,
+            "Jupiter": 0.00022023270181979897,
+            "Saturn": 0.000324496007051647,
+            "Uranus": 0.0016379327926722075,
+            "Neptune": 0.000984635364068706
+          }
+        },
+        "30": {
+          "rms_m": 0.10770793216604174,
+          "body_errors_m": {
+            "Sun": 6.5157039354977e-05,
+            "Mercury": 0.2891204216068124,
+            "Venus": 0.09397428230420914,
+            "Earth": 0.049175567234410356,
+            "Moon": 0.14306244314320044,
+            "Mars": 0.020985454592603467,
+            "Jupiter": 0.0017334850719454595,
+            "Saturn": 0.0019505006324798332,
+            "Uranus": 0.01587042849156575,
+            "Neptune": 0.0020075023315066984
+          }
+        },
+        "7": {
+          "rms_m": 0.007848193856915828,
+          "body_errors_m": {
+            "Sun": 6.350500088143359e-06,
+            "Mercury": 0.013569688472538114,
+            "Venus": 0.004576154216724622,
+            "Earth": 0.002342590070996219,
+            "Moon": 0.018454992237021944,
+            "Mars": 0.0016810927656792233,
+            "Jupiter": 0.0012043226431443241,
+            "Saturn": 0.0005925932992288631,
+            "Uranus": 0.0071804481946424826,
+            "Neptune": 0.002933063151786342
+          }
+        }
+      },
+      "lunar_axis_max_chord": 2.875296019890132e-07
+    }
+  },
+  "prefix_full_7d_max_visible_m": 0.0,
+  "pinned_vs_candidate_7d_byte_identical": true,
+  "reduced_solar_certificate_100": "certified=true accepted=100 width_bound=4.130214722542879e-132 exact_width=3002/2^448 model=reduced-solar-EIH AU/day",
+  "reduced_solar_certificate_4096": "certified=true accepted=4096 width_bound=1.6907877345018721e-130 exact_width=122893/2^448 model=reduced-solar-EIH AU/day",
+  "reduced_certificate_4096_wall_seconds": 153.299
+}

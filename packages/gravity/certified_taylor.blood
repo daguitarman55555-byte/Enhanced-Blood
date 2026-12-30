@@ -26,8 +26,8 @@ pub fn certified_workspace(w: PrecisionTaylor,order: u64) -> CertifiedTaylor fai
     CertifiedTaylor {coef:Vec.filled<FixedInterval>(w.graph.nodes.len()*(order+2u64),z.clone()),invq:Vec.filled<FixedInterval>(w.graph.nodes.len(),z.clone()),scale:Vec.filled<FixedInterval>(order+1u64,z.clone()),last_h:Fixed.zero(),tube:Vec.filled<FixedInterval>(w.graph.inputs,z.clone()),endpoint:Vec.filled<FixedInterval>(w.graph.inputs,z.clone()),order,accepted:0u64,rejected:0u64,last_width:Fixed.zero(),last_remainder:Fixed.zero()}
 }
 priv fn interval_jet_product(w: PrecisionTaylor,c: CertifiedTaylor,a: u64,b: u64,k: u64,s: u64) -> FixedInterval {
-    if w.graph.nodes[a].op==J_CONST {return c.coef[a*s].mul(c.coef[b*s+k])}
-    if w.graph.nodes[b].op==J_CONST {return c.coef[a*s+k].mul(c.coef[b*s])}
+    if jet_time_constant(w,a) {return c.coef[a*s].mul(c.coef[b*s+k])}
+    if jet_time_constant(w,b) {return c.coef[a*s+k].mul(c.coef[b*s])}
     interval_jet_convolution(c.coef.view_of(),a*s,b*s,k)
 }
 priv fn certified_eval(w: PrecisionTaylor,mut c: CertifiedTaylor,start:u64,steps: u64) fails {PrecisionFault,std.DivByZero} {

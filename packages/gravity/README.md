@@ -21,13 +21,16 @@ blood build gravity.main -o "$PWD/build/gravity"
 ```
 
 The default solar-system command emits one frame per simulated day for the
-existing ten-body viewer. It integrates **81 bodies**: the Sun, eight
-planetary systems, the Earth-specific Moon, Pluto, the 40 largest DE440
-main-belt mass parameters, and the 30 individually represented DE440
-Kuiper Belt objects. A 36-point prescribed rotating ring represents the
-remaining Kuiper Belt mass. The independent ring-body mode integrates
-**117 bodies** instead. Mars, giant planets and Pluto are represented by
-system barycenters, not individual resolved satellites.
+existing ten-body viewer. It now integrates **384 bodies**: the Sun, eight
+planetary systems, the Earth-specific Moon, Pluto, and the complete
+JPL 373-perturber catalog (343 main-belt asteroids + 30 KBOs).
+A 36-point prescribed rotating ring represents remaining Kuiper Belt mass.
+All Newtonian pair interactions are retained. The default four-lane mode
+omits direct minor-minor 1PN interactions, retaining all major-major and
+major-minor 1PN interactions and full Newtonian potentials/accelerations
+in the EIH correction. Use `--solar-system-all-full-pn` for full EIH.
+Mars, giant planets and Pluto are system barycenters, not individually
+resolved satellites. The former 81/117-body models remain available.
 
 Initial vectors are geometric SSB ecliptic J2000, JD 2460676.5 TDB, SI,
 from JPL Horizons. The model includes:
@@ -46,9 +49,13 @@ from JPL Horizons. The model includes:
 - Lunar principal-axis attitude from the official DE440 type-2 binary
   PCK, evaluated in native Blood with Clenshaw recurrence and converted
   to the ecliptic frame. The 459 embedded eight-day records cover the
-  supported 3660-day simulation window. Attitude is prescribed, **not**
-  dynamically evolved. The IAU analytic lunar attitude remains available
-  for independently propagated or generic models.
+  supported 3660-day simulation window. The default uses prescribed PA for highest ephemeris fidelity.
+  `--solar-system-rigid` instead initializes a quaternion and body angular
+  velocity from the PCK (analytic Chebyshev derivative) and integrates both
+  with Euler rigid-body dynamics at the same DP stages as translation.
+  Figure and delayed-tide torque are equal and opposite to orbital torque.
+  It is an approximation to the Moon's mantle/fluid-core dynamics, not an
+  exact DE440 lunar rotation solver.
 
 The constants are pinned in `reference/de440-physical-constants.json`,
 `reference/main-belt-40.json`, `reference/kuiper-perturbers.json`,
@@ -56,16 +63,31 @@ The constants are pinned in `reference/de440-physical-constants.json`,
 The native PA data can be regenerated from the original kernel with
 `python3 packages/gravity/reference/extract_lunar_pa.py /path/to/moon_pa_de440_200625.bpc`.
 The source hash is recorded; the generator copies binary64 coefficients
-without curve fitting. Future Horizons position samples are never used
-as trajectory input.
+without curve fitting. Future Horizons position samples are never used as trajectory input.
+The complete perturber catalog is in `reference/all-perturbers.json`,
+including per-record SHA-256, original GM and byte ranges. Regenerate with
+`python3 packages/gravity/reference/extract_all_perturbers.py /path/to/SB441_IOM392R-21-005_perturbers.pdf`.
+It downloads only the required byte ranges from JPL's
+[373-body SPK](https://ssd.jpl.nasa.gov/ftp/eph/small_bodies/asteroids_de441/sb441-n373s.bsp)
+and uses the [JPL GM memorandum](https://ssd.jpl.nasa.gov/ftp/eph/small_bodies/asteroids_de441/SB441_IOM392R-21-005_perturbers.pdf);
+the source is DE441 small-body states with the same DE440/441 perturber
+mass catalog, transformed to the pinned barycentric initial Sun state.
 
-Command options (optional final argument selects SIMD width 1, 2 or 4):
+Command options (full EIH and legacy profiles allow SIMD width 1, 2 or 4; optimized 384-body profiles require width 4):
 
 ```sh
 ./build/gravity --solar-system 730 > build/solar-system.json
 ./build/gravity --solar-system-refined 730 > build/solar-refined.json
+./build/gravity --solar-system-balanced 365 > build/solar-balanced.json
+./build/gravity --solar-system-all-fast 365 > build/solar-all-fast.json
+./build/gravity --solar-system-all-full-pn 7 > build/solar-full7.json
+./build/gravity --solar-system-all 7 > build/solar-prefix7.json
+./build/gravity --solar-system-rigid 30 > build/solar-rigid30.json
+python3 packages/gravity/reference/validate_all_ephemeris.py build/solar-system.json build/solar-full7.json build/solar-prefix7.json build/solar-rigid30.json
+./build/gravity --solar-system-pa 730 > build/solar-pa.json
+./build/gravity --solar-system-pa-refined 730 > build/solar-pa-refined.json
 ./build/gravity --solar-system-pa-integrated 730 > build/solar-integrated-ring.json
-python3 packages/gravity/reference/validate_physical_ephemeris.py build/solar-system.json build/solar-refined.json build/solar-integrated-ring.json
+python3 packages/gravity/reference/validate_physical_ephemeris.py build/solar-pa.json build/solar-pa-refined.json build/solar-integrated-ring.json
 ./build/gravity --solar-system-fast 365 > build/solar-fast.json
 ./build/gravity --solar-system-legacy 365 > build/solar-legacy.json
 ./build/gravity --solar-system-legacy-refined 365 > build/solar-legacy-refined.json
@@ -74,7 +96,7 @@ python3 packages/gravity/reference/validate_ephemeris.py build/solar-legacy.json
 ```
 
 Default: 1e-12 relative tolerance, max timestep 3600 s, four-lane SIMD.
-Refined: 1e-14, 1800 s. Fast preview: 32 integrated bodies, approximate
+Refined: 1e-14, 1800 s. Balanced: all 384 bodies, 1e-13, 7200 s. All-fast: all 384 bodies, 1e-12, 10800 s. Legacy fast preview: 32 integrated bodies, approximate
 IAU orientation, 1e-12, 10800 s maximum; it omits the full Kuiper ring.
 Legacy and legacy-refined preserve the previous 18-body Sun/Earth J2
 model and two-lane default. Point and no-asteroids retain their former
@@ -83,8 +105,7 @@ legacy semantics. Other diagnostic profiles: `--solar-system-figures`
 (32, legacy forces), `--solar-system-kuiper` (57), `--solar-system-ring`
 (93), `--solar-system-large-belt` (81), `--solar-system-large-ring`
 (117), `--solar-system-prescribed-ring` (81), with IAU lunar attitudes
-rather than the PA kernel. The `--solar-system-pa` alias selects the
-new default explicitly.
+rather than the PA kernel. The `--solar-system-pa` mode preserves the previous 81-body default.
 
 All force-law changes invalidate FSAL; time-varying forces use the
 accepted TDB clock plus each RK stage's fractional time. Rejected
@@ -306,7 +327,7 @@ not a second physics implementation.
 
 ## Pass 4: higher-fidelity solar model and vacuum BSSN
 
-The new default, in addition to the 2025 start epoch and days 1, 30, and
+The previous 81-body default, in addition to the 2025 start epoch and days 1, 30, and
 365, was tested against new independent Horizons position observations
 on days 7, 90, 180, and 730. These dates were consulted during physics
 model selection; do not call them a blind holdout after development.
@@ -325,20 +346,52 @@ diagnostics. Native tests cover non-diagonal ADM/BSSN round-trip,
 algebraic projection, Minkowski, nonlinear Kasner, static nonuniform
 flat chart, and a weak transverse-traceless wave. There is no shift
 driver, matter coupling, open boundary, mesh refinement, puncture data
-or strong-field merger validation. The implementation is experimental,
+or strong-field merger validation in pass 4. The implementation is experimental,
 not production-grade numerical relativity.
+
+## Pass 5: full perturber catalog, independent spin, and parameter certificates
+
+Measured on the same hosted CPU (single runs; some concurrent), the full
+catalog reduced 365-day RMS from 30.477 m to 3.510 m and 730-day RMS
+from 58.185 m to 6.262 m. Mars and Saturn one-year errors are 3.639 m
+and 0.073 m. The 7-day optimized/full EIH visible positions were identical
+in FP64 (not a universal truncation bound). Balanced and all-fast trade
+steps for runtime; see `reference/full-catalog-results.json`.
+Independent lunar rotation has a 365-day max axis chord of about
+3.774e-6 (about 0.78 arcsec). PCK is used after initialization only as an
+output validation reference in that mode.
+
+`puncture.blood` adds analytic time-symmetric Brill–Lindquist vacuum
+initial data for multiple punctures with derivatives, analytic constraint
+residual and a single-hole areal-radius check. `bssn.blood` adds optional
+sixth-derivative Kreiss–Oliger dissipation for its periodic fourth-order
+scheme. This is initial-data and stability infrastructure, not a
+validated puncture evolution or moving-puncture merger implementation:
+the periodic, zero-shift evolution cannot be applied directly to isolated
+asymptotically flat punctures.
+
+`--certified-solar-reduced N` integrates a Sun–Mercury–Earth point-mass
+EIH system in AU/day units, with mass and inverse-c² values as zero-RHS
+jet inputs. The exact supplied decimal initial vectors and normalized
+rational parameters are enclosed outward, not converted through FP64.
+The certificate covers this reduced ODE only, not omitted planets,
+real measurement uncertainty, or the 384-body production model.
+The timestep is 2^-16 day and precision is 448 fractional bits.
+The command caps N at 100000; a cap is not a demonstrated 100000-step proof.
+
+Compatibility: pinned Blood 0.0.26 and isolated Enhanced-Blood v0.0.10
+standard-library candidate (audit branch 189a4bcd) both build and pass
+the native suite. No compiler pin or main branch is changed.
 
 ## Limits and remaining validation gates
 
 - No universal 10^-100 guarantee for arbitrary chaotic N-body trajectories.
   The certificate bounds each accepted endpoint, and refuses if it cannot
   prove the requested enclosure. Interval wrapping and singularities can
-  limit long integrations. Arbitrary real initial conditions and parameter
-  uncertainties are not covered by silently rounding them to a dyadic grid.
+  limit long integrations. Arbitrary real initial conditions and parameter uncertainties require explicit intervals; the new parameter-state graph supports outward enclosures of rational inputs.
 - No finite PN order or finite-precision ephemeris gives exact physical
   accuracy. Full coupled spin/mantle/core evolution, additional multipoles,
-  detailed Earth orientation and tide history, the remaining 303 DE440
-  asteroids, unresolved satellite dynamics and exact ring geometry are
+  detailed Earth orientation and tide history, unresolved satellite dynamics and exact ring geometry are
   outstanding. General N-body 2PN/2.5PN, higher radiation-reaction orders, and
   relativistic close encounters remain unimplemented.
 - ADM is weakly hyperbolic in the implemented gauge. Its CFL guard is not
@@ -359,4 +412,4 @@ short certified regressions (full circular certificate gates on a manual
 workflow run), asset checksums, external ephemeris/refinement comparison,
 nonlinear ADM benchmark, experimental vacuum BSSN tests, the legacy
 366-frame solar output contract and the high-fidelity 731-frame default,
-refined and independently integrated ring comparison.
+refined and independently integrated ring comparison; full-catalog external accuracy, prefix/full agreement, independent spin, and rational-input certificate checks.

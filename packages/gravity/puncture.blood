@@ -1,0 +1,44 @@
+namespace gravity
+
+// Brill-Lindquist time-symmetric, asymptotically flat vacuum initial data.
+// G=c=1; each parameter is a bare puncture mass, not individual ADM mass.
+// Away from punctures, Δψ=0 and K_ij=0 solve both vacuum constraints.
+@derive(Copy)
+pub struct BrillLindquistPuncture {
+    pub mass:f64,
+    pub center:math.DVec3,
+}
+@derive(Copy)
+pub struct PunctureSample {
+    pub cell:BssnCell,
+    pub psi:f64,
+    pub gradient:math.DVec3,
+    pub hessian:[f64;9],
+}
+pub fn brill_lindquist(p:[BrillLindquistPuncture],x:math.DVec3) -> Option<PunctureSample> {
+    if p.len()==0u64 || !x.is_finite(){return .None}
+    let psi=1.0;let grad=math.DVec3.ZERO;let h:[f64;9]=[0.0;9]
+    for a in p {
+        if !a.mass.is_finite() || a.mass<=0.0 || !a.center.is_finite(){return .None}
+        let d=x.sub(a.center);let r=d.length()
+        if !r.is_finite() || r<=0.0{return .None}
+        let u=1.0/r;let n=d.scale(u);let v:[f64;3]=[n.x,n.y,n.z]
+        let m=0.5*a.mass
+        psi+=m*u;grad=grad.sub(n.scale(m*u*u))
+        for i in 0u64..3u64 {for j in 0u64..3u64 {h[3u64*i+j]+=m*u*u*u*(3.0*v[i]*v[j]-(if i==j {1.0} else {0.0}))}}
+    }
+    let phi=std.f64.ln(psi)
+    let alpha=1.0/(psi*psi)
+    if !phi.is_finite() || alpha<=0.0 || !grad.is_finite(){return .None}
+    for v in h {if !v.is_finite(){return .None}}
+    .Some(PunctureSample {cell:BssnCell {g:[1.0,0.0,0.0,0.0,1.0,0.0,0.0,0.0,1.0],a:[0.0;9],phi,k:0.0,alpha,gamma:math.DVec3.ZERO},psi,gradient:grad,hessian:h})
+}
+pub fn puncture_hamiltonian(s:PunctureSample) -> f64 {
+    -8.0*(s.hessian[0]+s.hessian[4]+s.hessian[8])*std.f64.pow(s.psi,-5.0)
+}
+// Single Schwarzschild puncture: areal radius of a coordinate sphere.
+pub fn schwarzschild_areal_radius(m:f64,r:f64) -> Option<f64> {
+    if !m.is_finite() || !r.is_finite() || m<=0.0 || r<=0.0{return .None}
+    let psi=1.0+m/(2.0*r)
+    .Some(r*psi*psi)
+}

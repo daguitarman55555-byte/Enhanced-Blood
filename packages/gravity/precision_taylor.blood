@@ -121,15 +121,26 @@ priv fn jet_workspace(move g: JetGraph,move deriv: Vec<u64>,order: u64) -> Preci
 // harmonic-coordinate Einstein-Infeld-Hoffmann (1PN), NOT exact N-body GR.
 // Flat state layout [x,y,z,vx,vy,vz] per body.
 pub fn precision_gravity(masses: [Fixed],inv_c2: Fixed,order: u64) -> PrecisionTaylor fails {PrecisionFault,std.DivByZero} {
+    precision_gravity_graph(masses,inv_c2,order,false)?
+}
+// Appends N mass parameters and inverse c² as constant-in-time state inputs.
+// An interval certificate can now enclose rational constants and parameter
+// uncertainty, rather than silently replacing them by fixed dyadics.
+pub fn precision_gravity_parameters(n:u64,order:u64) -> PrecisionTaylor fails {PrecisionFault,std.DivByZero} {
+    if n==0u64 || n>64u64 {fail PrecisionFault.InvalidState {}}
+    let masses=Vec.filled<Fixed>(n,Fixed.one())
+    precision_gravity_graph(masses.view_of(),Fixed.one(),order,true)?
+}
+priv fn precision_gravity_graph(masses:[Fixed],inv_c2:Fixed,order:u64,parameters:bool) -> PrecisionTaylor fails {PrecisionFault,std.DivByZero} {
     let n=masses.len()
     if n==0u64 || n>64u64 || order<3u64 || order>64u64 || inv_c2.is_neg() { fail PrecisionFault.InvalidState {} }
-    let g=jet_graph(6u64*n)
+    let g=jet_graph(if parameters {7u64*n+1u64} else {6u64*n})
     let zero=g.zero
     let zv=Jet3 {x:zero,y:zero,z:zero}
     let mass=Vec.with_capacity<u64>(n)
     for i in 0u64..n {
         if masses[i].is_neg() { fail PrecisionFault.InvalidState {} }
-        mass.push(if masses[i].is_zero() {zero} else {jet_const(mut g,masses[i])})
+        mass.push(if parameters {6u64*n+i} else if masses[i].is_zero() {zero} else {jet_const(mut g,masses[i])})
     }
     let an=Vec.filled<Jet3>(n,zv)
     let pot=Vec.filled<u64>(n,zero)
@@ -158,7 +169,7 @@ pub fn precision_gravity(masses: [Fixed],inv_c2: Fixed,order: u64) -> PrecisionT
         }
     }
     let deriv=Vec.with_capacity<u64>(6u64*n)
-    let c2=jet_const(mut g,inv_c2)
+    let c2=if parameters {7u64*n} else {jet_const(mut g,inv_c2)}
     let two=jet_const(mut g,Fixed.from_int(2))
     let three=jet_const(mut g,Fixed.from_int(3))
     let four=jet_const(mut g,Fixed.from_int(4))
@@ -216,6 +227,7 @@ pub fn precision_gravity(masses: [Fixed],inv_c2: Fixed,order: u64) -> PrecisionT
         deriv.push(vi.x);deriv.push(vi.y);deriv.push(vi.z)
         deriv.push(acc.x);deriv.push(acc.y);deriv.push(acc.z)
     }
+    if parameters {for i in 0u64..n+1u64 {deriv.push(zero)}}
     jet_workspace(move g,move deriv,order)
 }
 
@@ -243,11 +255,16 @@ pub fn precision_schwarzschild_binet(m: Fixed,l: Fixed,null_ray: bool,order: u64
     jet_workspace(move g,move deriv,order)
 }
 
+// A state input with identically zero graph RHS is also constant in its
+// time jet, even if its initial value is an interval parameter.
+priv fn jet_time_constant(w:PrecisionTaylor,i:u64) -> bool {
+    w.graph.nodes[i].op==J_CONST || (i<w.graph.inputs && w.deriv[i]==w.graph.zero)
+}
 priv fn jet_product(w: PrecisionTaylor,a: u64,b: u64,k: u64,s: u64) -> Fixed {
-    if w.graph.nodes[a].op==J_CONST {
+    if jet_time_constant(w,a) {
         return w.coef[a*s].mul(w.coef[b*s+k])
     }
-    if w.graph.nodes[b].op==J_CONST {
+    if jet_time_constant(w,b) {
         return w.coef[a*s+k].mul(w.coef[b*s])
     }
     fixed_jet_convolution(w.coef.view_of(),a*s,b*s,k)

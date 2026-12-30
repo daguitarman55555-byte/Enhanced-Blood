@@ -285,3 +285,10 @@ priv fn interval_inverse_convolution(c:[FixedInterval],a:u64,b:u64,k:u64,root:bo
     }
     interval_round_raw(lo,hi)
 }
+
+// Exact rational enclosure, including negative denominators. Unlike
+// Fixed.from_ratio this does not discard the rounding uncertainty.
+pub fn fixed_rational_enclosure(n:std.bigint.BigInt,d:std.bigint.BigInt) -> FixedInterval fails {std.DivByZero} {
+    let top=n.shl(PRECISION_BITS)
+    FixedInterval {lo:Fixed.from_raw(floor_div(top,d)?),hi:Fixed.from_raw(floor_div(top.neg(),d)?.neg())}
+}

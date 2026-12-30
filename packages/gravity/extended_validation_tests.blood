@@ -1,0 +1,75 @@
+namespace gravity
+
+test "full JPL catalog has 373 distinct finite massive perturbers" {
+    let b=solar_all_perturbers(false)
+    assert b.len()==384u64
+    for i in 11u64..b.len(){
+        assert b[i].mu>0.0 && b[i].r.is_finite() && b[i].v.is_finite()
+        for j in 11u64..i {assert b[i].r.sub(b[j].r).length()>1.0}
+    }
+    assert solar_all_perturbers(true).len()==420u64
+}
+test "major prefix EIH preserves primary forces and bounds initial difference" {
+    let b=solar_all_perturbers(false)
+    let a=evaluate_simd(b.view_of(),force_workspace(b.len()))
+    let p=evaluate_simd_prefix(b.view_of(),force_workspace(b.len()),11u64)
+    for i in 0u64..b.len(){
+        assert a.a[i].sub(p.a[i]).length()==0.0
+        if i<11u64 {assert a.out[i].sub(p.out[i]).length()==0.0}
+        assert a.out[i].sub(p.out[i]).length()<1e-16
+    }
+}
+test "lunar quaternion round trip and zero torque principal-axis rotation" {
+    let .Some(a)=lunar_pa_axes(2460676.5-2451545.0) else {assert false;return}
+    let .Some(q)=lunar_rigid_initial(2460676.5-2451545.0) else {assert false;return}
+    let b=rigid_axes(q)
+    assert b.x.sub(a.x).length()<1e-12 && b.y.sub(a.y).length()<1e-12 && b.z.sub(a.z).length()<1e-12
+    assert q.omega.length()>2e-6 && q.omega.length()<3e-6
+    let s=rigid_identity();s.omega=math.DVec3.new(0.0,0.0,2.0)
+    let d=rigid_rhs(s,math.DVec3.new(1.0,2.0,3.0),math.DVec3.ZERO)
+    assert d.q[3]==1.0 && d.omega.length()==0.0
+}
+test "Brill Lindquist multi puncture data satisfy vacuum constraints away from singularities" {
+    let p:Vec<BrillLindquistPuncture>=[BrillLindquistPuncture {mass:1.0,center:math.DVec3.new(-3.0,0.0,0.0)},BrillLindquistPuncture {mass:0.5,center:math.DVec3.new(3.0,0.0,0.0)}]
+    let x=math.DVec3.new(0.2,0.4,0.7)
+    let .Some(s)=brill_lindquist(p.view_of(),x) else {assert false;return}
+    assert puncture_hamiltonian(s).abs()<1e-15
+    assert s.cell.k==0.0 && s.cell.a[0]==0.0 && s.cell.alpha>0.0 && s.cell.alpha<1.0
+    assert brill_lindquist(p.view_of(),p[0].center) is .None
+    let .Some(r)=schwarzschild_areal_radius(2.0,1.0) else {assert false;return}
+    assert r==4.0
+}
+test "rational parameter uncertainty is included in certified EIH graph" {
+    let n=std.bigint.BigInt.from_i64(-1);let d=std.bigint.BigInt.from_i64(3)
+    let a=fixed_rational_enclosure(n,d)?
+    assert a.lo.mul_int(3).cmp(Fixed.from_int(-1))==.Less
+    assert a.hi.mul_int(3).cmp(Fixed.from_int(-1))==.Greater
+    let w=precision_gravity_parameters(2u64,12u64)?
+    let c=certified_workspace(w,12u64)?
+    let s=Vec.filled<FixedInterval>(15u64,FixedInterval.point(Fixed.zero()))
+    s[6u64]=FixedInterval.point(Fixed.one());s[10u64]=FixedInterval.point(Fixed.one())
+    s[12u64]=fixed_rational_enclosure(std.bigint.BigInt.one(),std.bigint.BigInt.from_i64(3))?
+    s[13u64]=FixedInterval.point(Fixed.zero());s[14u64]=FixedInterval.point(Fixed.zero())
+    let expected=s[12u64].clone()
+    assert certified_step(w,mut c,mut s,Fixed.ratio(1,65536)?,Fixed.ratio(1,1000000)?,32u64)?
+    assert s[12u64].contains(expected) && expected.contains(s[12u64])
+}
+test "BSSN sixth-order dissipation preserves constants and damps grid Nyquist mode" {
+    let grid=AdmGrid {nx:8u64,ny:8u64,nz:8u64,dx:0.2,dy:0.2,dz:0.2}
+    let b=bssn_zero();b.alpha=1.0
+    let data=Vec.filled<BssnCell>(512u64,b)
+    let rhs=bssn_ko(data.view_of(),grid,0u64,bssn_zero(),0.1)
+    assert rhs.alpha==0.0
+    for i in 0u64..512u64 {data[i].alpha=if i%2u64==0u64 {1.0} else {-1.0}}
+    let rhs=bssn_ko(data.view_of(),grid,0u64,bssn_zero(),0.1)
+    assert (rhs.alpha+0.5).abs()<1e-14
+}
+test "lunar analytic angular velocity agrees with centered attitude derivative" {
+    let t=2460676.5-2451545.0
+    let .Some(a)=lunar_pa_axes(t) else {assert false;return}
+    let .Some(l)=lunar_pa_axes(t-5.0/86400.0) else {assert false;return}
+    let .Some(r)=lunar_pa_axes(t+5.0/86400.0) else {assert false;return}
+    let .Some(w)=lunar_pa_angular_velocity(t) else {assert false;return}
+    let omega=gravity_cross(a.x,r.x.sub(l.x)).add(gravity_cross(a.y,r.y.sub(l.y))).add(gravity_cross(a.z,r.z.sub(l.z))).scale(0.05)
+    assert w.sub(math.DVec3.new(a.x.dot(omega),a.y.dot(omega),a.z.dot(omega))).length()<1e-12
+}

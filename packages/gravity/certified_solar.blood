@@ -1,0 +1,48 @@
+namespace gravity
+
+// Exact decimal data from the pinned Horizons reference; reduced Sun/Mercury/Earth
+// first-PN model, AU/day units, no other bodies or figure forces.
+pub fn certified_solar_reduced_state() -> Vec<FixedInterval> fails {std.DivByZero,std.Malformed} {
+    let ratios:Vec<str>=[
+        "-34291460157877","5983914828000000",
+        "-2448696278445017","498659569000000000",
+        "895141088508963","4986595690000000000",
+        "11158736758182297","1558311153125000000000",
+        "-57136199500265553","15583111531250000000000",
+        "-18340888999981653","155831115312500000000000",
+        "-5879699189509091","14959787070000000",
+        "-2492820404148239","14959787070000000",
+        "3364042452841429","149597870700000000",
+        "78407843499961857","15583111531250000000",
+        "-38563712880938793","1558311153125000000",
+        "-9673378385334147","3895777882812500000",
+        "-2758794880287251","14959787070000000",
+        "119936631923723","124664892250000",
+        "1921064327326417","14959787070000000000",
+        "-5359835456331453","311662230625000000",
+        "-12455580016805751","3895777882812500000",
+        "-8745245739332217","77915557656250000000000",
+        "36692335422612933765120","123997369474472183860717009",
+        "6091371016980480","123997369474472183860717009",
+        "110205048408975360","123997369474472183860717009",
+        "46661918888209","1398880644495151104",
+    ]
+    let out=Vec.with_capacity<FixedInterval>(22u64)
+    for i in 0u64..22u64 {out.push(fixed_rational_enclosure(std.bigint.BigInt.parse(ratios[2u64*i])?,std.bigint.BigInt.parse(ratios[2u64*i+1u64])?)?)}
+    out
+}
+
+pub fn certified_solar_reduced_report(steps:u64) -> str fails {PrecisionFault,std.DivByZero,std.Malformed} {
+    if steps>100000u64 {fail PrecisionFault.Budget {}}
+    let state=certified_solar_reduced_state()?
+    let w=precision_gravity_parameters(3u64,24u64)?
+    let c=certified_workspace(w,24u64)?
+    let h=Fixed.ratio(1,65536)?
+    let tol=Fixed.from_raw(std.bigint.BigInt.one().shl(PRECISION_BITS-340u64))
+    let widest=Fixed.zero()
+    for i in 0u64..steps {
+        if !certified_step(w,mut c,mut state,h,tol,32u64)? {return "certified=false accepted=${c.accepted} last_width=${c.last_width.to_f64()}"}
+        if c.last_width.cmp(widest)==.Greater {widest=c.last_width.clone()}
+    }
+    "certified=true accepted=${c.accepted} width_bound=${widest.to_f64()} exact_width=${widest.numerator().to_str()}/2^448 model=reduced-solar-EIH AU/day"
+}

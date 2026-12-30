@@ -194,9 +194,10 @@ priv fn invisible_figure(bounds:[f64;7],degree:u64,radius:f64,inv:f64,mi:f64,mj:
     let tb=min_component(aj)*2.7755575615628914e-17
     ta>2.2250738585072014e-308 && tb>2.2250738585072014e-308 && bound.is_finite() && bound*mj<ta && bound*mi<tb
 }
-pub fn apply_figure(b:[Body],f:GravityFigure,tdb_days:f64,mut w:ForceWorkspace) -> bool {
-    if !valid_figure(f,b.len()) || b[f.source].mu<=0.0 {return false}
-    let .Some(a)=figure_axes(f,tdb_days) else {return false}
+pub fn figure_force_torque(b:[Body],f:GravityFigure,tdb_days:f64,mut w:ForceWorkspace,track:bool) -> Option<math.DVec3> {
+    let torque=math.DVec3.ZERO
+    if !valid_figure(f,b.len()) || b[f.source].mu<=0.0 {return .None}
+    let .Some(a)=figure_axes(f,tdb_days) else {return .None}
     let i=f.source
     let zonal=true
     for l in 2u64..f.degree+1u64 {for m in 1u64..l+1u64 {if f.c[7u64*l+m]!=0.0 || f.s[7u64*l+m]!=0.0 {zonal=false}}}
@@ -204,13 +205,19 @@ pub fn apply_figure(b:[Body],f:GravityFigure,tdb_days:f64,mut w:ForceWorkspace) 
     for j in 0u64..b.len(){
         if i==j {continue}
         let inv=w.inv[i*w.n+j]
-        if !inv.is_finite() || inv<=0.0 || f.radius*inv>=1.0{return false}
-        if !zonal && invisible_figure(bounds,f.degree,f.radius,inv,b[i].mu,b[j].mu,w.out[i],w.out[j]) {continue}
+        if !inv.is_finite() || inv<=0.0 || f.radius*inv>=1.0{return .None}
+        if !track && !zonal && invisible_figure(bounds,f.degree,f.radius,inv,b[i].mu,b[j].mu,w.out[i],w.out[j]) {continue}
         let n=b[j].r.sub(b[i].r).scale(inv)
         let unit=if zonal {zonal_figure_acceleration(f,a.z,n,inv,1.0)} else {figure_acceleration(f,a,n,inv,1.0)}
+        if track {torque=torque.sub(gravity_cross(b[j].r.sub(b[i].r),unit).scale(b[j].mu))}
         w.out[j]=w.out[j].add(unit.scale(b[i].mu))
         w.out[i]=w.out[i].sub(unit.scale(b[j].mu))
-        if !w.out[j].is_finite() || !w.out[i].is_finite(){return false}
+        if !w.out[j].is_finite() || !w.out[i].is_finite(){return .None}
     }
+    .Some(torque)
+}
+
+pub fn apply_figure(b:[Body],f:GravityFigure,tdb_days:f64,mut w:ForceWorkspace) -> bool {
+    let .Some(_)=figure_force_torque(b,f,tdb_days,mut w,false) else {return false}
     true
 }

@@ -87,6 +87,13 @@ pub struct PersistentIntegrator {
     pub trial_ready: bool,
     pub use_simd: bool,
     pub lanes: u64,
+    priv major_count:u64,
+    priv rigid_on:bool,
+    priv rigid_source:u64,
+    priv inertia:math.DVec3,
+    pub attitude:RigidAttitude,
+    priv rigid_deriv:[RigidAttitude;7],
+    priv rigid_end:RigidAttitude,
     pub error: f64,
     priv zonal: Vec<ZonalJ2>,
     priv figures: Vec<GravityFigure>,
@@ -104,7 +111,7 @@ pub fn persistent_integrator(b: [Body]) -> PersistentIntegrator {
     let input = Vec.with_capacity<Body>(b.len())
     for p in b { base.push(p); input.push(p) }
     let work = initialize_stages(b,stage_workspace(b.len()))
-    PersistentIntegrator { base,input,work,fsal_valid:false,trial_ready:false,use_simd:false,lanes:1u64,error:0.0,zonal:[],figures:[],tides:[],spin:math.DVec3.ZERO,radiation:[],rings:[],epoch_days:0.0,elapsed:0.0,trial_h:0.0 }
+    PersistentIntegrator { base,input,work,fsal_valid:false,trial_ready:false,use_simd:false,lanes:1u64,major_count:0u64,rigid_on:false,rigid_source:0u64,inertia:math.DVec3.ZERO,attitude:rigid_identity(),rigid_deriv:[rigid_identity();7],rigid_end:rigid_identity(),error:0.0,zonal:[],figures:[],tides:[],spin:math.DVec3.ZERO,radiation:[],rings:[],epoch_days:0.0,elapsed:0.0,trial_h:0.0 }
 }
 
 pub fn persistent_trial(move p: PersistentIntegrator, h: f64, rtol: f64, atol_r: f64, atol_v: f64) -> PersistentIntegrator {
@@ -119,7 +126,9 @@ pub fn persistent_trial(move p: PersistentIntegrator, h: f64, rtol: f64, atol_r:
         p.work = build_dp_stage(p.base.view_of(),k,h,move p.work)
         if k == 0u64 && p.fsal_valid { continue }
         for i in 0u64..n { p.input[i] = p.work.stages[k*n+i] }
-        if p.use_simd && p.lanes == 2u64 {
+        if p.major_count>0u64 {
+            p.work.force=evaluate_simd_prefix(p.input.view_of(),move p.work.force,p.major_count)
+        } else if p.use_simd && p.lanes == 2u64 {
             p.work.force = evaluate_simd2(p.input.view_of(),move p.work.force)
         } else if p.use_simd {
             p.work.force = evaluate_simd(p.input.view_of(),move p.work.force)
@@ -132,8 +141,26 @@ pub fn persistent_trial(move p: PersistentIntegrator, h: f64, rtol: f64, atol_r:
         if p.zonal.len()>0u64 && !apply_zonal_j2(p.input.view_of(),p.zonal.view_of(),mut p.work.force) {return p}
         if p.figures.len()>0u64 || p.tides.len()>0u64 || p.spin.length_sq()>0.0 {
             let t=p.epoch_days+(p.elapsed+h*times[k])/86400.0
-            for f in p.figures {if !apply_figure(p.input.view_of(),f,t,mut p.work.force){return p}}
-            for tide in p.tides {if !apply_tide(p.input.view_of(),tide,t,mut p.work.force){return p}}
+            let attitude=if p.rigid_on {rigid_stage(p.attitude,p.rigid_deriv,k,h)} else {rigid_identity()}
+            let torque=math.DVec3.ZERO
+            for item in p.figures {
+                let f=item.clone()
+                let track=p.rigid_on && f.source==p.rigid_source
+                if track {f.axes=rigid_axes(attitude);f.orientation=0u64}
+                let .Some(q)=figure_force_torque(p.input.view_of(),f,t,mut p.work.force,track) else {return p}
+                torque=torque.add(q)
+            }
+            for item in p.tides {
+                let tide=item.clone()
+                let track=p.rigid_on && tide.source==p.rigid_source
+                if track {tide.pole=rigid_axes(attitude).z;tide.orientation=0u64;tide.spin=attitude.omega.z}
+                let .Some(q)=tide_force_torque(p.input.view_of(),tide,t,mut p.work.force,track) else {return p}
+                torque=torque.add(q)
+            }
+            if p.rigid_on {
+                p.rigid_deriv[k]=rigid_rhs(attitude,p.inertia,torque)
+                if k==6u64 {p.rigid_end=rigid_normalize(attitude)}
+            }
             if p.spin.length_sq()>0.0 && !apply_frame_dragging(p.input.view_of(),0u64,p.spin,mut p.work.force){return p}
         }
         for ring in p.rings {if !apply_ring(p.input.view_of(),ring,p.elapsed+h*times[k],mut p.work.force){return p}}
@@ -150,6 +177,10 @@ pub fn persistent_trial(move p: PersistentIntegrator, h: f64, rtol: f64, atol_r:
         let ev = dv.length()/(atol_v+rtol*std.f64.max(p.base[i].v.length(),end.v.length()))
         if !std.f64.is_finite(er) || !std.f64.is_finite(ev) { p.error = std.f64.max(p.error,2.0) } else { p.error = std.f64.max(p.error,std.f64.max(er,ev)) }
     }
+    if p.rigid_on {
+        let e=rigid_error(p.rigid_deriv,h,rtol)
+        if !e.is_finite() {p.error=2.0} else {p.error=std.f64.max(p.error,e)}
+    }
     p.trial_ready = true
     p
 }
@@ -161,6 +192,7 @@ pub fn persistent_accept(move p: PersistentIntegrator) -> PersistentIntegrator {
         p.base[i] = p.work.stages[6u64*n+i]
         p.work.derivatives[i] = p.work.derivatives[6u64*n+i]
     }
+    if p.rigid_on {p.attitude=p.rigid_end;p.fsal_valid=false}
     p.elapsed+=p.trial_h
     p.trial_ready = false
     p
@@ -233,5 +265,23 @@ pub fn persistent_rings(move p:PersistentIntegrator,rings:[CircularRing]) -> Opt
     let next=Vec.with_capacity<CircularRing>(rings.len())
     for r in rings {if !valid_ring(r,p.base.len()){return .None};next.push(r)}
     p.rings=move next;p.fsal_valid=false;p.trial_ready=false
+    .Some(p)
+}
+
+// Explicit opt-in; zero restores complete EIH.
+pub fn persistent_major_count(move p:PersistentIntegrator,major:u64) -> Option<PersistentIntegrator> {
+    if major>p.base.len(){return .None}
+    p.major_count=major;p.fsal_valid=false;p.trial_ready=false
+    .Some(p)
+}
+
+pub fn persistent_rigid(move p:PersistentIntegrator,source:u64,inertia:math.DVec3,attitude:RigidAttitude) -> Option<PersistentIntegrator> {
+    if source>=p.base.len() || !inertia.is_finite() || inertia.x<=0.0 || inertia.y<=0.0 || inertia.z<=0.0 || !attitude.omega.is_finite(){return .None}
+    let found=false
+    for f in p.figures {if f.source==source {found=true}}
+    let q2=0.0
+    for x in attitude.q {q2+=x*x}
+    if !found || !q2.is_finite() || q2<=0.0{return .None}
+    p.rigid_on=true;p.rigid_source=source;p.inertia=inertia;p.attitude=rigid_normalize(attitude);p.fsal_valid=false;p.trial_ready=false
     .Some(p)
 }

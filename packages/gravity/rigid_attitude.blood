@@ -1,0 +1,86 @@
+namespace gravity
+
+// Body-to-inertial quaternion and body-frame angular velocity (rad/s).
+// Inertia and applied torque are per unit mass, so no G conversion is needed.
+@derive(Copy)
+pub struct RigidAttitude {
+    pub q:[f64;4],
+    pub omega:math.DVec3,
+}
+pub fn rigid_identity() -> RigidAttitude {RigidAttitude {q:[1.0,0.0,0.0,0.0],omega:math.DVec3.ZERO}}
+pub fn rigid_normalize(a:RigidAttitude) -> RigidAttitude {
+    let n=std.f64.sqrt(a.q[0]*a.q[0]+a.q[1]*a.q[1]+a.q[2]*a.q[2]+a.q[3]*a.q[3])
+    let b=a
+    for i in 0u64..4u64 {b.q[i]/=n}
+    b
+}
+pub fn rigid_axes(a:RigidAttitude) -> GravityAxes {
+    let q=rigid_normalize(a).q
+    let w=q[0];let x=q[1];let y=q[2];let z=q[3]
+    GravityAxes {x:math.DVec3.new(1.0-2.0*(y*y+z*z),2.0*(x*y+w*z),2.0*(x*z-w*y)),y:math.DVec3.new(2.0*(x*y-w*z),1.0-2.0*(x*x+z*z),2.0*(y*z+w*x)),z:math.DVec3.new(2.0*(x*z+w*y),2.0*(y*z-w*x),1.0-2.0*(x*x+y*y))}
+}
+pub fn rigid_from_axes(a:GravityAxes,omega:math.DVec3) -> RigidAttitude {
+    let tr=a.x.x+a.y.y+a.z.z
+    let q:[f64;4]=[0.0;4]
+    if tr>0.0 {
+        let s=2.0*std.f64.sqrt(1.0+tr)
+        q=[0.25*s,(a.y.z-a.z.y)/s,(a.z.x-a.x.z)/s,(a.x.y-a.y.x)/s]
+    } else if a.x.x>a.y.y && a.x.x>a.z.z {
+        let s=2.0*std.f64.sqrt(1.0+a.x.x-a.y.y-a.z.z)
+        q=[(a.y.z-a.z.y)/s,0.25*s,(a.y.x+a.x.y)/s,(a.z.x+a.x.z)/s]
+    } else if a.y.y>a.z.z {
+        let s=2.0*std.f64.sqrt(1.0+a.y.y-a.x.x-a.z.z)
+        q=[(a.z.x-a.x.z)/s,(a.y.x+a.x.y)/s,0.25*s,(a.z.y+a.y.z)/s]
+    } else {
+        let s=2.0*std.f64.sqrt(1.0+a.z.z-a.x.x-a.y.y)
+        q=[(a.x.y-a.y.x)/s,(a.z.x+a.x.z)/s,(a.z.y+a.y.z)/s,0.25*s]
+    }
+    rigid_normalize(RigidAttitude {q,omega})
+}
+pub fn rigid_rhs(a:RigidAttitude,inertia:math.DVec3,torque:math.DVec3) -> RigidAttitude {
+    let q=a.q;let o=a.omega;let axes=rigid_axes(a)
+    let body=math.DVec3.new(axes.x.dot(torque),axes.y.dot(torque),axes.z.dot(torque))
+    let l=math.DVec3.new(inertia.x*o.x,inertia.y*o.y,inertia.z*o.z)
+    let t=body.sub(gravity_cross(o,l))
+    RigidAttitude {q:[-0.5*(q[1]*o.x+q[2]*o.y+q[3]*o.z),0.5*(q[0]*o.x+q[2]*o.z-q[3]*o.y),0.5*(q[0]*o.y+q[3]*o.x-q[1]*o.z),0.5*(q[0]*o.z+q[1]*o.y-q[2]*o.x)],omega:math.DVec3.new(t.x/inertia.x,t.y/inertia.y,t.z/inertia.z)}
+}
+pub fn rigid_add(a:RigidAttitude,b:RigidAttitude,h:f64) -> RigidAttitude {
+    let r=a
+    for i in 0u64..4u64 {r.q[i]+=h*b.q[i]}
+    r.omega=r.omega.add(b.omega.scale(h));r
+}
+priv const RIGID_DP:[f64;49]=[
+    0.0,0.0,0.0,0.0,0.0,0.0,0.0,
+    1.0/5.0,0.0,0.0,0.0,0.0,0.0,0.0,
+    3.0/40.0,9.0/40.0,0.0,0.0,0.0,0.0,0.0,
+    44.0/45.0,-56.0/15.0,32.0/9.0,0.0,0.0,0.0,0.0,
+    19372.0/6561.0,-25360.0/2187.0,64448.0/6561.0,-212.0/729.0,0.0,0.0,0.0,
+    9017.0/3168.0,-355.0/33.0,46732.0/5247.0,49.0/176.0,-5103.0/18656.0,0.0,0.0,
+    35.0/384.0,0.0,500.0/1113.0,125.0/192.0,-2187.0/6784.0,11.0/84.0,0.0]
+pub fn rigid_stage(a:RigidAttitude,deriv:[RigidAttitude;7],k:u64,h:f64) -> RigidAttitude {
+    let out=a
+    for j in 0u64..k {out=rigid_add(out,deriv[j],h*RIGID_DP[7u64*k+j])}
+    out
+}
+pub fn rigid_error(deriv:[RigidAttitude;7],h:f64,rtol:f64) -> f64 {
+    let weights:[f64;7]=[71.0/57600.0,0.0,-71.0/16695.0,71.0/1920.0,-17253.0/339200.0,22.0/525.0,-1.0/40.0]
+    let d=RigidAttitude {q:[0.0;4],omega:math.DVec3.ZERO}
+    for j in 0u64..7u64 {d=rigid_add(d,deriv[j],h*weights[j])}
+    let e=d.omega.length()/(1e-17+rtol*3e-6)
+    for i in 0u64..4u64 {e=std.f64.max(e,d.q[i].abs()/(1e-14+rtol))}
+    e
+}
+// DE440 initial orientation and analytically differentiated angular velocity.
+// Subsequent time evolution does not consult the attitude kernel.
+pub fn lunar_rigid_initial(days:f64) -> Option<RigidAttitude> {
+    let .Some(a)=lunar_pa_axes(days) else {return .None}
+    let .Some(omega)=lunar_pa_angular_velocity(days) else {return .None}
+    .Some(rigid_from_axes(a,omega))
+}
+pub fn lunar_rigid_inertia() -> math.DVec3 {
+    // LGAM=(B-A)/C; J2=(C-(A+B)/2)/(MR²), C22=(B-A)/(4MR²).
+    let j2=0.000203214360135;let c22=2.2380850528171017e-5
+    let c=4.0*c22/0.000227788984774331669
+    let r2=1738000.0*1738000.0
+    math.DVec3.new((c-j2-2.0*c22)*r2,(c-j2+2.0*c22)*r2,c*r2)
+}

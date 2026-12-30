@@ -65,10 +65,15 @@ jobs:
           set -euo pipefail
           ./build/gravity --solar-system-legacy-refined 365 > build/solar-system-legacy-refined.json
           python3 packages/gravity/reference/validate_ephemeris.py build/solar-system-legacy.json build/solar-system-legacy-refined.json
-          ./build/gravity --solar-system 730 > build/solar-system.json
-          ./build/gravity --solar-system-refined 730 > build/solar-system-refined.json
+          ./build/gravity --solar-system-pa 730 > build/solar-system.json
+          ./build/gravity --solar-system-pa-refined 730 > build/solar-system-refined.json
           ./build/gravity --solar-system-pa-integrated 730 > build/solar-system-integrated-ring.json
           python3 packages/gravity/reference/validate_physical_ephemeris.py build/solar-system.json build/solar-system-refined.json build/solar-system-integrated-ring.json
+          ./build/gravity --solar-system 730 > build/solar-all.json
+          ./build/gravity --solar-system-all-full-pn 7 > build/solar-all-full7.json
+          ./build/gravity --solar-system-all 7 > build/solar-all-prefix7.json
+          ./build/gravity --solar-system-rigid 30 > build/solar-rigid30.json
+          python3 packages/gravity/reference/validate_all_ephemeris.py build/solar-all.json build/solar-all-full7.json build/solar-all-prefix7.json build/solar-rigid30.json
           ./build/gravity --adm-benchmark 12 30 | tee build/adm-benchmark.txt
           python3 -c 'import pathlib; d=dict(x.split("=") for x in pathlib.Path("build/adm-benchmark.txt").read_text().split()); assert int(d["steps"])==30 and float(d["max_error"])<1e-10 and float(d["hamiltonian"])<1e-9'
       - name: Validate certified trajectories and bundled textures
@@ -79,6 +84,8 @@ jobs:
             ./build/gravity --"$mode" 1000 | tee "build/$mode.txt"
             grep -q 'certified=true accepted=1000 ' "build/$mode.txt"
           done
+          ./build/gravity --certified-solar-reduced 100 | tee build/certified-solar-reduced.txt
+          grep -q 'certified=true accepted=100 ' build/certified-solar-reduced.txt
           python3 - <<'PYTHON'
           import hashlib, json, pathlib
           base = pathlib.Path("packages/gravity/textures")

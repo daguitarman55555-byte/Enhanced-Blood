@@ -28,3 +28,31 @@ pub fn lunar_pa_axes(tdb_days:f64) -> Option<GravityAxes> {
     let e=math.DVec3.new(-sa,ca,0.0);let q=gravity_cross(z,e)
     .Some(GravityAxes {x:eq_to_ecliptic(e.scale(cw).add(q.scale(sw))),y:eq_to_ecliptic(q.scale(cw).sub(e.scale(sw))),z:eq_to_ecliptic(z)})
 }
+// Derivative of the same Chebyshev interpolant, in rad/s rather than
+// differencing two nearly equal orientation matrices.
+priv fn lunar_pa_rate(a:[f64;30],offset:u64,x:f64) -> f64 {
+    let u0=1.0;let u1=2.0*x
+    let sum=a[offset+1u64]
+    for k in 2u64..10u64 {
+        sum+=k.to_f64()*a[offset+k]*u1
+        let u2=2.0*x*u1-u0
+        u0=u1;u1=u2
+    }
+    sum*2.0/PA_INTERVAL
+}
+pub fn lunar_pa_angular_velocity(tdb_days:f64) -> Option<math.DVec3> {
+    let t=tdb_days*86400.0
+    let f=(t-PA_START)/PA_INTERVAL
+    if !f.is_finite() || f<0.0 || f>=PA_COUNT.to_f64(){return .None}
+    let index=f.to_u64();let x=2.0*(f-index.to_f64())-1.0
+    let a=lunar_pa_record(index)
+    let ra=lunar_pa_cheb(a,0u64,x)-std.f64.PI/2.0
+    let dra=lunar_pa_rate(a,0u64,x)
+    let ddec=-lunar_pa_rate(a,10u64,x)
+    let dw=lunar_pa_rate(a,20u64,x)
+    let .Some(axes)=lunar_pa_axes(tdb_days) else {return .None}
+    let e=eq_to_ecliptic(math.DVec3.new(-std.f64.sin(ra),std.f64.cos(ra),0.0))
+    let k=eq_to_ecliptic(math.DVec3.new(0.0,0.0,1.0))
+    let w=k.scale(dra).sub(e.scale(ddec)).add(axes.z.scale(dw))
+    .Some(math.DVec3.new(axes.x.dot(w),axes.y.dot(w),axes.z.dot(w)))
+}

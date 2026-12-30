@@ -1,0 +1,13 @@
+namespace gravity
+
+pub fn solar_all_perturbers(ring:bool) -> Vec<Body> {
+    let bodies=solar_model_initial_state()
+    for body in all_perturbers_0(){bodies.push(body)}
+    for body in all_perturbers_1(){bodies.push(body)}
+    for body in all_perturbers_2(){bodies.push(body)}
+    for body in all_perturbers_3(){bodies.push(body)}
+    for body in all_perturbers_4(){bodies.push(body)}
+    for body in all_perturbers_5(){bodies.push(body)}
+    if ring {for body in solar_ring_bodies(bodies[0u64]){bodies.push(body)}}
+    bodies
+}

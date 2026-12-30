@@ -48,11 +48,12 @@ pub fn tide_order(n:math.DVec3,b:math.DVec3,k:math.DVec3,m:u64) -> math.DVec3 {
     }
     d.sub(n.scale(5.0*h))
 }
-pub fn apply_tide(b:[Body],t:TidalResponse,tdb_days:f64,mut w:ForceWorkspace) -> bool {
-    if !valid_tide(t,b.len()) || b[t.source].mu<=0.0 || b[t.raiser].mu<=0.0 {return false}
+pub fn tide_force_torque(b:[Body],t:TidalResponse,tdb_days:f64,mut w:ForceWorkspace,track:bool) -> Option<math.DVec3> {
+    let torque=math.DVec3.ZERO
+    if !valid_tide(t,b.len()) || b[t.source].mu<=0.0 || b[t.raiser].mu<=0.0 {return .None}
     let k=if t.orientation==1u64 {earth_axes(tdb_days).z} else if t.orientation==2u64 {lunar_axes(tdb_days).z} else {t.pole}
     if t.orientation==3u64 {
-        let .Some(axes)=lunar_pa_axes(tdb_days) else {return false}
+        let .Some(axes)=lunar_pa_axes(tdb_days) else {return .None}
         k=axes.z
     }
     let i=t.source;let q=t.raiser
@@ -64,7 +65,7 @@ pub fn apply_tide(b:[Body],t:TidalResponse,tdb_days:f64,mut w:ForceWorkspace) ->
         let lag=t.orbit_lag[m]
         let lagged=r.sub(v.scale(lag)).add(a.scale(0.5*lag*lag))
         let rlag=lagged.length()
-        if !rlag.is_finite() || rlag<=t.radius {return false}
+        if !rlag.is_finite() || rlag<=t.radius {return .None}
         dirs[m]=rotate_pole(lagged.scale(1.0/rlag),k,t.spin*t.rotation_lag[m])
         let ratio=t.radius/rlag
         scales[m]=t.love[m]*b[q].mu*ratio*ratio*ratio
@@ -72,16 +73,21 @@ pub fn apply_tide(b:[Body],t:TidalResponse,tdb_days:f64,mut w:ForceWorkspace) ->
     for j in 0u64..b.len() {
         if i==j {continue}
         let inv=w.inv[i*w.n+j]
-        if !inv.is_finite() || inv<=0.0 || inv*t.radius>=1.0 {return false}
+        if !inv.is_finite() || inv<=0.0 || inv*t.radius>=1.0 {return .None}
         let n=b[j].r.sub(b[i].r).scale(inv)
         let f=math.DVec3.ZERO
         for m in 0u64..3u64 {f=f.add(tide_order(n,dirs[m],k,m).scale(scales[m]))}
         let ratio=t.radius*inv
         f=f.scale(ratio*ratio*inv*inv)
+        if track {torque=torque.sub(gravity_cross(b[j].r.sub(b[i].r),f).scale(b[j].mu/b[i].mu))}
         w.out[j]=w.out[j].add(f)
         w.out[i]=w.out[i].sub(f.scale(b[j].mu/b[i].mu))
-        if !w.out[j].is_finite() || !w.out[i].is_finite(){return false}
+        if !w.out[j].is_finite() || !w.out[i].is_finite(){return .None}
     }
+    .Some(torque)
+}
+pub fn apply_tide(b:[Body],t:TidalResponse,tdb_days:f64,mut w:ForceWorkspace) -> bool {
+    let .Some(_)=tide_force_torque(b,t,tdb_days,mut w,false) else {return false}
     true
 }
 // Leading spin-orbit (Lense-Thirring) correction in weak field.
