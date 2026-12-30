@@ -3,7 +3,7 @@ namespace gravity
 // Four directed EIH interactions at once; scalar tail and self exclusion.
 // Uses the pinned upstream std.simd.f64x4 API, not custom compiler intrinsics.
 pub fn evaluate_simd(b: [Body], w: ForceWorkspace) -> ForceWorkspace {
-    let w = prepare_workspace(b,move w)
+    let w = prepare_simd4(b,move w)
     let n = w.n
     for i in 0u64..n {
         w.x[i] = b[i].r.x
@@ -75,7 +75,7 @@ pub fn evaluate_simd(b: [Body], w: ForceWorkspace) -> ForceWorkspace {
 // Two directed EIH interactions at once; scalar tail and self exclusion.
 // Uses the pinned upstream std.simd.f64x2 API, not custom compiler intrinsics.
 pub fn evaluate_simd2(b: [Body], w: ForceWorkspace) -> ForceWorkspace {
-    let w = prepare_workspace(b,move w)
+    let w = prepare_simd2(b,move w)
     let n = w.n
     for i in 0u64..n {
         w.x[i] = b[i].r.x
@@ -139,6 +139,112 @@ pub fn evaluate_simd2(b: [Body], w: ForceWorkspace) -> ForceWorkspace {
             }
         }
         w.out[i] = ai.add(math.DVec3.new(std.simd.f64x2.reduce_add(sx),std.simd.f64x2.reduce_add(sy),std.simd.f64x2.reduce_add(sz)))
+    }
+    w
+}
+
+// Symmetric Newtonian preprocessing, with scalar tail.
+pub fn prepare_simd2(b: [Body], w: ForceWorkspace) -> ForceWorkspace {
+    let n = w.n
+    for i in 0u64..n {
+        w.a[i] = math.DVec3.ZERO
+        w.u[i] = 0.0
+        w.x[i] = b[i].r.x
+        w.y[i] = b[i].r.y
+        w.z[i] = b[i].r.z
+        w.mu[i] = b[i].mu
+    }
+    for i in 0u64..n {
+        let j = i+1u64
+        while j < n {
+            if n-j >= 2u64 {
+                let dx = std.simd.f64x2.load_slice(w.x.view_of(),j)-std.simd.f64x2.splat(w.x[i])
+                let dy = std.simd.f64x2.load_slice(w.y.view_of(),j)-std.simd.f64x2.splat(w.y[i])
+                let dz = std.simd.f64x2.load_slice(w.z.view_of(),j)-std.simd.f64x2.splat(w.z[i])
+                let inv = std.simd.f64x2.splat(1.0)/std.simd.f64x2.sqrt(dx*dx+dy*dy+dz*dz)
+                let inv3 = inv*inv*inv
+                let gx = std.simd.f64x2.to_array(dx*inv3)
+                let gy = std.simd.f64x2.to_array(dy*inv3)
+                let gz = std.simd.f64x2.to_array(dz*inv3)
+                let xs = std.simd.f64x2.to_array(inv)
+                for k in 0u64..2u64 {
+                    let q = j+k
+                    let x = xs[k]
+                    let g = math.DVec3.new(gx[k],gy[k],gz[k])
+                    w.inv[i*n+q] = x
+                    w.inv[q*n+i] = x
+                    w.a[i] = w.a[i].add(g.scale(b[q].mu))
+                    w.a[q] = w.a[q].sub(g.scale(b[i].mu))
+                    w.u[i] += b[q].mu*x
+                    w.u[q] += b[i].mu*x
+                }
+                j += 2u64
+            } else {
+                let d = b[j].r.sub(b[i].r)
+                let x = 1.0/std.f64.sqrt(d.length_sq())
+                let g = d.scale(x*x*x)
+                w.inv[i*n+j] = x
+                w.inv[j*n+i] = x
+                w.a[i] = w.a[i].add(g.scale(b[j].mu))
+                w.a[j] = w.a[j].sub(g.scale(b[i].mu))
+                w.u[i] += b[j].mu*x
+                w.u[j] += b[i].mu*x
+                j += 1u64
+            }
+        }
+    }
+    w
+}
+
+// Symmetric Newtonian preprocessing, with scalar tail.
+pub fn prepare_simd4(b: [Body], w: ForceWorkspace) -> ForceWorkspace {
+    let n = w.n
+    for i in 0u64..n {
+        w.a[i] = math.DVec3.ZERO
+        w.u[i] = 0.0
+        w.x[i] = b[i].r.x
+        w.y[i] = b[i].r.y
+        w.z[i] = b[i].r.z
+        w.mu[i] = b[i].mu
+    }
+    for i in 0u64..n {
+        let j = i+1u64
+        while j < n {
+            if n-j >= 4u64 {
+                let dx = std.simd.f64x4.load_slice(w.x.view_of(),j)-std.simd.f64x4.splat(w.x[i])
+                let dy = std.simd.f64x4.load_slice(w.y.view_of(),j)-std.simd.f64x4.splat(w.y[i])
+                let dz = std.simd.f64x4.load_slice(w.z.view_of(),j)-std.simd.f64x4.splat(w.z[i])
+                let inv = std.simd.f64x4.splat(1.0)/std.simd.f64x4.sqrt(dx*dx+dy*dy+dz*dz)
+                let inv3 = inv*inv*inv
+                let gx = std.simd.f64x4.to_array(dx*inv3)
+                let gy = std.simd.f64x4.to_array(dy*inv3)
+                let gz = std.simd.f64x4.to_array(dz*inv3)
+                let xs = std.simd.f64x4.to_array(inv)
+                for k in 0u64..4u64 {
+                    let q = j+k
+                    let x = xs[k]
+                    let g = math.DVec3.new(gx[k],gy[k],gz[k])
+                    w.inv[i*n+q] = x
+                    w.inv[q*n+i] = x
+                    w.a[i] = w.a[i].add(g.scale(b[q].mu))
+                    w.a[q] = w.a[q].sub(g.scale(b[i].mu))
+                    w.u[i] += b[q].mu*x
+                    w.u[q] += b[i].mu*x
+                }
+                j += 4u64
+            } else {
+                let d = b[j].r.sub(b[i].r)
+                let x = 1.0/std.f64.sqrt(d.length_sq())
+                let g = d.scale(x*x*x)
+                w.inv[i*n+j] = x
+                w.inv[j*n+i] = x
+                w.a[i] = w.a[i].add(g.scale(b[j].mu))
+                w.a[j] = w.a[j].sub(g.scale(b[i].mu))
+                w.u[i] += b[j].mu*x
+                w.u[j] += b[i].mu*x
+                j += 1u64
+            }
+        }
     }
     w
 }
