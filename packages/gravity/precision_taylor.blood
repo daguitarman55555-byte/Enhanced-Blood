@@ -1,0 +1,309 @@
+namespace gravity
+
+// Native fixed-point Taylor jet graph. Node coefficients are evaluated in
+// topological order, one order at a time. Each nonlinear product is an
+// O(k) convolution; inverse distances use a differential recurrence rather
+// than repeated square roots or recomputation of lower orders.
+priv const J_CONST: u64 = 0u64
+priv const J_INPUT: u64 = 1u64
+priv const J_ADD: u64 = 2u64
+priv const J_SUB: u64 = 3u64
+priv const J_MUL: u64 = 4u64
+priv const J_INVROOT: u64 = 5u64
+
+priv struct JetNode {
+    op: u64,
+    a: u64,
+    b: u64,
+    value: Fixed,
+}
+priv struct JetGraph {
+    nodes: Vec<JetNode>,
+    inputs: u64,
+    zero: u64,
+    one: u64,
+}
+@derive(Copy)
+priv struct Jet3 { x: u64, y: u64, z: u64 }
+
+priv fn jet_const(mut g: JetGraph,x: Fixed) -> u64 {
+    let i = g.nodes.len()
+    g.nodes.push(JetNode {op:J_CONST,a:0u64,b:0u64,value:x.clone()})
+    i
+}
+priv fn jet_graph(n: u64) -> JetGraph {
+    let g = JetGraph {nodes:Vec.with_capacity<JetNode>(n+2u64),inputs:n,zero:n,one:n+1u64}
+    for i in 0u64..n { g.nodes.push(JetNode {op:J_INPUT,a:0u64,b:0u64,value:Fixed.zero()}) }
+    let z = jet_const(mut g,Fixed.zero())
+    let o = jet_const(mut g,Fixed.one())
+    assert z==g.zero && o==g.one
+    g
+}
+priv fn jet_op(mut g: JetGraph,op: u64,a: u64,b: u64) -> u64 {
+    if op==J_ADD {
+        if a==g.zero { return b }
+        if b==g.zero { return a }
+    }
+    if op==J_SUB {
+        if a==b { return g.zero }
+        if b==g.zero { return a }
+    }
+    if op==J_MUL {
+        if a==g.zero || b==g.zero { return g.zero }
+        if a==g.one { return b }
+        if b==g.one { return a }
+    }
+    if g.nodes[a].op==J_CONST && g.nodes[b].op==J_CONST && op!=J_INVROOT {
+        let p = if op==J_ADD {g.nodes[a].value.add(g.nodes[b].value)} else if op==J_SUB {g.nodes[a].value.sub(g.nodes[b].value)} else {g.nodes[a].value.mul(g.nodes[b].value)}
+        if p.is_zero() { return g.zero }
+        if p.cmp(Fixed.one())==.Equal { return g.one }
+        return jet_const(mut g,p)
+    }
+    let i = g.nodes.len()
+    g.nodes.push(JetNode {op,a,b,value:Fixed.zero()})
+    i
+}
+priv fn jadd(mut g: JetGraph,a: u64,b: u64) -> u64 { jet_op(mut g,J_ADD,a,b) }
+priv fn jsub(mut g: JetGraph,a: u64,b: u64) -> u64 { jet_op(mut g,J_SUB,a,b) }
+priv fn jmul(mut g: JetGraph,a: u64,b: u64) -> u64 { jet_op(mut g,J_MUL,a,b) }
+priv fn jvadd(mut g: JetGraph,a: Jet3,b: Jet3) -> Jet3 {
+    let x=jadd(mut g,a.x,b.x); let y=jadd(mut g,a.y,b.y); let z=jadd(mut g,a.z,b.z)
+    Jet3 {x,y,z}
+}
+priv fn jvsub(mut g: JetGraph,a: Jet3,b: Jet3) -> Jet3 {
+    let x=jsub(mut g,a.x,b.x); let y=jsub(mut g,a.y,b.y); let z=jsub(mut g,a.z,b.z)
+    Jet3 {x,y,z}
+}
+priv fn jscale(mut g: JetGraph,a: Jet3,s: u64) -> Jet3 {
+    let x=jmul(mut g,a.x,s); let y=jmul(mut g,a.y,s); let z=jmul(mut g,a.z,s)
+    Jet3 {x,y,z}
+}
+priv fn jdot(mut g: JetGraph,a: Jet3,b: Jet3) -> u64 {
+    let x=jmul(mut g,a.x,b.x); let y=jmul(mut g,a.y,b.y); let z=jmul(mut g,a.z,b.z)
+    let xy=jadd(mut g,x,y)
+    jadd(mut g,xy,z)
+}
+priv fn jposition(i: u64) -> Jet3 { Jet3 {x:6u64*i,y:6u64*i+1u64,z:6u64*i+2u64} }
+priv fn jvelocity(i: u64) -> Jet3 { Jet3 {x:6u64*i+3u64,y:6u64*i+4u64,z:6u64*i+5u64} }
+
+pub struct PrecisionTaylor {
+    priv graph: JetGraph,
+    priv deriv: Vec<u64>,
+    priv coef: Vec<Fixed>,
+    priv invq: Vec<Fixed>,
+    priv scale: Vec<Fixed>,
+    priv next: Vec<Fixed>,
+    priv last_h: Fixed,
+    pub order: u64,
+    pub steps: u64,
+    pub rejected: u64,
+    pub last_tail: Fixed,
+}
+priv fn jet_workspace(move g: JetGraph,move deriv: Vec<u64>,order: u64) -> PrecisionTaylor {
+    let n=g.nodes.len()
+    let inputs=g.inputs
+    PrecisionTaylor {graph:move g,deriv:move deriv,coef:Vec.filled<Fixed>(n*(order+1u64),Fixed.zero()),invq:Vec.filled<Fixed>(n,Fixed.zero()),scale:Vec.filled<Fixed>(order,Fixed.zero()),next:Vec.filled<Fixed>(inputs,Fixed.zero()),last_h:Fixed.zero(),order,steps:0u64,rejected:0u64,last_tail:Fixed.zero()}
+}
+
+// Build a graph once for constant masses. Units must be chosen by caller:
+// r = x/L, v = dx/dt * T/L, mu = GM*T^2/L^3, inv_c2 = (L/(cT))^2.
+// Pass zero inv_c2 for Newtonian gravity. Nonzero selects first-order
+// harmonic-coordinate Einstein-Infeld-Hoffmann (1PN), NOT exact N-body GR.
+// Flat state layout [x,y,z,vx,vy,vz] per body.
+pub fn precision_gravity(masses: [Fixed],inv_c2: Fixed,order: u64) -> PrecisionTaylor fails {PrecisionFault,std.DivByZero} {
+    let n=masses.len()
+    if n==0u64 || n>64u64 || order<3u64 || order>64u64 || inv_c2.is_neg() { fail PrecisionFault.InvalidState {} }
+    let g=jet_graph(6u64*n)
+    let zero=g.zero
+    let zv=Jet3 {x:zero,y:zero,z:zero}
+    let mass=Vec.with_capacity<u64>(n)
+    for i in 0u64..n {
+        if masses[i].is_neg() { fail PrecisionFault.InvalidState {} }
+        mass.push(if masses[i].is_zero() {zero} else {jet_const(mut g,masses[i])})
+    }
+    let an=Vec.filled<Jet3>(n,zv)
+    let pot=Vec.filled<u64>(n,zero)
+    let inv=Vec.filled<u64>(n*n,zero)
+    let inv3=Vec.filled<u64>(n*n,zero)
+    for i in 0u64..n {
+        for j in (i+1u64)..n {
+            let d=jvsub(mut g,jposition(i),jposition(j))
+            let q=jdot(mut g,d,d)
+            let x=jet_op(mut g,J_INVROOT,q,zero)
+            let x2=jmul(mut g,x,x)
+            let x3=jmul(mut g,x2,x)
+            inv[i*n+j]=x; inv[j*n+i]=x
+            inv3[i*n+j]=x3; inv3[j*n+i]=x3
+            let force=jscale(mut g,d,x3)
+            let fi=jscale(mut g,force,mass[j])
+            let fj=jscale(mut g,force,mass[i])
+            an[i]=jvsub(mut g,an[i],fi)
+            an[j]=jvadd(mut g,an[j],fj)
+            if !inv_c2.is_zero() {
+                let ui=jmul(mut g,mass[j],x)
+                let uj=jmul(mut g,mass[i],x)
+                pot[i]=jadd(mut g,pot[i],ui)
+                pot[j]=jadd(mut g,pot[j],uj)
+            }
+        }
+    }
+    let deriv=Vec.with_capacity<u64>(6u64*n)
+    let c2=jet_const(mut g,inv_c2)
+    let two=jet_const(mut g,Fixed.from_int(2))
+    let three=jet_const(mut g,Fixed.from_int(3))
+    let four=jet_const(mut g,Fixed.from_int(4))
+    let half=jet_const(mut g,Fixed.ratio(1,2)?)
+    let threehalf=jet_const(mut g,Fixed.ratio(3,2)?)
+    let sevenhalf=jet_const(mut g,Fixed.ratio(7,2)?)
+    let v2=Vec.filled<u64>(n,zero)
+    if !inv_c2.is_zero() {
+        for i in 0u64..n { v2[i]=jdot(mut g,jvelocity(i),jvelocity(i)) }
+    }
+    for i in 0u64..n {
+        let vi=jvelocity(i)
+        let acc=an[i]
+        if !inv_c2.is_zero() {
+            let fourui=jmul(mut g,four,pot[i])
+            let fourvi=jscale(mut g,vi,four)
+            for j in 0u64..n {
+                if i==j || mass[j]==zero { continue }
+                let d=jvsub(mut g,jposition(i),jposition(j))
+                let vj=jvelocity(j)
+                let dv=jvsub(mut g,vi,vj)
+                let x=inv[i*n+j]
+                let radial0=jdot(mut g,d,vj)
+                let radial=jmul(mut g,radial0,x)
+                let rad2=jmul(mut g,radial,radial)
+                let termrad=jmul(mut g,threehalf,rad2)
+                let dotaj=jdot(mut g,d,an[j])
+                let termaj=jmul(mut g,half,dotaj)
+                let dotv=jdot(mut g,vi,vj)
+                let cross=jmul(mut g,four,dotv)
+                let vj2=jmul(mut g,two,v2[j])
+                let s=jsub(mut g,v2[i],fourui)
+                s=jsub(mut g,s,pot[j])
+                s=jadd(mut g,s,vj2)
+                s=jsub(mut g,s,cross)
+                s=jsub(mut g,s,termrad)
+                s=jsub(mut g,s,termaj)
+                let muc=jmul(mut g,mass[j],c2)
+                let f=jmul(mut g,muc,inv3[i*n+j])
+                let fs=jmul(mut g,f,s)
+                let t1=jscale(mut g,d,fs)
+                acc=jvsub(mut g,acc,t1)
+                let threevj=jscale(mut g,vj,three)
+                let z=jvsub(mut g,fourvi,threevj)
+                let dotz=jdot(mut g,d,z)
+                let fg=jmul(mut g,f,dotz)
+                let t2=jscale(mut g,dv,fg)
+                acc=jvadd(mut g,acc,t2)
+                let mx=jmul(mut g,muc,x)
+                let f3=jmul(mut g,sevenhalf,mx)
+                let t3=jscale(mut g,an[j],f3)
+                acc=jvadd(mut g,acc,t3)
+            }
+        }
+        deriv.push(vi.x);deriv.push(vi.y);deriv.push(vi.z)
+        deriv.push(acc.x);deriv.push(acc.y);deriv.push(acc.z)
+    }
+    jet_workspace(move g,move deriv,order)
+}
+
+// Exact Schwarzschild equatorial Binet equation, geometric units G=c=1.
+// u=1/r, w=du/dphi, u''=m/l^2-u+3*m*u^2 (massive particle);
+// m/l^2 term zero for a null geodesic. This integrates in azimuth phi,
+// not coordinate or proper time. No strong-field N-body approximation.
+pub fn precision_schwarzschild_binet(m: Fixed,l: Fixed,null_ray: bool,order: u64) -> PrecisionTaylor fails {PrecisionFault,std.DivByZero} {
+    if m.is_neg() || l.is_zero() || order<3u64 || order>64u64 { fail PrecisionFault.InvalidState {} }
+    let g=jet_graph(2u64)
+    let constant=jet_const(mut g,if null_ray {Fixed.zero()} else {m.div(l.mul(l))?})
+    let k=jet_const(mut g,m.mul_int(3))
+    let u2=jmul(mut g,0u64,0u64)
+    let nonlin=jmul(mut g,k,u2)
+    let a=jsub(mut g,constant,0u64)
+    let a=jadd(mut g,a,nonlin)
+    let deriv: Vec<u64>=[1u64,a]
+    jet_workspace(move g,move deriv,order)
+}
+
+priv fn jet_product(w: PrecisionTaylor,a: u64,b: u64,k: u64,s: u64) -> Fixed {
+    if w.graph.nodes[a].op==J_CONST {
+        return w.coef[a*s].mul(w.coef[b*s+k])
+    }
+    if w.graph.nodes[b].op==J_CONST {
+        return w.coef[a*s+k].mul(w.coef[b*s])
+    }
+    let sum=Fixed.zero()
+    if a==b {
+        // Symmetric convolution; double exact after rounding each product.
+        for j in 0u64..((k+1u64)/2u64) {
+            sum=sum.add(w.coef[a*s+j].mul(w.coef[a*s+k-j]))
+        }
+        sum=sum.mul_int(2)
+        if k%2u64==0u64 { sum=sum.add(w.coef[a*s+k/2u64].mul(w.coef[a*s+k/2u64])) }
+    } else {
+        for j in 0u64..(k+1u64) {
+            sum=sum.add(w.coef[a*s+j].mul(w.coef[b*s+k-j]))
+        }
+    }
+    sum
+}
+priv fn jet_inverse_root(mut w: PrecisionTaylor,i: u64,a: u64,k: u64,s: u64) -> Fixed fails {PrecisionFault,std.DivByZero} {
+    if k==0u64 {
+        let q=w.coef[a*s]
+        if q.is_zero() || q.is_neg() { fail PrecisionFault.Singular {} }
+        let root=q.sqrt()?
+        if root.is_zero() { fail PrecisionFault.Singular {} }
+        w.invq[i]=Fixed.one().div(q)?
+        return Fixed.one().div(root)?
+    }
+    let sum=Fixed.zero()
+    for j in 1u64..(k+1u64) {
+        let prod=w.coef[a*s+j].mul(w.coef[i*s+k-j])
+        sum=sum.add(prod.mul_int((2u64*k-j).to_i64()))
+    }
+    sum.mul(w.invq[i]).div_int(2u64*k)?.neg()
+}
+
+// Trial and accept are transactional: rejected trials leave state unchanged.
+// The last-two-coefficient tail is a heuristic, NOT a certified remainder.
+// This API deliberately returns false rather than claiming a precision target.
+pub fn precision_step(mut w: PrecisionTaylor,mut state: Vec<Fixed>,h: Fixed,tol: Fixed) -> bool fails {PrecisionFault,std.DivByZero} {
+    if state.len()!=w.graph.inputs || h.is_zero() || tol.is_zero() || tol.is_neg() { fail PrecisionFault.InvalidState {} }
+    let s=w.order+1u64
+    if h.cmp(w.last_h)!=.Equal {
+        for k in 0u64..w.order { w.scale[k]=h.div_int(k+1u64)? }
+        w.last_h=h.clone()
+    }
+    for i in 0u64..state.len() { w.coef[i*s]=state[i].clone() }
+    for k in 0u64..w.order {
+        for i in w.graph.inputs..w.graph.nodes.len() {
+            let op=w.graph.nodes[i].op
+            let a=w.graph.nodes[i].a
+            let b=w.graph.nodes[i].b
+            let value=if op==J_CONST {
+                if k==0u64 {w.graph.nodes[i].value.clone()} else {Fixed.zero()}
+            } else if op==J_ADD {w.coef[a*s+k].add(w.coef[b*s+k])}
+            else if op==J_SUB {w.coef[a*s+k].sub(w.coef[b*s+k])}
+            else if op==J_MUL {jet_product(w,a,b,k,s)}
+            else {jet_inverse_root(mut w,i,a,k,s)?}
+            w.coef[i*s+k]=move value
+        }
+        for i in 0u64..state.len() {
+            w.coef[i*s+k+1u64]=w.coef[w.deriv[i]*s+k].mul(w.scale[k])
+        }
+    }
+    let tail=Fixed.zero()
+    for i in 0u64..state.len() {
+        let part=w.coef[i*s+w.order].abs().add(w.coef[i*s+w.order-1u64].abs())
+        if part.cmp(tail)==.Greater {tail=move part}
+        let total=Fixed.zero()
+        for k in 0u64..s {total=total.add(w.coef[i*s+k])}
+        w.next[i]=move total
+    }
+    w.last_tail=move tail
+    if w.last_tail.cmp(tol)==.Greater {w.rejected+=1u64;return false}
+    for i in 0u64..state.len() {state[i]=w.next[i].clone()}
+    w.steps+=1u64
+    true
+}

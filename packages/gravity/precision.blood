@@ -1,0 +1,135 @@
+namespace gravity
+
+// All native precision kernels use the same dyadic lattice x = raw * 2^-448.
+// No conversion through f64 in input, arithmetic, or solver state.
+// Addition/subtraction are exact; multiply, divide and sqrt have absolute
+// rounding error < 2^-448 (one lattice unit). This is not an ODE error bound.
+pub const PRECISION_BITS: u64 = 448u64
+
+pub struct Fixed {
+    priv raw: std.bigint.BigInt,
+}
+
+pub fn Fixed.zero() -> Fixed { Fixed { raw: std.bigint.BigInt.zero() } }
+pub fn Fixed.one() -> Fixed { Fixed.from_int(1i64) }
+pub fn Fixed.from_int(n: i64) -> Fixed {
+    Fixed { raw: std.bigint.BigInt.from_i64(n).shl(PRECISION_BITS) }
+}
+pub fn Fixed.from_ratio(n: std.bigint.BigInt, d: std.bigint.BigInt) -> Fixed fails { std.DivByZero } {
+    Fixed { raw: n.shl(PRECISION_BITS).div(d)? }
+}
+pub fn Fixed.ratio(n: i64,d: i64) -> Fixed fails { std.DivByZero } {
+    Fixed.from_ratio(std.bigint.BigInt.from_i64(n),std.bigint.BigInt.from_i64(d))?
+}
+pub fn Fixed.from_raw(raw: std.bigint.BigInt) -> Fixed {
+    Fixed { raw: raw.clone() }
+}
+pub fn Fixed.numerator(x: Fixed) -> std.bigint.BigInt { x.raw.clone() }
+pub fn Fixed.to_f64(x: Fixed) -> f64 {
+    x.raw.to_f64()*std.f64.pow(2.0,-448.0)
+}
+pub fn Fixed.is_zero(x: Fixed) -> bool { x.raw.is_zero() }
+pub fn Fixed.is_neg(x: Fixed) -> bool { x.raw.is_neg() }
+pub fn Fixed.neg(x: Fixed) -> Fixed { Fixed { raw: x.raw.neg() } }
+pub fn Fixed.abs(x: Fixed) -> Fixed { Fixed { raw: x.raw.abs() } }
+pub fn Fixed.add(a: Fixed,b: Fixed) -> Fixed { Fixed { raw: a.raw.add(b.raw) } }
+pub fn Fixed.sub(a: Fixed,b: Fixed) -> Fixed { Fixed { raw: a.raw.sub(b.raw) } }
+// Multiplication uses arithmetic right shift (floor, including negative inputs).
+pub fn Fixed.mul(a: Fixed,b: Fixed) -> Fixed {
+    Fixed { raw: a.raw.mul(b.raw).shr(PRECISION_BITS) }
+}
+pub fn Fixed.mul_int(a: Fixed,n: i64) -> Fixed {
+    Fixed { raw: a.raw.mul(std.bigint.BigInt.from_i64(n)) }
+}
+// Integer division truncates toward zero.
+pub fn Fixed.div_int(a: Fixed,n: u64) -> Fixed fails { std.DivByZero } {
+    Fixed { raw: a.raw.div(std.bigint.BigInt.from_u64(n))? }
+}
+pub fn Fixed.div(a: Fixed,b: Fixed) -> Fixed fails { std.DivByZero } {
+    Fixed { raw: a.raw.shl(PRECISION_BITS).div(b.raw)? }
+}
+pub fn Fixed.cmp(a: Fixed,b: Fixed) -> Ordering {
+    std.Ord.cmp(a.raw,b.raw)
+}
+
+// Newton's integer iteration starting strictly above, or at, sqrt(n).
+// Monotone until floor(sqrt(n)); no floating point or approximate seed.
+priv fn floor_sqrt(n: std.bigint.BigInt) -> std.bigint.BigInt fails { std.DivByZero } {
+    if n.is_zero() { return std.bigint.BigInt.zero() }
+    let x = std.bigint.BigInt.one().shl((n.bit_len()+1u64)/2u64)
+    while true {
+        let next = x.add(n.div(x)?).shr(1u64)
+        if std.Ord.cmp(next,x) != .Less { return x }
+        x = move next
+    }
+    x
+}
+
+pub enum PrecisionFault { NegativeRoot, InvalidInterval, InvalidState, Singular, Budget }
+pub fn Fixed.sqrt(a: Fixed) -> Fixed fails { PrecisionFault, std.DivByZero } {
+    if a.is_neg() { fail PrecisionFault.NegativeRoot {} }
+    Fixed { raw: floor_sqrt(a.raw.shl(PRECISION_BITS))? }
+}
+
+// An enclosure of a real number. Endpoints are inclusive and dyadic.
+// For products we compare *exact*, unscaled integer products before rounding.
+// A valid enclosure covers the arithmetic expression, not an unverified
+// integration remainder.
+pub struct FixedInterval {
+    pub lo: Fixed,
+    pub hi: Fixed,
+}
+
+pub fn fixed_interval(lo: Fixed,hi: Fixed) -> FixedInterval fails { PrecisionFault } {
+    if lo.cmp(hi) == .Greater { fail PrecisionFault.InvalidInterval {} }
+    FixedInterval { lo:lo.clone(),hi:hi.clone() }
+}
+pub fn FixedInterval.point(x: Fixed) -> FixedInterval {
+    FixedInterval { lo:x.clone(),hi:x.clone() }
+}
+pub fn FixedInterval.add(a: FixedInterval,b: FixedInterval) -> FixedInterval {
+    FixedInterval { lo:a.lo.add(b.lo),hi:a.hi.add(b.hi) }
+}
+pub fn FixedInterval.sub(a: FixedInterval,b: FixedInterval) -> FixedInterval {
+    FixedInterval { lo:a.lo.sub(b.hi),hi:a.hi.sub(b.lo) }
+}
+priv fn big_min(a: std.bigint.BigInt,b: std.bigint.BigInt) -> std.bigint.BigInt {
+    if std.Ord.cmp(a,b)==.Greater { b.clone() } else { a.clone() }
+}
+priv fn big_max(a: std.bigint.BigInt,b: std.bigint.BigInt) -> std.bigint.BigInt {
+    if std.Ord.cmp(a,b)==.Less { b.clone() } else { a.clone() }
+}
+pub fn FixedInterval.mul(a: FixedInterval,b: FixedInterval) -> FixedInterval {
+    let p = a.lo.raw.mul(b.lo.raw)
+    let q = a.lo.raw.mul(b.hi.raw)
+    let r = a.hi.raw.mul(b.lo.raw)
+    let s = a.hi.raw.mul(b.hi.raw)
+    let lo = big_min(big_min(p,q),big_min(r,s))
+    let hi = big_max(big_max(p,q),big_max(r,s))
+    FixedInterval { lo:Fixed {raw:lo.shr(PRECISION_BITS)}, hi:Fixed {raw:hi.neg().shr(PRECISION_BITS).neg()} }
+}
+
+// Exact floor division of signed integers; BigInt itself truncates toward zero.
+priv fn floor_div(n: std.bigint.BigInt,d: std.bigint.BigInt) -> std.bigint.BigInt fails {std.DivByZero} {
+    let (q,r) = n.div_rem(d)?
+    if !r.is_zero() && n.is_neg()!=d.is_neg() { return q.sub(std.bigint.BigInt.one()) }
+    q
+}
+pub fn FixedInterval.reciprocal(a: FixedInterval) -> FixedInterval fails {PrecisionFault,std.DivByZero} {
+    if !a.lo.raw.is_pos() && !a.hi.raw.is_neg() { fail PrecisionFault.Singular {} }
+    let scale = std.bigint.BigInt.one().shl(2u64*PRECISION_BITS)
+    // 1/x decreases on each side of zero.
+    let lo = floor_div(scale,a.hi.raw)?
+    let hi = floor_div(scale.neg(),a.lo.raw)?.neg()
+    FixedInterval {lo:Fixed {raw:lo},hi:Fixed {raw:hi}}
+}
+pub fn FixedInterval.div(a: FixedInterval,b: FixedInterval) -> FixedInterval fails {PrecisionFault,std.DivByZero} {
+    a.mul(b.reciprocal()?)
+}
+pub fn FixedInterval.sqrt(a: FixedInterval) -> FixedInterval fails {PrecisionFault,std.DivByZero} {
+    let lo = a.lo.sqrt()?
+    let hi = a.hi.sqrt()?
+    let n = a.hi.raw.shl(PRECISION_BITS)
+    let upper = if hi.raw.mul(hi.raw)==n { hi.raw.clone() } else { hi.raw.add(std.bigint.BigInt.one()) }
+    FixedInterval {lo,hi:Fixed {raw:upper}}
+}

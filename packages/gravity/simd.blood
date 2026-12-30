@@ -2,7 +2,7 @@ namespace gravity
 
 // Four directed EIH interactions at once; scalar tail and self exclusion.
 // Uses the pinned upstream std.simd.f64x4 API, not custom compiler intrinsics.
-pub fn evaluate_simd(b: [Body], w: ForceWorkspace) -> ForceWorkspace {
+pub fn evaluate_simd(b: [Body], move w: ForceWorkspace) -> ForceWorkspace {
     let w = prepare_simd4(b,move w)
     let n = w.n
     for i in 0u64..n {
@@ -74,7 +74,7 @@ pub fn evaluate_simd(b: [Body], w: ForceWorkspace) -> ForceWorkspace {
 
 // Two directed EIH interactions at once; scalar tail and self exclusion.
 // Uses the pinned upstream std.simd.f64x2 API, not custom compiler intrinsics.
-pub fn evaluate_simd2(b: [Body], w: ForceWorkspace) -> ForceWorkspace {
+pub fn evaluate_simd2(b: [Body], move w: ForceWorkspace) -> ForceWorkspace {
     let w = prepare_simd2(b,move w)
     let n = w.n
     for i in 0u64..n {
@@ -144,7 +144,7 @@ pub fn evaluate_simd2(b: [Body], w: ForceWorkspace) -> ForceWorkspace {
 }
 
 // Symmetric Newtonian preprocessing, with scalar tail.
-pub fn prepare_simd2(b: [Body], w: ForceWorkspace) -> ForceWorkspace {
+pub fn prepare_simd2(b: [Body], move w: ForceWorkspace) -> ForceWorkspace {
     let n = w.n
     for i in 0u64..n {
         w.a[i] = math.DVec3.ZERO
@@ -197,7 +197,7 @@ pub fn prepare_simd2(b: [Body], w: ForceWorkspace) -> ForceWorkspace {
 }
 
 // Symmetric Newtonian preprocessing, with scalar tail.
-pub fn prepare_simd4(b: [Body], w: ForceWorkspace) -> ForceWorkspace {
+pub fn prepare_simd4(b: [Body], move w: ForceWorkspace) -> ForceWorkspace {
     let n = w.n
     for i in 0u64..n {
         w.a[i] = math.DVec3.ZERO

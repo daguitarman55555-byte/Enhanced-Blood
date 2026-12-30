@@ -11,7 +11,7 @@ pub struct TaylorAdvance {
     pub complete: bool,
 }
 
-pub fn advance_taylor(a: TaylorAdvance, duration: f64, min_h: f64, max_h: f64, atol_r: f64, atol_v: f64, rtol: f64, budget: u64) -> TaylorAdvance {
+pub fn advance_taylor(move a: TaylorAdvance, duration: f64, min_h: f64, max_h: f64, atol_r: f64, atol_v: f64, rtol: f64, budget: u64) -> TaylorAdvance {
     a.complete = false
     if !std.f64.is_finite(duration) || duration < a.elapsed || min_h <= 0.0 || max_h < min_h || a.next_h <= 0.0 || !std.f64.is_finite(a.next_h) || !std.f64.is_finite(min_h) || !std.f64.is_finite(max_h) || !std.f64.is_finite(atol_r) || !std.f64.is_finite(atol_v) || !std.f64.is_finite(rtol) || atol_r <= 0.0 || atol_v <= 0.0 || rtol < 0.0 { return move a }
     if a.work.order < 3u64 || a.state.len() != a.work.n || a.scratch.len() != a.work.n { return move a }

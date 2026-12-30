@@ -12,7 +12,7 @@ pub fn stage_workspace(n: u64) -> StageWorkspace {
 }
 
 // Initialize once with the initial state. Subsequent trials overwrite slots.
-pub fn initialize_stages(b: [Body], w: StageWorkspace) -> StageWorkspace {
+pub fn initialize_stages(b: [Body], move w: StageWorkspace) -> StageWorkspace {
     if w.stages.len() == 0u64 {
         for k in 0u64..7u64 {
             for p in b { w.stages.push(p) }
@@ -22,13 +22,13 @@ pub fn initialize_stages(b: [Body], w: StageWorkspace) -> StageWorkspace {
 }
 
 // Reset a stage from the accepted base state without allocating.
-pub fn reset_stage(b: [Body], k: u64, w: StageWorkspace) -> StageWorkspace {
+pub fn reset_stage(b: [Body], k: u64, move w: StageWorkspace) -> StageWorkspace {
     for i in 0u64..w.n { w.stages[k*w.n+i] = b[i] }
     w
 }
 
 // Accumulate one Butcher-tableau term into a distinct stage.
-pub fn accumulate_stage(dst: u64, src: u64, factor: f64, w: StageWorkspace) -> StageWorkspace {
+pub fn accumulate_stage(dst: u64, src: u64, factor: f64, move w: StageWorkspace) -> StageWorkspace {
     for i in 0u64..w.n {
         let d = dst*w.n+i
         let j = src*w.n+i
@@ -39,7 +39,7 @@ pub fn accumulate_stage(dst: u64, src: u64, factor: f64, w: StageWorkspace) -> S
 }
 
 // Build a stage after its preceding derivatives have been populated.
-pub fn build_dp_stage(b: [Body], k: u64, h: f64, w: StageWorkspace) -> StageWorkspace {
+pub fn build_dp_stage(b: [Body], k: u64, h: f64, move w: StageWorkspace) -> StageWorkspace {
     let w = reset_stage(b,k,move w)
     if k == 1u64 {
         w = accumulate_stage(1u64,0u64,h*(1.0/5.0),move w)
@@ -98,7 +98,7 @@ pub fn persistent_integrator(b: [Body]) -> PersistentIntegrator {
     PersistentIntegrator { base,input,work,fsal_valid:false,trial_ready:false,use_simd:false,lanes:1u64,error:0.0 }
 }
 
-pub fn persistent_trial(p: PersistentIntegrator, h: f64, rtol: f64, atol_r: f64, atol_v: f64) -> PersistentIntegrator {
+pub fn persistent_trial(move p: PersistentIntegrator, h: f64, rtol: f64, atol_r: f64, atol_v: f64) -> PersistentIntegrator {
     p.trial_ready = false
     p.error = 2.0
     if !std.f64.is_finite(h) || h <= 0.0 || !std.f64.is_finite(rtol) || rtol < 0.0 || !std.f64.is_finite(atol_r) || atol_r <= 0.0 || !std.f64.is_finite(atol_v) || atol_v <= 0.0 { return p }
@@ -130,7 +130,7 @@ pub fn persistent_trial(p: PersistentIntegrator, h: f64, rtol: f64, atol_r: f64,
     p
 }
 
-pub fn persistent_accept(p: PersistentIntegrator) -> PersistentIntegrator {
+pub fn persistent_accept(move p: PersistentIntegrator) -> PersistentIntegrator {
     if !p.trial_ready || !std.f64.is_finite(p.error) || p.error > 1.0 || !p.fsal_valid { return p }
     let n = p.work.n
     for i in 0u64..n {
@@ -142,11 +142,11 @@ pub fn persistent_accept(p: PersistentIntegrator) -> PersistentIntegrator {
 }
 
 // Changing the numerical backend invalidates the cached first derivative.
-pub fn persistent_backend(p: PersistentIntegrator, use_simd: bool) -> PersistentIntegrator {
+pub fn persistent_backend(move p: PersistentIntegrator, use_simd: bool) -> PersistentIntegrator {
     persistent_lanes(move p,if use_simd { 4u64 } else { 1u64 })
 }
 
-pub fn persistent_lanes(p: PersistentIntegrator, lanes: u64) -> PersistentIntegrator {
+pub fn persistent_lanes(move p: PersistentIntegrator, lanes: u64) -> PersistentIntegrator {
     let selected = if lanes == 2u64 || lanes == 4u64 { lanes } else { 1u64 }
     if p.lanes != selected { p.fsal_valid = false; p.trial_ready = false }
     p.lanes = selected

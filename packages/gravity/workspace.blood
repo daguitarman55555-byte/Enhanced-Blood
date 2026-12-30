@@ -24,7 +24,7 @@ pub fn force_workspace(n: u64) -> ForceWorkspace {
 
 // Ownership is returned to caller for reuse. Requires b.len() == w.n,
 // finite noncoincident states and a representable n*n.
-pub fn prepare_workspace(b: [Body], w: ForceWorkspace) -> ForceWorkspace {
+pub fn prepare_workspace(b: [Body], move w: ForceWorkspace) -> ForceWorkspace {
     let n = w.n
     for i in 0u64..n {
         w.a[i] = math.DVec3.ZERO
@@ -46,7 +46,7 @@ pub fn prepare_workspace(b: [Body], w: ForceWorkspace) -> ForceWorkspace {
     w
 }
 
-pub fn evaluate_workspace(b: [Body], w: ForceWorkspace) -> ForceWorkspace {
+pub fn evaluate_workspace(b: [Body], move w: ForceWorkspace) -> ForceWorkspace {
     let w = prepare_workspace(b,move w)
     let n = w.n
     for i in 0u64..n {

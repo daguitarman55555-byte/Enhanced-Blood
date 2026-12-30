@@ -17,7 +17,7 @@ pub fn trajectory_sampler(b: [Body], lanes: u64, initial_h: f64) -> TrajectorySa
 
 // Advance to the next uniform output epoch. Partial advances can resume
 // against the same target; frame increments only on reaching that target.
-pub fn sample_next(s: TrajectorySampler, interval: f64, min_h: f64, max_h: f64, rtol: f64, atol_r: f64, atol_v: f64, budget: u64) -> TrajectorySampler {
+pub fn sample_next(move s: TrajectorySampler, interval: f64, min_h: f64, max_h: f64, rtol: f64, atol_r: f64, atol_v: f64, budget: u64) -> TrajectorySampler {
     if !std.f64.is_finite(interval) || interval <= 0.0 { s.complete = false; return s }
     if s.interval != 0.0 && s.interval != interval { s.complete = false; return s }
     s.interval = interval

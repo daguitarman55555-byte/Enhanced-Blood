@@ -8,7 +8,7 @@ pub struct TaylorError {
 }
 
 // Difference between order p and p-2, not a certified remainder.
-pub fn taylor_error_owned(w: NewtonTaylor, h: f64, atol_r: f64, atol_v: f64, rtol: f64) -> (NewtonTaylor,TaylorError) {
+pub fn taylor_error_owned(move w: NewtonTaylor, h: f64, atol_r: f64, atol_v: f64, rtol: f64) -> (NewtonTaylor,TaylorError) {
     let p = w.order
     let s = p+1u64
     let er = 0.0

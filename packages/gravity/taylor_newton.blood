@@ -21,7 +21,7 @@ pub fn newton_taylor(n: u64, order: u64) -> NewtonTaylor {
 
 // Requires order >= 2, matching body count, finite separated bodies,
 // and representable workspace dimensions. FP64 prototype.
-pub fn newton_taylor_step(b: [Body], h: f64, w: NewtonTaylor, out: Vec<Body>) -> (NewtonTaylor,Vec<Body>) {
+pub fn newton_taylor_step(b: [Body], h: f64, move w: NewtonTaylor, move out: Vec<Body>) -> (NewtonTaylor,Vec<Body>) {
     let n = w.n
     let s = w.order+1u64
     for i in 0u64..n {

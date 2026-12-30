@@ -12,5 +12,5 @@ pub fn frame_json(b: [Body]) -> Option<str> {
         out.push("[${r.x},${r.y},${r.z}]")
     }
     out.push("]")
-    .Some(out.to_str())
+    .Some(out)
 }

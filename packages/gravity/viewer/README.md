@@ -1,2 +1,28 @@
-# Experimental WebGL trajectory viewer
-Run python3 viewer/fetch_textures.py from packages/gravity, then python3 -m http.server 8000 from packages/gravity and open /viewer/. Requires internet for Three.js. Load JSON with names and frames, e.g. {"names":["Sun","Earth"],"frames":[[[0,0,0],[149597870700,0,0]]]}. Positions in meters. Frames must be equally spaced; playback is 30 samples/sec, not physical real time. Body radii exaggerated. Orbit controls: drag, scroll, right-drag. This viewer consumes trajectories; it does not compute GR. Atmospheric scattering, native export, ephemeris and validation remain pending. Texture downloader has not been run.
+# Solar system trajectory viewer
+
+From the repository root, build the native Blood solver and generate a trajectory:
+
+```sh
+mkdir -p build
+blood build gravity.main -o "$PWD/build/gravity"
+./build/gravity --solar-system 365 > build/solar-system.json
+cd packages/gravity
+python3 viewer/fetch_textures.py
+python3 -m http.server 8000
+```
+
+Open http://localhost:8000/viewer/ and load the generated
+`build/solar-system.json` using the file picker. The bundled
+`viewer/initial_state.json` contains the JPL Horizons starting state
+(JD 2460676.5 TDB) and `initial_preview.json` is an immediate single-frame
+preview. The fetch script may refresh those snapshots; update native
+`solar.blood` deliberately if changing the initial conditions.
+
+Positions are in meters. Frames are one simulated day apart; playback is
+30 samples/sec, not physical real time. Planet radii are exaggerated.
+Orbit controls: drag, scroll, right-drag. The viewer only displays native
+solver trajectories; the WebGL renderer does not compute gravity.
+Internet is required for Three.js and textures. The Solar System Scope
+texture site returned a verification page during this validation; the
+downloader rejected it rather than saving an invalid image. Viewer geometry
+still renders if textures are missing. See texture attribution for licensing.

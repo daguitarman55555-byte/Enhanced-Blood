@@ -2,7 +2,7 @@ namespace gravity
 
 // Dormand-Prince 5(4), seven stages, with independent SI error scales.
 // A rejected trial must not replace the caller's state.
-priv fn dp_stage(b: [Body], s: [Body], a: [math.DVec3], h: f64, weight: f64, out: Vec<Body>) -> Vec<Body> {
+priv fn dp_stage(b: [Body], s: [Body], a: [math.DVec3], h: f64, weight: f64, move out: Vec<Body>) -> Vec<Body> {
     for i in 0u64..b.len() {
         out[i] = Body { mu: b[i].mu, r: out[i].r.add(s[i].v.scale(h*weight)), v: out[i].v.add(a[i].scale(h*weight)) }
     }

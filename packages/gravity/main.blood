@@ -53,9 +53,35 @@ pub fn central_step(mu: f64, b: Body, h: f64) -> Body {
     }
 }
 
-pub fn main() {
+pub fn main() needs { std.sys.Stdio, std.sys.Env } fails { std.sys.IoError } {
+    let args=std.os.args()
+    if args.len()==2u64 && (args[0]=="--precision-benchmark" || args[0]=="--precision-1pn-benchmark") {
+        let output=try {
+            let steps=std.bigint.BigInt.parse(args[1])?.to_u64_checked()?
+            let error=if args[0]=="--precision-1pn-benchmark" {precision_1pn_circle(steps)?} else {precision_circle(steps)?}
+            let raw=error.numerator().to_str()
+            let pass=error.cmp(Fixed.from_raw(std.bigint.BigInt.one().shl(PRECISION_BITS-340u64)))==.Less
+            "steps=${steps} error_upper=${error.to_f64()} exact_error_upper=${raw}/2^448 target_pass=${pass}"
+        } catch {
+            std.Malformed { .. } | std.Overflow {} => "INVALID steps",
+            std.DivByZero {} => "UNDEFINED division",
+            PrecisionFault.InvalidInterval {} | PrecisionFault.NegativeRoot {} | PrecisionFault.InvalidState {} | PrecisionFault.Singular {} | PrecisionFault.Budget {} => "FAILED precision gate",
+        }
+        std.sys.Stdio.write_out("${output}\n")?
+        return
+    }
+    if args.len()==2u64 && args[0]=="--solar-system" {
+        let output=try {
+            let days=std.bigint.BigInt.parse(args[1])?.to_u64_checked()?
+            match solar_trajectory(days) { .Some(json)=>json, .None=>"FAILED trajectory" }
+        } catch {
+            std.Malformed { .. } | std.Overflow {} => "INVALID days",
+        }
+        std.sys.Stdio.write_out("${output}\n")?
+        return
+    }
     let mu = 132712440041939400000.0
     let b = Body { mu: 0.0, r: math.DVec3.new(46000000000.0,0.0,0.0), v: math.DVec3.new(0.0,58980.0,0.0) }
     for i in 0u64..1000u64 { b = central_step(mu,b,60.0) }
-    std.io.println("Mercury-like test orbit: x=${b.r.x} y=${b.r.y}")
+    std.sys.Stdio.write_out("Mercury-like test orbit: x=${b.r.x} y=${b.r.y}\n")?
 }

@@ -2,6 +2,6 @@ Package {
     name: "gravity"
     entry: "gravity.main"
     deps: [Dep { name: "math", caps: [] }]
-    caps: [.Stdio]
+    caps: [.Stdio, .Env]
     test_caps: []
 }

@@ -10,7 +10,7 @@ pub fn uint512_zero() -> UInt512 {
     UInt512 { limbs: Vec.filled<u64>(32u64,0u64) }
 }
 
-pub fn uint512_add(a: [u64], b: [u64], out: UInt512) -> (UInt512,u64) {
+pub fn uint512_add(a: [u64], b: [u64], move out: UInt512) -> (UInt512,u64) {
     let carry = 0u64
     for i in 0u64..32u64 {
         let s = a[i]+b[i]+carry
@@ -20,7 +20,7 @@ pub fn uint512_add(a: [u64], b: [u64], out: UInt512) -> (UInt512,u64) {
     (move out,carry)
 }
 
-pub fn uint512_sub(a: [u64], b: [u64], out: UInt512) -> (UInt512,u64) {
+pub fn uint512_sub(a: [u64], b: [u64], move out: UInt512) -> (UInt512,u64) {
     let borrow = 0u64
     for i in 0u64..32u64 {
         let rhs = b[i]+borrow
@@ -37,7 +37,7 @@ pub fn uint512_sub(a: [u64], b: [u64], out: UInt512) -> (UInt512,u64) {
 
 // Exact full-width product. Caller supplies 64 output limbs.
 // Inner accumulation is bounded by 2^32-1.
-pub fn uint512_mul_full(a: [u64], b: [u64], out: Vec<u64>) -> Vec<u64> {
+pub fn uint512_mul_full(a: [u64], b: [u64], move out: Vec<u64>) -> Vec<u64> {
     for i in 0u64..64u64 { out[i] = 0u64 }
     for i in 0u64..32u64 {
         let carry = 0u64

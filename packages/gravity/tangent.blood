@@ -2,7 +2,7 @@ namespace gravity
 
 // Exact directional derivative of the Newtonian force law.
 // Caller supplies noncoincident bodies and matching perturbation arrays.
-pub fn newtonian_tangent(b: [Body], dr: [math.DVec3], out: Vec<math.DVec3>) -> Vec<math.DVec3> {
+pub fn newtonian_tangent(b: [Body], dr: [math.DVec3], move out: Vec<math.DVec3>) -> Vec<math.DVec3> {
     let n = b.len()
     for i in 0u64..n {
         out[i] = math.DVec3.ZERO
@@ -33,7 +33,7 @@ pub fn tangent_workspace(n: u64) -> TangentWorkspace {
     TangentWorkspace { da: Vec.filled<math.DVec3>(n,math.DVec3.ZERO), du: Vec.filled<f64>(n,0.0), out: Vec.filled<math.DVec3>(n,math.DVec3.ZERO) }
 }
 
-pub fn eih_tangent_cached(b: [Body], dr: [math.DVec3], dv: [math.DVec3], w: ForceWorkspace, t: TangentWorkspace) -> (ForceWorkspace,TangentWorkspace) {
+pub fn eih_tangent_cached(b: [Body], dr: [math.DVec3], dv: [math.DVec3], move w: ForceWorkspace, move t: TangentWorkspace) -> (ForceWorkspace,TangentWorkspace) {
     let n = w.n
     for i in 0u64..n {
         t.da[i] = math.DVec3.ZERO

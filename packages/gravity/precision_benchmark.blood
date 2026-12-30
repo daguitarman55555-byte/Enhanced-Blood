@@ -1,0 +1,100 @@
+namespace gravity
+
+// Independent analytical sin/cos oracle: 128-term alternating Maclaurin
+// sums for 0<=t<=2. Directed interval arithmetic covers rounding;
+// next omitted term has magnitude less than one ulp (2^-448).
+// It does not reuse the N-body Taylor graph or recurrence.
+pub fn circular_oracle(t: Fixed) -> (FixedInterval,FixedInterval) fails {PrecisionFault,std.DivByZero} {
+    circular_interval_oracle(FixedInterval.point(t))?
+}
+priv fn circular_interval_oracle(ti: FixedInterval) -> (FixedInterval,FixedInterval) fails {PrecisionFault,std.DivByZero} {
+    if ti.lo.is_neg() || ti.hi.cmp(Fixed.from_int(2))==.Greater {fail PrecisionFault.InvalidState {}}
+    let tt=ti.mul(ti)
+    let one=FixedInterval.point(Fixed.one())
+    let st=ti.clone()
+    let ct=one.clone()
+    let sn=st.clone()
+    let cs=ct.clone()
+    for k in 1u64..128u64 {
+        let ds=FixedInterval.point(Fixed.from_int(((2u64*k)*(2u64*k+1u64)).to_i64()))
+        let dc=FixedInterval.point(Fixed.from_int(((2u64*k-1u64)*(2u64*k)).to_i64()))
+        st=st.mul(tt).div(ds)?
+        ct=ct.mul(tt).div(dc)?
+        if k%2u64==0u64 {sn=sn.add(st);cs=cs.add(ct)}
+        else {sn=sn.sub(st);cs=cs.sub(ct)}
+    }
+    let epsilon=Fixed.from_raw(std.bigint.BigInt.one())
+    let remainder=FixedInterval {lo:epsilon.neg(),hi:epsilon}
+    (sn.add(remainder),cs.add(remainder))
+}
+
+pub fn precision_circle_state() -> Vec<Fixed> {
+    let s=Vec.filled<Fixed>(12u64,Fixed.zero())
+    s[6u64]=Fixed.one()
+    s[10u64]=Fixed.one()
+    s
+}
+pub fn circle_error(state: [Fixed],t: Fixed) -> Fixed fails {PrecisionFault,std.DivByZero} {
+    let (sn,cs)=circular_oracle(t)?
+    let refs: Vec<FixedInterval>=[cs.clone(),sn.clone(),FixedInterval.point(Fixed.zero()),FixedInterval {lo:sn.hi.neg(),hi:sn.lo.neg()},cs,FixedInterval.point(Fixed.zero())]
+    let maxerr=Fixed.zero()
+    for i in 0u64..6u64 {
+        let e1=state[6u64+i].sub(refs[i].lo).abs()
+        let e2=state[6u64+i].sub(refs[i].hi).abs()
+        if e1.cmp(maxerr)==.Greater {maxerr=move e1}
+        if e2.cmp(maxerr)==.Greater {maxerr=move e2}
+        let central=state[i].abs()
+        if central.cmp(maxerr)==.Greater {maxerr=move central}
+    }
+    maxerr
+}
+pub fn precision_circle(steps: u64) -> Fixed fails {PrecisionFault,std.DivByZero} {
+    if steps>131072u64 {fail PrecisionFault.Budget {}}
+    let masses: Vec<Fixed>=[Fixed.one(),Fixed.zero()]
+    let w=precision_gravity(masses.view_of(),Fixed.zero(),24u64)?
+    let s=precision_circle_state()
+    let h=Fixed.ratio(1,65536)?
+    let tol=Fixed.from_raw(std.bigint.BigInt.one().shl(PRECISION_BITS-350u64))
+    for i in 0u64..steps {
+        if !precision_step(mut w,mut s,h,tol)? { fail PrecisionFault.Budget {} }
+    }
+    assert w.steps==steps && w.rejected==0u64
+    circle_error(s.view_of(),h.mul_int(steps.to_i64()))?
+}
+
+// Closed-form circular orbit of the implemented truncated central harmonic
+// 1PN equation: omega^2 = (1-4 epsilon)/(1-epsilon), epsilon=1/c^2.
+// The initial y-velocity is a lattice approximation to omega; the oracle
+// encloses the ideal speed, so the final error also includes input rounding.
+pub fn precision_1pn_circle(steps: u64) -> Fixed fails {PrecisionFault,std.DivByZero} {
+    if steps>131072u64 {fail PrecisionFault.Budget {}}
+    let masses: Vec<Fixed>=[Fixed.one(),Fixed.zero()]
+    let eps=Fixed.ratio(1,16384)?
+    let omega2=FixedInterval.point(Fixed.one().sub(eps.mul_int(4))).div(FixedInterval.point(Fixed.one().sub(eps)))?
+    let omega=omega2.sqrt()?
+    let w=precision_gravity(masses.view_of(),eps,24u64)?
+    let s=precision_circle_state()
+    s[10u64]=omega.lo.clone()
+    let h=Fixed.ratio(1,65536)?
+    let tol=Fixed.from_raw(std.bigint.BigInt.one().shl(PRECISION_BITS-350u64))
+    for i in 0u64..steps {
+        if !precision_step(mut w,mut s,h,tol)? {fail PrecisionFault.Budget {}}
+    }
+    assert w.steps==steps && w.rejected==0u64
+    let angle=omega.mul(FixedInterval.point(h.mul_int(steps.to_i64())))
+    let (sn,cs)=circular_interval_oracle(angle)?
+    let vx=omega.mul(FixedInterval {lo:sn.hi.neg(),hi:sn.lo.neg()})
+    let vy=omega.mul(cs)
+    let zero=FixedInterval.point(Fixed.zero())
+    let refs: Vec<FixedInterval>=[cs,sn,zero.clone(),vx,vy,zero]
+    let maxerr=Fixed.zero()
+    for i in 0u64..6u64 {
+        let e1=s[6u64+i].sub(refs[i].lo).abs()
+        let e2=s[6u64+i].sub(refs[i].hi).abs()
+        if e1.cmp(maxerr)==.Greater {maxerr=move e1}
+        if e2.cmp(maxerr)==.Greater {maxerr=move e2}
+        let central=s[i].abs()
+        if central.cmp(maxerr)==.Greater {maxerr=move central}
+    }
+    maxerr
+}

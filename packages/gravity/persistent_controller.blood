@@ -9,7 +9,7 @@ pub struct PersistentAdvance {
     pub complete: bool,
 }
 
-pub fn advance_persistent(p: PersistentIntegrator, duration: f64, initial_h: f64, min_h: f64, max_h: f64, rtol: f64, atol_r: f64, atol_v: f64, budget: u64) -> PersistentAdvance {
+pub fn advance_persistent(move p: PersistentIntegrator, duration: f64, initial_h: f64, min_h: f64, max_h: f64, rtol: f64, atol_r: f64, atol_v: f64, budget: u64) -> PersistentAdvance {
     let t = 0.0
     let h = initial_h
     let accepted = 0u64

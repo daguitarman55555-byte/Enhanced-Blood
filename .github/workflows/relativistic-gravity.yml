@@ -1,0 +1,61 @@
+name: Validate native relativistic gravity
+
+on:
+  push:
+    branches: [feature/relativistic-gravity]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: native-gravity-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  native-gravity:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 25
+    env:
+      BLOOD_JOBS: '1'
+    steps:
+      - name: Check out gravity draft revision and pinned upstream
+        shell: bash
+        run: |
+          set -euo pipefail
+          git init .
+          git remote add origin https://github.com/daguitarman55555-byte/Enhanced-Blood.git
+          git fetch --depth=1 origin "$GITHUB_SHA"
+          git checkout --detach FETCH_HEAD
+          git submodule update --init --depth=1 upstream
+          test "$(git -C upstream rev-parse HEAD)" = 5e39bf1df33b6f948a10ad29dc8060682bf0233d
+      - name: Install LLVM 19 and verify pinned Blood bootstrap
+        shell: bash
+        run: |
+          set -euo pipefail
+          sudo apt-get update -q
+          sudo apt-get install -y --no-install-recommends clang-19 llvm-19 lld-19 libclang-cpp19
+          archive="$RUNNER_TEMP/blood-0.0.26-linux-x86_64.tar.gz"
+          curl --fail --location --retry 3 --max-time 180 https://github.com/anomalyco/blood/releases/download/v0.0.26/blood-0.0.26-linux-x86_64.tar.gz -o "$archive"
+          printf '%s  %s\n' '48d8559540831112ae35d5699db990eec5176566eee8e3ac29505fd34e62c1e6' "$archive" | sha256sum -c -
+          mkdir -p "$RUNNER_TEMP/blood-bootstrap"
+          tar -xzf "$archive" -C "$RUNNER_TEMP/blood-bootstrap"
+          bin="$(find "$RUNNER_TEMP/blood-bootstrap" -type f -name blood -perm -u=x -print -quit)"
+          test -n "$bin"
+          printf '%s\n' "$(dirname "$bin")" /usr/lib/llvm-19/bin >> "$GITHUB_PATH"
+          printf 'BLOOD_CACHE_DIR=%s\n' "$RUNNER_TEMP/blood-cache" >> "$GITHUB_ENV"
+      - name: Compile and run native gravity regressions
+        shell: bash
+        run: |
+          set -euo pipefail
+          blood --version
+          blood check packages/gravity
+          blood test --release packages/gravity
+          mkdir -p build
+          blood build gravity.main -o "$PWD/build/gravity"
+          ./build/gravity --precision-benchmark 100000 | tee build/newtonian-precision.txt
+          grep -q 'steps=100000 .*target_pass=true' build/newtonian-precision.txt
+          ./build/gravity --precision-1pn-benchmark 100000 | tee build/1pn-precision.txt
+          grep -q 'steps=100000 .*target_pass=true' build/1pn-precision.txt
+          ./build/gravity --solar-system 365 > build/solar-system.json
+          python3 -c 'import json,math; d=json.load(open("build/solar-system.json")); assert len(d["frames"])==366 and len(d["names"])==10; assert all(len(f)==10 and all(len(p)==3 and all(math.isfinite(x) for x in p) for p in f) for f in d["frames"])'
