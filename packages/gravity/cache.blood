@@ -1,0 +1,52 @@
+namespace gravity
+
+// Directed inverse-distance table; symmetric entries share one square root.
+// O(N²) storage: intended for small dense systems only.
+pub fn inverse_distances(b: [Body]) -> Vec<f64> {
+    let n = b.len()
+    let inv = Vec.filled<f64>(n*n,0.0)
+    for i in 0u64..n {
+        for j in (i+1u64)..n {
+            let x = 1.0/std.f64.sqrt(b[i].r.sub(b[j].r).length_sq())
+            inv[i*n+j] = x
+            inv[j*n+i] = x
+        }
+    }
+    inv
+}
+
+pub fn rhs_cached(b: [Body]) -> Vec<math.DVec3> {
+    let n = b.len()
+    let inv = inverse_distances(b)
+    let a = Vec.filled<math.DVec3>(n,math.DVec3.ZERO)
+    let u = Vec.filled<f64>(n,0.0)
+    for i in 0u64..n {
+        for j in (i+1u64)..n {
+            let x = inv[i*n+j]
+            let g = b[j].r.sub(b[i].r).scale(x*x*x)
+            a[i] = a[i].add(g.scale(b[j].mu))
+            a[j] = a[j].sub(g.scale(b[i].mu))
+            u[i] += b[j].mu*x
+            u[j] += b[i].mu*x
+        }
+    }
+    let out = Vec.with_capacity<math.DVec3>(n)
+    for i in 0u64..n {
+        let ai = a[i]
+        let vi = b[i].v
+        for j in 0u64..n {
+            if i == j { continue }
+            let d = b[i].r.sub(b[j].r)
+            let x = inv[i*n+j]
+            let vj = b[j].v
+            let radial = d.dot(vj)*x
+            let scalar = -4.0*u[i]-u[j]+vi.length_sq()+2.0*vj.length_sq()-4.0*vi.dot(vj)-1.5*radial*radial-0.5*d.dot(a[j])
+            let f = b[j].mu*x*x*x/(C*C)
+            ai = ai.add(d.scale(-f*scalar))
+            ai = ai.add(vi.sub(vj).scale(f*d.dot(vi.scale(4.0).sub(vj.scale(3.0)))))
+            ai = ai.add(a[j].scale(3.5*b[j].mu*x/(C*C)))
+        }
+        out.push(ai)
+    }
+    out
+}
