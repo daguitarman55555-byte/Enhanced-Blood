@@ -1,0 +1,55 @@
+namespace gravity
+
+pub struct TaylorError {
+    pub position: f64,
+    pub velocity: f64,
+    pub ratio: f64,
+    pub finite: bool,
+}
+
+// Difference between order p and p-2, not a certified remainder.
+pub fn taylor_error(w: NewtonTaylor, h: f64, atol_r: f64, atol_v: f64, rtol: f64) -> TaylorError {
+    let p = w.order
+    let s = p+1u64
+    let er = 0.0
+    let ev = 0.0
+    let ratio = 0.0
+    let finite = p >= 2u64 && h != 0.0 && std.f64.is_finite(h) && atol_r > 0.0 && atol_v > 0.0 && rtol >= 0.0
+    if !finite { return TaylorError { position: er, velocity: ev, ratio, finite } }
+    for i in 0u64..(3u64*w.n) {
+        let base = i*s
+        let a = w.r[base+p]
+        let b = w.r[base+p-1u64]
+        let dr = std.f64.abs(a)+std.f64.abs(b)
+        let dv = (p.to_f64()*std.f64.abs(a)+(p-1u64).to_f64()*std.f64.abs(b))/std.f64.abs(h)
+        let x = 0.0
+        let v = 0.0
+        for k in 0u64..s {
+            x += w.r[base+k]
+            if k > 0u64 { v += k.to_f64()*w.r[base+k] }
+        }
+        v /= h
+        let rr = dr/(atol_r+rtol*std.f64.max(std.f64.abs(x),std.f64.abs(w.r[base])))
+        let rv = dv/(atol_v+rtol*std.f64.max(std.f64.abs(v),std.f64.abs(w.r[base+1u64]/h)))
+        finite = finite && std.f64.is_finite(rr) && std.f64.is_finite(rv)
+        er = std.f64.max(er,dr)
+        ev = std.f64.max(ev,dv)
+        ratio = std.f64.max(ratio,std.f64.max(rr,rv))
+    }
+    TaylorError { position: er, velocity: ev, ratio, finite }
+}
+
+// Evaluate position and its derivative at any normalized time in [0,1].
+// Requires a completed nonzero-duration Taylor step.
+pub fn taylor_dense_component(w: NewtonTaylor, body: u64, axis: u64, h: f64, theta: f64) -> (f64,f64) {
+    let base = (3u64*body+axis)*(w.order+1u64)
+    let k = w.order
+    let x = w.r[base+k]
+    let v = 0.0
+    while k > 0u64 {
+        v = v*theta+x
+        k -= 1u64
+        x = x*theta+w.r[base+k]
+    }
+    (x,v/h)
+}
