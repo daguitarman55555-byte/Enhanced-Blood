@@ -1,0 +1,55 @@
+namespace gravity
+
+// Dormand-Prince 5(4), seven stages, with independent SI error scales.
+// A rejected trial must not replace the caller's state.
+priv fn dp_stage(b: [Body], s: [Body], a: [math.DVec3], h: f64, weight: f64, out: Vec<Body>) -> Vec<Body> {
+    for i in 0u64..b.len() {
+        out[i] = Body { mu: b[i].mu, r: out[i].r.add(s[i].v.scale(h*weight)), v: out[i].v.add(a[i].scale(h*weight)) }
+    }
+    out
+}
+
+priv fn dp_copy(b: [Body]) -> Vec<Body> {
+    let out = Vec.with_capacity<Body>(b.len())
+    for x in b { out.push(x) }
+    out
+}
+
+pub fn dopri_trial(b: [Body], h: f64, rtol: f64, atol_r: f64, atol_v: f64) -> AdaptiveTrial {
+    let a1 = rhs_pairwise(b)
+    let s2 = dp_stage(b,b,a1.view_of(),h,1.0/5.0,dp_copy(b))
+    let a2 = rhs_pairwise(s2.view_of())
+    let s3 = dp_stage(b,b,a1.view_of(),h,3.0/40.0,dp_copy(b))
+    let s3 = dp_stage(b,s2.view_of(),a2.view_of(),h,9.0/40.0,move s3)
+    let a3 = rhs_pairwise(s3.view_of())
+    let s4 = dp_stage(b,b,a1.view_of(),h,44.0/45.0,dp_copy(b))
+    let s4 = dp_stage(b,s2.view_of(),a2.view_of(),h,-56.0/15.0,move s4)
+    let s4 = dp_stage(b,s3.view_of(),a3.view_of(),h,32.0/9.0,move s4)
+    let a4 = rhs_pairwise(s4.view_of())
+    let s5 = dp_stage(b,b,a1.view_of(),h,19372.0/6561.0,dp_copy(b))
+    let s5 = dp_stage(b,s2.view_of(),a2.view_of(),h,-25360.0/2187.0,move s5)
+    let s5 = dp_stage(b,s3.view_of(),a3.view_of(),h,64448.0/6561.0,move s5)
+    let s5 = dp_stage(b,s4.view_of(),a4.view_of(),h,-212.0/729.0,move s5)
+    let a5 = rhs_pairwise(s5.view_of())
+    let s6 = dp_stage(b,b,a1.view_of(),h,9017.0/3168.0,dp_copy(b))
+    let s6 = dp_stage(b,s2.view_of(),a2.view_of(),h,-355.0/33.0,move s6)
+    let s6 = dp_stage(b,s3.view_of(),a3.view_of(),h,46732.0/5247.0,move s6)
+    let s6 = dp_stage(b,s4.view_of(),a4.view_of(),h,49.0/176.0,move s6)
+    let s6 = dp_stage(b,s5.view_of(),a5.view_of(),h,-5103.0/18656.0,move s6)
+    let a6 = rhs_pairwise(s6.view_of())
+    let s7 = dp_stage(b,b,a1.view_of(),h,35.0/384.0,dp_copy(b))
+    let s7 = dp_stage(b,s3.view_of(),a3.view_of(),h,500.0/1113.0,move s7)
+    let s7 = dp_stage(b,s4.view_of(),a4.view_of(),h,125.0/192.0,move s7)
+    let s7 = dp_stage(b,s5.view_of(),a5.view_of(),h,-2187.0/6784.0,move s7)
+    let s7 = dp_stage(b,s6.view_of(),a6.view_of(),h,11.0/84.0,move s7)
+    let a7 = rhs_pairwise(s7.view_of())
+    let error = 0.0
+    for i in 0u64..b.len() {
+        let dr = b[i].v.scale(71.0/57600.0).add(s3[i].v.scale(-71.0/16695.0)).add(s4[i].v.scale(71.0/1920.0)).add(s5[i].v.scale(-17253.0/339200.0)).add(s6[i].v.scale(22.0/525.0)).add(s7[i].v.scale(-1.0/40.0)).scale(h)
+        let dv = a1[i].scale(71.0/57600.0).add(a3[i].scale(-71.0/16695.0)).add(a4[i].scale(71.0/1920.0)).add(a5[i].scale(-17253.0/339200.0)).add(a6[i].scale(22.0/525.0)).add(a7[i].scale(-1.0/40.0)).scale(h)
+        let er = dr.length()/(atol_r+rtol*std.f64.max(b[i].r.length(),s7[i].r.length()))
+        let ev = dv.length()/(atol_v+rtol*std.f64.max(b[i].v.length(),s7[i].v.length()))
+        if !std.f64.is_finite(er) || !std.f64.is_finite(ev) { error = std.f64.max(error,2.0) } else { error = std.f64.max(error,std.f64.max(er,ev)) }
+    }
+    AdaptiveTrial { state: s7, error, accepted: error <= 1.0 }
+}
