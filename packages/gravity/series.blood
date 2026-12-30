@@ -1,0 +1,53 @@
+namespace gravity
+
+// Coefficients are ordinary Taylor coefficients, not raw derivatives.
+// Call in increasing order; output buffers must not alias inputs.
+pub fn convolution_coefficient(a: [f64], b: [f64], k: u64) -> f64 {
+    let s = 0.0
+    let correction = 0.0
+    for j in 0u64..(k+1u64) {
+        let term = a[j]*b[k-j]-correction
+        let next = s+term
+        correction = (next-s)-term
+        s = next
+    }
+    s
+}
+
+pub fn quotient_coefficient(a: [f64], b: [f64], q: [f64], k: u64) -> f64 {
+    let s = 0.0
+    for j in 1u64..(k+1u64) {
+        s += b[j]*q[k-j]
+    }
+    (a[k]-s)/b[0u64]
+}
+
+pub fn sqrt_coefficient(a: [f64], q: [f64], k: u64) -> f64 {
+    if k == 0u64 { return std.f64.sqrt(a[0u64]) }
+    let s = 0.0
+    for j in 1u64..k {
+        s += q[j]*q[k-j]
+    }
+    (a[k]-s)/(2.0*q[0u64])
+}
+
+pub fn evaluate_series(a: [f64], order: u64, h: f64) -> f64 {
+    let s = a[order]
+    let k = order
+    while k > 0u64 {
+        k -= 1u64
+        s = s*h+a[k]
+    }
+    s
+}
+
+// Incremental coefficients of x^(-1/2), with positive x[0].
+// From 2*x*y' + x'*y = 0.
+pub fn inverse_sqrt_coefficient(x: [f64], y: [f64], k: u64) -> f64 {
+    if k == 0u64 { return 1.0/std.f64.sqrt(x[0u64]) }
+    let s = 0.0
+    for j in 1u64..(k+1u64) {
+        s += (2.0*k.to_f64()-j.to_f64())*x[j]*y[k-j]
+    }
+    -s/(2.0*k.to_f64()*x[0u64])
+}
