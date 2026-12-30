@@ -1,0 +1,49 @@
+namespace numprobe
+
+/// Reads `op x y ..` lines (hexadecimal) from the file named by the first argument and prints one
+/// result line each, for comparison with an independent integer implementation.
+pub fn main() needs { std.sys.Fs, std.sys.Env, std.sys.Stdio } fails { std.sys.IoError, std.Malformed, std.DivByZero } {
+    let text = std.sys.Fs.read_text(std.os.args()[0])?
+    let out = std.bytes.Bytes.new()
+    for line in text.lines() {
+        let f = line.split(" ")
+        if f.len() < 3u64 { continue }
+        let a = std.bigint.BigInt.parse_radix(f[1], 16u32)?
+        let b = std.bigint.BigInt.parse_radix(f[2], 16u32)?
+        // The low 64 bits of the operands, for the operations on words.
+        let x: u64 = a.to_u64_wrapping()
+        let y: u64 = b.to_u64_wrapping()
+        if f[0] == "gcd" {
+            out.push_str(a.gcd(b).to_str_radix(16u32))
+        } else if f[0] == "ext" {
+            let (g, s, t) = a.gcd_ext(b)
+            out.push_str(g.to_str_radix(16u32))
+            out.push_str(" ")
+            out.push_str(s.to_str_radix(16u32))
+            out.push_str(" ")
+            out.push_str(t.to_str_radix(16u32))
+        } else if f[0] == "word" {
+            // y is not zero here.
+            out.push_str("${a.gcd_u64(y)} ${std.u64.gcd(x, y)} ")
+            out.push_str(a.mul_u64(y).to_str_radix(16u32))
+        } else {
+            let c = std.bigint.BigInt.parse_radix(f[3], 16u32)?
+            let z: u64 = c.to_u64_wrapping()
+            if f[0] == "acc" {
+                let up = a.clone()
+                up.add_mul_u64(b, z)
+                let down = a.clone()
+                down.sub_mul_u64(b, z)
+                let back = std.bigint.BigInt.from_limbs(down.is_neg(), down.limbs().to_vec())
+                assert back == down
+                out.push_str(up.to_str_radix(16u32))
+                out.push_str(" ")
+                out.push_str(down.to_str_radix(16u32))
+            } else {
+                out.push_str("${std.u64.mul_mod(x, y, z)} ${std.u64.pow_mod(x, y, z)}")
+            }
+        }
+        out.push_str("\n")
+    }
+    std.sys.Stdio.write_out(out.view_of())?
+}

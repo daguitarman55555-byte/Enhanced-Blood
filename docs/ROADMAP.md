@@ -91,9 +91,10 @@ This is a scoped engineering milestone, not a claim of completion or a measured 
 ## v0.0.10 continuation
 
 - [x] Self-hosted build with patches 0001-0004: three stages, byte-identical.
-- [x] Exact factorization, multiplicities, complex roots, inequalities, symbolic calculus and enclosures (see `docs/AUDIT_006.md`).
+- [x] Exact factorization, multiplicities, complex roots, inequalities, symbolic calculus and enclosures (see `docs/AUDIT_010.md`).
 - [x] Packed AVX2/AVX-512 matrix products in pure Blood (`blas.Fast`, `blas.FastPar`).
 - [x] Cancellable `Latch.wait_cancel` and `Semaphore.acquire_cancel`.
+- [x] Compiler patches 0006 to 0008: loop sources, literal inference, safe number hints, `brace_name_literal` lint; exact `gcd`, `gcd_ext`, `mul_mod`, `pow_mod`.
 
 ## Phase 5 - rendering, simulation and machine learning
 

@@ -1,0 +1,499 @@
+diff --git a/compiler/check/expr/aggregate.blood b/compiler/check/expr/aggregate.blood
+index 03ad33cb6..c7c133a7a 100644
+--- a/compiler/check/expr/aggregate.blood
++++ b/compiler/check/expr/aggregate.blood
+@@ -521,16 +521,19 @@ pub fn agg_tuple(env: Env, mut s: State, r: Request, items: Vec<std.meta.Expr>)
+             .Some(want) => if ty_open(mut s, want) {
+                 node_ty(mut s, n)?
+             } else {
++                if node_open(mut s, n)? {
++                    let _ = elab_expect(env, mut s, n, want, Rel.Read, ExpectOrigin.Slot { site: site(items[k]) }, blood.Code.TypeMismatch)?
++                }
+                 known_ty(mut s, n, site(items[k]))?
+             }
+-            .None => known_ty(mut s, n, site(items[k]))?
++            .None => node_ty(mut s, n)?
+         }
+         agg_concrete(env, s.b.g.types, nt, site(items[k]))?
+         ns.push(v_operand(mut s, m, n)?)
+         ts.push(nt)
+     }
+     let raw_t = ty(mut s, blood.TyNode.Tuple { items: ts }, site(r.expr))?
+-    let t = if tuple_open { (elab_try_zonk(mut s, raw_t)?) ?? raw_t } else { raw_t }
++    let t = if ty_open(mut s, raw_t) { (elab_try_zonk(mut s, raw_t)?) ?? raw_t } else { raw_t }
+     let out = v_make_args(env, mut s, blood.cfg.Shape.Tuple, ns, [], t, r.expr)?
+     if ty_open(mut s, t) { v_typed(mut s, out, t) } else { out }
+ }
+diff --git a/compiler/check/expr/assign.blood b/compiler/check/expr/assign.blood
+index 75764ec59..deda895f6 100644
+--- a/compiler/check/expr/assign.blood
++++ b/compiler/check/expr/assign.blood
+@@ -44,8 +44,15 @@ pub fn assign(env: Env, mut s: State, r: Request, place: std.meta.Expr, value: s
+     let unit = ty(mut s, blood.TyNode.Unit, site(r.expr))?
+     match p {
+         AssignTarget.Place { node } => {
+-            let want = known_ty(mut s, node, site(place))?
+-            let Option.Some(src) = v_value_as(env, mut s, n, want)? else { return v_dead(mut s, unit, r.expr) }
++            // Both sides of a write to a literal that still waits for its type share one variable, so
++            // the value goes in as it is and both take the type a later use gives.
++            let waits = place_open && scalar_is_lit_var(mut s, node_ty(mut s, node)?)
++                && scalar_is_lit_var(mut s, node_ty(mut s, n)?)
++            let read = if waits { v_value(env, mut s, n)? } else {
++                let want = known_ty(mut s, node, site(place))?
++                v_value_as(env, mut s, n, want)?
++            }
++            let Option.Some(src) = read else { return v_dead(mut s, unit, r.expr) }
+             let Option.Some(dst) = v_place_of(env, mut s, node, VForming.Hold)? else { return v_dead(mut s, unit, r.expr) }
+             let _ = v_emit(mut s, r.expr, blood.cfg.Op.Fill { dst, src })?
+             v_unit(mut s, unit, r.expr)?
+diff --git a/compiler/check/expr/collection.blood b/compiler/check/expr/collection.blood
+index 750e4abf4..6456fe766 100644
+--- a/compiler/check/expr/collection.blood
++++ b/compiler/check/expr/collection.blood
+@@ -129,6 +129,8 @@ pub fn list_literal(env: Env, mut s: State, r: Request, items: Vec<std.meta.List
+     }
+     let open_vec_ty: Option<blood.TyId> = .None
+     let open_elem: Option<blood.TyId> = .None
++    // `Vec<?0>`, its element type still free: the first item gives it.
++    let free_vec: Option<(blood.TyId, blood.TyId)> = .None
+     if expected_wire is .None && r.ctx.elab is .Check { expected, .. } {
+         let head = elab_head(mut s, expected)
+         let peeled = nominal_hint_head(mut s, head, at)?
+@@ -136,6 +138,8 @@ pub fn list_literal(env: Env, mut s: State, r: Request, items: Vec<std.meta.List
+             if elab_open_hint(mut s, ve)? is .Some(hint) {
+                 open_vec_ty = .Some(peeled)
+                 open_elem = .Some(hint)
++            } else {
++                free_vec = .Some((peeled, ve))
+             }
+         } else {
+             let raw: Option<blood.TyId> = match pat_node(s.b.g.types, head, at)? {
+@@ -166,7 +170,13 @@ pub fn list_literal(env: Env, mut s: State, r: Request, items: Vec<std.meta.List
+                     let nt = node_ty(mut s, n)?
+                     if elab_try_zonk(mut s, nt)? is .Some(closed) { elem = .Some(closed) }
+                 } else {
+-                    elem = .Some(known_ty(mut s, n, site(e))?)
++                    let first = known_ty(mut s, n, site(e))?
++                    elem = .Some(first)
++                    // An item that is a view stays an array: the caller asked for a Vec that owns.
++                    if free_vec is .Some((vt, ve)) && v_view_elem(s, first) is .None && !ty_is_never(s.b.g.types, first) {
++                        elab_unify_cty(env, mut s, ve, first, Rel.Write, ExpectOrigin.Slot { site: site(e) }, blood.Code.TypeMismatch)?
++                        open_vec_ty = .Some(vt)
++                    }
+                 }
+             }
+             ids.push(v_operand(mut s, m, n)?)
+diff --git a/compiler/check/expr/scalar.blood b/compiler/check/expr/scalar.blood
+index 201e9658e..62447addb 100644
+--- a/compiler/check/expr/scalar.blood
++++ b/compiler/check/expr/scalar.blood
+@@ -618,8 +618,14 @@ pub fn scalar_binary(env: Env, mut s: State, r: Request, op: std.meta.BinOp, lhs
+         let byte = ty(mut s, blood.TyNode.Int { signed: false, bits: 8 }, site(r.expr))?
+         .Some(ty(mut s, blood.TyNode.Slice { elem: byte }, site(r.expr))?)
+     } else { .Some(first_ty) }
++    // A literal beside an operand whose own literal still waits for a type waits with it, so
++    // `n += 1` settles when a later use types `let n = 0`.
++    let two_waits = two_hint is .None && first_open && !open_check
++        && scalar_lit_fits_var(env, mut s, two, first_ty)
+     let two_mode = if !first_has_hint && open_check {
+         r.ctx.elab
++    } else if two_waits {
++        Mode.Check { expected: first_ty, origin: .Slot { site: site(two) } }
+     } else {
+         Mode.from_hint(two_hint, .Slot { site: site(two) })
+     }
+@@ -1003,7 +1009,7 @@ pub fn scalar_bare_lit(env: Env, mut s: State, v: std.meta.Literal, r: Request)
+         .Check { expected, .. } => elab_open_head_var(mut s, expected) is .Some(_)
+         .Synth => false
+     }
+-    if hint is .None && bare && (s.elab.in_open_let > 0 || open_scalar_check) {
++    if hint is .None && bare && (s.elab.in_open_let > 0 || s.elab.in_open_join > 0 || open_scalar_check) {
+         let node = elab_defer_lit(mut s, v, r.expr)?
+         let t = node_ty(mut s, node)?
+         if ty_open(mut s, t) { elab_defer_pending(env, mut s, r.ctx.elab, site(r.expr), t)? }
+@@ -2117,6 +2123,21 @@ priv fn scalar_open_lit_edges(
+     }
+ }
+ 
++/// Whether `t` is itself an unbound scalar literal variable, with no `view` around it: a plain
++/// scalar whose width alone is unknown, so a value of it copies as it stands.
++pub fn scalar_is_lit_var(mut s: State, t: blood.TyId) -> bool {
++    s.b.g.types.nodes[blood.Ordinal.index(elab_head(mut s, t))] is .Infer && scalar_ty_is_open_lit(mut s, t)
++}
++
++/// Whether `e` is a bare literal of the kind the unbound literal variable `t` waits for: a float
++/// beside a float, an integer or character beside either of those.
++priv fn scalar_lit_fits_var(env: Env, mut s: State, e: std.meta.Expr, t: blood.TyId) -> bool {
++    if !scalar_bare(env, e) || !scalar_is_lit_var(mut s, t) { return false }
++    let .Some(root) = elab_open_head_var(mut s, t) else { return false }
++    let float_var = s.elab.inf.slots[blood.Ordinal.index(root)] is .Unbound { kind: .FloatLit, .. }
++    float_var == (env.d.exprs[e.id] is .Lit { lit: .Float })
++}
++
+ /// Whether `t` resolves to an unbound scalar literal inference variable (`IntLit` or `FloatLit`).
+ priv fn scalar_ty_is_open_lit(mut s: State, t: blood.TyId) -> bool {
+     let .Some(root) = elab_open_head_var(mut s, t) else { return false }
+diff --git a/compiler/check/fails.blood b/compiler/check/fails.blood
+index f882f0b6a..719451fcb 100644
+--- a/compiler/check/fails.blood
++++ b/compiler/check/fails.blood
+@@ -1091,7 +1091,13 @@ pub fn fails(env: Env, mut s: State, r: Request) -> u32 fails { blood.Rejected,
+                 fail reject(at, .UnreachableCatchArm, [.Word { text }])
+             }
+             match h {
+-                .Some(value) => catch_one(env, mut s, r, n, move frame.raised, arms, tail, value, try_obs_from)?
++                .Some(value) => {
++                    // An arm's literal waits for the join, which the body's type settles.
++                    let saved_open_join = s.elab.in_open_join
++                    if defer_body { s.elab.in_open_join = saved_open_join + 1 }
++                    defer { s.elab.in_open_join = saved_open_join }
++                    catch_one(env, mut s, r, n, move frame.raised, arms, tail, value, try_obs_from)?
++                }
+                 .None => {
+                     // Every failure passes on as it came: nothing to write.
+                     if !pass_on { fail reject(at, blood.Code.NonExhaustiveMatch, []) }
+diff --git a/compiler/check/generic_tests.blood b/compiler/check/generic_tests.blood
+index ff8b4d857..2618a1471 100644
+--- a/compiler/check/generic_tests.blood
++++ b/compiler/check/generic_tests.blood
+@@ -1573,3 +1573,43 @@ test "partially-open compound hints match closed view parity and keep unrelated
+         "try { let x = make_arr0(); let o = $ct; opt_tag(o) } catch { Boom.E => 0u64 }",
+     )? == "ok"
+ }
++
++priv const GT_LIST_CALLS: str = """
++struct Tone { name: str, n: u64 }
++struct Grid<T> { cells: std.Vec<T> }
++fn grid<T>(move cells: std.Vec<T>) -> Grid<T> { Grid { cells } }
++fn count<T>(cells: view std.Vec<T>) -> u64 { let _ = cells; 0 }
++fn fill<T>(move cells: std.Vec<T>, with: T) -> Grid<T> { let _ = with; Grid { cells } }
++fn read(g: Grid<u64>) -> u64 { let _ = g; 0 }
++"""
++
++priv fn gt_list_verdict(body: str) -> str fails { std.Malformed, NotFound, blood.Rejected, blood.Unsupported } {
++    blood.own.compile_probe_closed("namespace p;${GT_LIST_CALLS}${body}", ".f")?.verdict
++}
++
++test "an array literal for a generic Vec parameter gives its element type" {
++    let bodies: Vec<str> = [
++        "fn f(x: u64) -> u64 { let g = grid([x, x]); read(g) }",
++        "fn f(x: u64) -> u64 { read(grid([x, 1])) }",
++        "fn f(x: u64) -> u64 { count([x, x]) }",
++        "fn f(x: u64) -> u64 { let g = fill([x, 1], 1); read(g) }",
++        "fn f(x: u64) -> u64 { let g = grid([grid([x])]); g.cells.len() }",
++        "fn f(x: u64) -> u64 { let g = grid([(x, x), (0, x)]); g.cells.len() }",
++        "fn f(move t: Tone) -> u64 { let g = grid([t]); g.cells.len() }",
++        "fn f() -> u64 { let g = grid([\"a\", \"b\"]); g.cells.len() }",
++    ]
++    for body in bodies { assert "$body => ${gt_list_verdict(body)?}" == "$body => accepted" }
++}
++
++test "an array literal for a generic Vec parameter keeps the element rules" {
++    let rows: Vec<(str, str)> = [
++        ("fn f() -> u64 { let g = grid([1, 2]); 0 }", "check:untyped_literal"),
++        ("fn f(x: u64) -> u64 { let g = grid([x, 1u32]); 0 }", "check:type_mismatch"),
++        ("fn f(x: u64) -> u64 { let g = fill([x, 1], 1u32); 0 }", "check:type_mismatch"),
++        ("fn f(x: u32) -> u64 { let g = grid([x]); read(g) }", "check:type_mismatch"),
++        ("fn f(t: view Tone) -> u64 { let g = grid([t]); g.cells.len() }", "check:type_mismatch"),
++        ("fn f(t: Tone) -> u64 { let g = grid([t]); 0 }", "moved_read_param"),
++        ("fn f(x: u64) -> u64 { let a = [x, x]; let g = grid(a); g.cells.len() }", "check:type_mismatch"),
++    ]
++    for (body, want) in rows { assert "$body => ${gt_list_verdict(body)?}" == "$body => $want" }
++}
+diff --git a/compiler/check/loop_init_infer_tests.blood b/compiler/check/loop_init_infer_tests.blood
+index bbb4ad0cd..ad4e670fc 100644
+--- a/compiler/check/loop_init_infer_tests.blood
++++ b/compiler/check/loop_init_infer_tests.blood
+@@ -167,9 +167,12 @@ test "loop init inference: seal parity, bidirectional literals, explicit annotat
+         ("fn f() -> u64 { loop (i = 0) { break i } }", "ok"),
+         ("fn f(c: bool) -> u64 { loop (i = 0) { if c { continue(1) } else { break i } } }", "ok"),
+         ("fn f(c: bool) -> u64 { loop (i = 0) { if c { continue(i + 1u64) } else { break i } } }", "ok"),
+-        // Matches `let i = 0; i == 10` / `let i = 0; i = i + 1`: scalar_binary does not pair an open local with an unsuffixed literal.
+-        ("fn f() -> u64 { loop (i = 0) { if i == 10 { break i } else { continue(i + 1) } } }", "rej:untyped_literal"),
+-        ("fn f(c: bool) -> u64 { loop (i = 0) { if c { continue(i + 1) } else { break i } } }", "rej:untyped_literal"),
++        // A literal beside an open local waits with it (`let i = 0; i = i + 1`): the `break` types both.
++        ("fn f() -> u64 { loop (i = 0) { if i == 10 { break i } else { continue(i + 1) } } }", "ok"),
++        ("fn f(c: bool) -> u64 { loop (i = 0) { if c { continue(i + 1) } else { break i } } }", "ok"),
++        ("fn f(c: bool) -> u64 { loop (i = 0) { if c { continue(i + 1) } else { break 1u64 } } }", "rej:untyped_literal"),
++        ("fn f() -> u64 { loop (i = 0) { if i == 10 { break 1u64 } else { continue(i + 1) } } }", "rej:untyped_literal"),
++        ("fn f(c: bool) -> u8 { loop (i = 0) { if c { continue(i + 300) } else { break i } } }", "rej:literal_out_of_range"),
+         ("fn f(c: bool) -> u64 { loop (i = 0) { if c { continue(1u64) } else { break 0u64 } } }", "ok"),
+         ("fn f(xs: [u32]) -> u32 { loop (i = 0, acc = 0u32) { if i == xs.len { break acc } else { continue(i + 1, acc + xs[i]) } } }", "ok"),
+         ("fn f() -> u64 { let n = 0; loop (i = n) { if i == 5u64 { break i } else { continue(i + 1) } } }", "ok"),
+diff --git a/compiler/check/pattern/refutable.blood b/compiler/check/pattern/refutable.blood
+index bbbdaaec6..47cb519fe 100644
+--- a/compiler/check/pattern/refutable.blood
++++ b/compiler/check/pattern/refutable.blood
+@@ -679,6 +679,26 @@ priv fn destructure_finish(env: Env, mut s: State, ctx: Context, depth: u64, suc
+     v_typed(mut s, out, result)
+ }
+ 
++/// Whether `input` joins branches, so a literal in one branch can take its type from another.
++priv fn destructure_joins(env: Env, input: std.meta.Expr) -> bool {
++    input.id < env.d.exprs.len()
++        && env.d.exprs[input.id] is .If { .. } | .Match { .. } | .Try { .. }
++}
++
++/// The joined value a pattern takes apart: a branch's literals wait for the join, as they do under
++/// `let r = if ..`, and one the join leaves without a type is refused where it stands.
++priv fn destructure_join_value(env: Env, mut s: State, r: Request) -> u32 fails { blood.Rejected, blood.Unsupported } {
++    let saved = s.elab.in_open_join
++    let lits_from = s.elab.lits.len()
++    let n = {
++        s.elab.in_open_join = saved + 1
++        defer { s.elab.in_open_join = saved }
++        expr(env, mut s, r)?
++    }
++    if node_open(mut s, n)? { elab_reject_open_lits(env, mut s, lits_from)? }
++    n
++}
++
+ pub fn destructure(env: Env, mut s: State, r: Request, written: std.meta.Ty, input: std.meta.Expr, else_body: Option<std.meta.Expr>, pattern: std.meta.Pat, body: std.meta.Expr) -> u32 fails { blood.Rejected, blood.Unsupported } {
+     let at = site(r.expr)
+     let inferred = open_let(env.open, r.expr.id.to_u32())
+@@ -693,7 +713,11 @@ pub fn destructure(env: Env, mut s: State, r: Request, written: std.meta.Ty, inp
+             .None => {
+                 let req = child(r, input, Option<blood.TyId>.None)
+                 if wildcard_discard { req.ctx.value = ValueUse.Wildcard }
+-                expr(env, mut s, req)?
++                if !wildcard_discard && destructure_joins(env, input) {
++                    destructure_join_value(env, mut s, req)?
++                } else {
++                    expr(env, mut s, req)?
++                }
+             }
+             .Some(want) => {
+                 let n = expr(env, mut s, child_check(r, input, want, ExpectOrigin.Binding { site: site(input) }))?
+diff --git a/compiler/check/types/obligations/defer.blood b/compiler/check/types/obligations/defer.blood
+index 0d2dcdb12..eec83773a 100644
+--- a/compiler/check/types/obligations/defer.blood
++++ b/compiler/check/types/obligations/defer.blood
+@@ -320,6 +320,17 @@ priv fn elab_reject_open_lit_ty(
+     let _ = elab_zonk_or_reject(mut s, lty, s.elab.lits[li].at, .UntypedLiteral)?
+ }
+ 
++/// Refuse the first literal queued since `from` whose type is still open, with the hint the eager
++/// check would give it.
++pub fn elab_reject_open_lits(env: Env, mut s: State, from: u64) fails { blood.Rejected, blood.Unsupported } {
++    for li in from..s.elab.lits.len() {
++        let .Some((lroot, lty)) = elab_pending_lit_root(mut s, li) else { continue }
++        let (peers, _, op_ctx) = elab_collect_lit_peers(mut s, s.elab.lits.view_of(), li, lroot)
++        let lit = s.elab.lits[li].lit.clone()
++        elab_reject_open_lit_diag(env, mut s, lit, s.elab.lits[li].at, lroot, lty, peers.view_of(), op_ctx)?
++    }
++}
++
+ /// Whether `root` occurs in any typed hole in `s.holes`.
+ priv fn elab_root_in_holes(mut s: State, root: blood.UVarId) -> bool {
+     for h in s.holes {
+diff --git a/compiler/check/types/obligations/elab.blood b/compiler/check/types/obligations/elab.blood
+index c6e000641..d422eb87a 100644
+--- a/compiler/check/types/obligations/elab.blood
++++ b/compiler/check/types/obligations/elab.blood
+@@ -142,6 +142,9 @@ pub struct Elab {
+     patches: Vec<SealPatch> = []
+     suppress_patches: u32 = 0
+     in_open_let: u32 = 0
++    /// Above zero inside branches that join: a bare literal waits for the join's type. Nothing else
++    /// waits, so an expression that has a type without the join keeps it.
++    in_open_join: u32 = 0
+     depth: u32 = 0
+     managed: bool = false
+     /// Every unattained bundle member a `provide` of this body left around deferred items; each
+diff --git a/compiler/check/untyped_lit_use_tests.blood b/compiler/check/untyped_lit_use_tests.blood
+index 88147f4e8..b72669d31 100644
+--- a/compiler/check/untyped_lit_use_tests.blood
++++ b/compiler/check/untyped_lit_use_tests.blood
+@@ -708,7 +708,7 @@ test "unconstrained, overflowing, and mismatched untyped literal generic args ke
+         ("pub fn f() -> u64 { if min({ let unused = 1; 2 }, 3) > 0 { 1 } else { 0 } }", "2 }, 3", .Some("1u64")),
+         ("pub fn f() -> u64 { if apply_cb(1, { => let k = 2; 0 }) == 0 { 1 } else { 0 } }", "1, {", .Some("1u64")),
+         ("pub fn f() -> u64 { let _ = apply_cb(1u64, { => let k = 2; 0 }); 0 }", "2; 0", .None),
+-        ("pub fn f(c: bool) -> u64 { loop (i = 0) { if c { continue(i + 1) } else { break i } } }", "1) }", .Some(blood.UNTYPED_INT_NEUTRAL_MSG)),
++        ("pub fn f(c: bool) -> u64 { loop (i = 0) { if c { continue(i + 1) } else { break 2u64 } } }", "0) {", .None),
+     ]
+     for triple in unconstrained_cases {
+         let (fn_src, needle, want_hint) = triple
+@@ -1916,3 +1916,56 @@ test "lit blame refresh buckets per root and eviction preserves rep peers" {
+     } else { false }
+     assert ok_30
+ }
++
++priv const ULU_OPEN_HEAD: str = """
++namespace demo;
++struct E {}
++fn one(x: u64) -> u64 fails { E } { if x == 0 { fail E {} } else { x } }
++fn two(x: u64) -> (u64, u64) fails { E } { if x == 0 { fail E {} } else { (x, x) } }
++fn half(x: f32) -> f32 { x }
++fn last(p: (u64, u64)) -> u64 { p.1 }
++"""
++
++/// The first code [[check_draft]] refuses `body` with, or `ok`.
++priv fn ulu_open_codes(body: str) -> str fails { blood.Rejected, blood.Unsupported } {
++    let found = ulu_check_diags_with(ULU_OPEN_HEAD, body)?
++    if found.len() == 0 { "ok" } else { blood.code_name(found[0].code) }
++}
++
++test "a literal waits in a write, a tuple and a joined branch until a use types it" {
++    let bodies: Vec<str> = [
++        "fn f(s: u64) -> u64 { let n = 0; n = n + 1; n + s }",
++        "fn f(s: u64) -> u64 { let n = 0; n = 1; n + s }",
++        "fn f(s: u64) -> u64 { let n = 0; n = 1 + n; let m = n; m + s }",
++        "fn f(s: f32) -> f32 { let n = 0.0; n = n * 2.5; half(n) + s }",
++        "fn f(s: i64) -> i64 { let n = 0; n = n - 1; n = n + -1; n = -1; n + s }",
++        "fn f(s: u64) -> bool { let n = 0; n = n + 1; n < s }",
++        "fn f(n: u64) -> (u64, u64) { let a: u64 = 0; let b = 0; while a < n { a = a + 1; b = b + 2 }; (a, b) }",
++        "fn f(x: u64) -> u64 { let r = try { one(x)? } catch { E => 0 }; r }",
++        "fn f(x: u64) -> u64 { let r = try { two(x)? } catch { E => (0, 0) }; r.1 }",
++        "fn f(x: u64) -> u64 { let (_, r) = try { two(x)? } catch { E => (0, 0) }; r }",
++        "fn f(x: u64) -> u64 { (try { two(x)? } catch { E => (0, 0) }).1 }",
++        "fn f(x: u64) -> u64 { let r = if x > 0 { (0, x) } else { (x, 0) }; r.1 }",
++        "fn f(x: u64) -> u64 { let (_, r) = if x > 0 { (0, 0) } else { (x, x) }; r }",
++        "fn f(x: u64) -> u64 { let r = match x { 0u64 => (0, 0), _ => (x, x) }; r.1 }",
++        "fn f() -> u64 { let r = (0, 3); last(r) }",
++    ]
++    for body in bodies { assert "$body => ${ulu_open_codes(body)?}" == "$body => ok" }
++}
++
++test "a waiting literal without a type, or of the wrong size or type, is refused" {
++    let rows: Vec<(str, str)> = [
++        ("fn f(s: u64) -> u64 { let n = 0; n = n + 1; s }", "untyped_literal"),
++        ("fn f(s: u64) -> u64 { let n = 0; n = 1; s }", "untyped_literal"),
++        ("fn f() -> bool { let n = 0; n = n + 1; n < 3 }", "untyped_literal"),
++        ("fn f(s: u8) -> u8 { let n = 0; n = n + 300; n + s }", "literal_out_of_range"),
++        ("fn f(s: u64) -> u64 { let n = 0; n = -1; n + s }", "literal_out_of_range"),
++        ("fn f(a: u64, b: u32) -> u64 { let n = 0; n = n + 1; let x = n + a; let y = n + b; x }", "type_mismatch"),
++        ("fn f(s: u64) -> u64 { let n = 0; n = n + 1.5; n + s }", "untyped_literal"),
++        ("fn f(x: u64) -> u64 { let (a, b) = (0, 3); a + b + x }", "untyped_literal"),
++        ("fn f(x: u64) -> u64 { let (a, _) = if x > 0 { (0, 1) } else { (2, 3) }; x }", "untyped_literal"),
++        ("fn f(x: u64) -> u64 { let r = (0, x); r.1 }", "type_mismatch"),
++        ("fn f(x: u64) -> u64 { let r = ([], 3); x }", "untyped_literal"),
++    ]
++    for (body, want) in rows { assert "$body => ${ulu_open_codes(body)?}" == "$body => $want" }
++}
+diff --git a/compiler/own/loop_source_tests.blood b/compiler/own/loop_source_tests.blood
+index 61d0f77f2..99a798d6b 100644
+--- a/compiler/own/loop_source_tests.blood
++++ b/compiler/own/loop_source_tests.blood
+@@ -33,6 +33,45 @@ test "loop source: a write after an inner loop is not the next turn's source" {
+     assert p.verdict == "accepted"
+ }
+ 
++priv const LOOP_WALK_TYPES: str = "namespace p;\nstruct Tone { name: str, n: u64 }\nstruct Tune { notes: std.Vec<Tone> }\nfn make() -> std.Vec<Tone> { std.Vec.new<Tone>() }\n"
++
++/// A `for` without `move` reads its source even where the walk is the source's last use, so a view
++/// taken before the walk stays good after it.
++test "loop source: a last-use walk keeps views of the source alive" {
++    let bodies: Vec<str> = [
++        "let xs = make(); let lo = xs[0]; let n: u64 = 0; for x in xs { n = n + x.n }; n + lo.n",
++        "let xs = make(); let lo = xs[0]; let n: u64 = 0; for x in xs { if x.n == lo.n { n = n + 1 } }; n",
++        "let xs = make(); let lo = xs[0]; for x in xs { if x.n > 1 { return x.n } }; lo.n",
++        "let xs = make(); let lo = xs[0]; for x in xs { if x.n > 1 { break } }; lo.n",
++        "let s = Tune { notes: make() }; let lo = s.notes[0]; let n: u64 = 0; for x in s.notes { n = n + x.n }; n + lo.n",
++        "let xs = [Tone { name: \"a\", n: 1 }, Tone { name: \"b\", n: 2 }]; let lo = xs[0]; let n: u64 = 0; for x in xs { n = n + x.n }; n + lo.n",
++    ]
++    for body in bodies {
++        let p = compile_probe_closed("$LOOP_WALK_TYPES fn ok() -> u64 { $body }", ".ok")?
++        assert p.verdict == "accepted"
++    }
++}
++
++test "loop source: a consuming walk of a viewed source is refused" {
++    let p = compile_probe("$LOOP_WALK_TYPES fn bad() -> u64 { let xs = make(); let lo = xs[0]; let n: u64 = 0; for x in move xs { n = n + x.n }; n + lo.n }", ".bad")?
++    assert p.verdict == "live_view"
++}
++
++test "loop source: a last-use walk of a local may not write it" {
++    let p = compile_probe("$LOOP_WALK_TYPES fn bad() { let xs = make(); for x in xs { xs.push(Tone { name: \"c\", n: x.n }) } }", ".bad")?
++    assert p.verdict == "aliased_loop_source"
++}
++
++test "loop source: an element of a last-use walk may not outlive the local" {
++    let p = compile_probe("$LOOP_WALK_TYPES fn bad() -> Tone { let xs = make(); for x in xs { return x }; Tone { name: \"\", n: 0 } }", ".bad")?
++    assert p.verdict == "view_escapes"
++}
++
++test "loop source: a walk of a temporary owns it" {
++    let p = compile_probe("$LOOP_WALK_TYPES fn song() -> Tune { Tune { notes: make() } } fn ok() -> u64 { let n: u64 = 0; for x in make() { n = n + x.n }; for x in song().notes { n = n + x.n }; n }", ".ok")?
++    assert p.verdict == "accepted"
++}
++
+ /// Each `view_escapes` refusal of `src`'s `.bad` body as its `(binder, lender)` tags.
+ priv fn loop_escape_tags(src: str) -> Vec<(Option<u64>, Option<u64>)> fails { std.Malformed, NotFound, blood.Rejected, blood.Unsupported } {
+     let p = compile_probe(std.text.concat(LOOP_ESCAPE_TYPES, src), ".bad")?
+diff --git a/compiler/own/mode/solve.blood b/compiler/own/mode/solve.blood
+index d2a30c73b..9fe700f42 100644
+--- a/compiler/own/mode/solve.blood
++++ b/compiler/own/mode/solve.blood
+@@ -568,6 +568,7 @@ priv fn mode_index_ops_and_uses(
+     let tf_dst: Vec<u32> = []
+     let tf_src: Vec<u32> = []
+     let read_val_temp: Vec<bool> = Vec.filled(nt, false)
++    let loop_source_temp: Vec<bool> = Vec.filled(nt, false)
+     let has_arena = false
+     for oi in 0..g.ops.rows.len() {
+         match g.ops.rows[oi] {
+@@ -576,6 +577,10 @@ priv fn mode_index_ops_and_uses(
+                     tf_dst.push(blood.Ordinal.index(temp).to_u32())
+                     tf_src.push(blood.Ordinal.index(src).to_u32())
+                 }
++                let to = g.place_view(dst)
++                if to.root is .Local { local } && to.steps.len() == 0 && g.local_of(local).role is .LoopSource {
++                    loop_source_temp[blood.Ordinal.index(src)] = true
++                }
+             }
+             blood.cfg.Op.Read { dst, site } => {
+                 if g.use_site(site).how == blood.cfg.Use.Value {
+@@ -613,7 +618,10 @@ priv fn mode_index_ops_and_uses(
+         use_cell_copy.push(cc)
+         let cap = match g.places.rows[pi].root { blood.cfg.Root.Local { local } => domains.local_root_cap[blood.Ordinal.index(local)], _ => RootCap.Owned }
+         let only_v = rd != std.u32.MAX && viewed[rd.to_u64()]
+-        use_can_take_dead.push(live_val.after_op_dead_use[ui] && mode_value_take_shape(g, domains, pid, cap, only_v, .DeadUse))
++        // A `for` without `move` only borrows a local it walks, even at the local's last use: taking
++        // it would end views of the local that outlive the walk. A walked temporary is still taken.
++        let walks_local = rd != std.u32.MAX && loop_source_temp[rd.to_u64()] && g.places.rows[pi].root is .Local
++        use_can_take_dead.push(!walks_local && live_val.after_op_dead_use[ui] && mode_value_take_shape(g, domains, pid, cap, only_v, .DeadUse))
+     }
+     let has_edge_args = false
+     for bi in 0..g.blocks.rows.len() { if g.blocks.rows[bi].edge_args.len() > 0 { has_edge_args = true; break } }
+diff --git a/docs/guide/ownership.md b/docs/guide/ownership.md
+index 0e2ad42b3..23e6ffaa7 100644
+--- a/docs/guide/ownership.md
++++ b/docs/guide/ownership.md
+@@ -36,7 +36,7 @@ Write read param: `cannot_mutate_immutable_borrow`; move out: `moved_read_param`
+ - 64-bit `buf<T>` is 24B `{ ptr, len, cap }` (`Vec`); `Box<T>` is 8B. `str` is 24B, <=23 inline.
+ - No hidden refcounts/CoW. `Shared<T>`, `Channel<T>`/`Sink<T>`, `std.sys.Waker` use atomics. Recursive enum cells are headerless, uniquely owned, deep-copied on `.clone()`.
+ - Static (`cap == 0`) and borrowed text are never freed in place.
+-- `v[i]`, `v[i].field`, `for x in v`, `Map.get_view` view until last use, never an owner; `Map.get`/`Vec.get` clone, `get_view` borrows.
++- `v[i]`, `v[i].field`, `for x in v`, `Map.get_view` view until last use, never an owner; `Map.get`/`Vec.get` clone, `get_view` borrows. A `for` without `move` never takes a local, even at its last use.
+ 
+ ## Linear types
+ `linear` releases once (`linear_not_consumed`); `defer`/`errdefer` unwind in reverse on structured exits.
+diff --git a/skills/blood/references/language.md b/skills/blood/references/language.md
+index d43fadcb1..20208ecd0 100644
+--- a/skills/blood/references/language.md
++++ b/skills/blood/references/language.md
+@@ -135,8 +135,9 @@ bytes inline. Heap storage has one owner; a deep clone makes independent storage
+   namespace still fail. Callers outside fail with `privacy_violation` (or
+   `sealed_field_write` when passing a positional linear variant constructor as a function value),
+   so expose public constructors and consuming functions for other callers.
+-- Copy only when there are two owners; a local's last use moves it for free. Never copy a
+-  read-only view "just in case".
++- Copy only when there are two owners; a local's last use moves it for free (a `for` without
++  `move` still only borrows it, so earlier views of it stay good). Never copy a read-only view
++  "just in case".
+ - Plain `<T>` on `fn`, `impl`, and `trait` requires `Discard`, rejecting linear args
+   (`type_argument`) and redundant `T: Discard` (except `@derive` impls). Write
+   `fn pass<T: ?Discard>(move x: T) -> T { x }` for linear values (body must consume/return `T`,
+diff --git a/skills/blood/references/traps.md b/skills/blood/references/traps.md
+index 845a9d0e9..1734b1d3b 100644
+--- a/skills/blood/references/traps.md
++++ b/skills/blood/references/traps.md
+@@ -35,7 +35,7 @@ Common diagnostics and CLI refusals:
+ |---|---|---|
+ | `syntax_error` | Blood has no `/*` block comments; write each line as a `//` comment | write `//` lines, or a `///` doc above the definition |
+ | `syntax_error` | `` `region` is a keyword; use `r#region` to name it `` | `region`, `recur`, and `test` are reserved keywords; write `r#region`, `r#recur`, or `r#test` for identifiers and field names (declarations, literals, patterns) |
+-| `untyped_literal` | a bare literal with no type from its slot, suffix or use | write it (`let x: u64 = 5`, or `5u64`), or make an earlier use state it |
++| `untyped_literal` | a bare literal with no type from its slot, suffix or use (a tuple item, a `catch` or `if` arm and a loop variable count: a later use may settle them) | write it (`let x: u64 = 5`, or `5u64`), or make an earlier use state it |
+ | `loop_arity_mismatch` | `continue(..)` passes a different number of state values than the loop holds | pass every state variable, in order |
+ | `unbound_name`, `dot_call` | `<name> is not bound; did you mean <near>?` | a near name is bound (typo, wrong case, an old name): use it; the hint lists up to three |
+ | `dot_call` | `` `.copy()` is retired: write `.clone()` ... `` | strict ownership forbids `.copy()`; use `.clone()`, `.to_owned()` (views), or drop it on `std.Copy` |

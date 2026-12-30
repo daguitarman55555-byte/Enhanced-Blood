@@ -1,0 +1,2101 @@
+diff --git a/pkg/rational/README.md b/pkg/rational/README.md
+index a41836a4c..93c360a61 100644
+--- a/pkg/rational/README.md
++++ b/pkg/rational/README.md
+@@ -18,10 +18,8 @@ and arbitrary-precision `std.bigint.BigInt` spill. `caps: []`, zero dependencies
+   and Stein's binary GCD before spilling to `std.bigint.BigInt`.
+ - **Canonical demotion:** whenever an arbitrary-precision `Big` operation reduces to a fraction
+   fitting in `(i64, u64)`, it demotes back to `Small`, keeping `Eq`, `Ord`, and `Hash` canonical.
+-- **Multi-limb GCD:** `BigInt` reduction uses register `gcd_u64` (`<= 64` bits), register
+-  `gcd_u128` (`<= 128` bits), and an in-place mutable 63-bit Lehmer 2×2 cofactor matrix GCD
+-  over stack `[u64; 65]` buffers (`> 128` bits, zero loop allocations up to 4,096 bits, `Vec<u64>`
+-  fallback above 4,096 bits) with in-place Knuth D Euclidean fallback on large quotients, plus
++- **GCD:** [[std.bigint.BigInt.gcd]], `BigInt.gcd_u64` against a one-word operand and
++  `std.u64.gcd` in registers, plus
+   Knuth's two-GCD formula for general addition/subtraction (power-of-two denominators skip GCD
+   via shifts, falling back when a required left shift exceeds `std.bigint.MAX_LIMBS`, and equal
+   `Big` denominators skip the denominator GCD) and cross-cancellation for multiplication/division.
+diff --git a/pkg/rational/diff_tests.blood b/pkg/rational/diff_tests.blood
+index e4b84b676..a5d91b124 100644
+--- a/pkg/rational/diff_tests.blood
++++ b/pkg/rational/diff_tests.blood
+@@ -43,7 +43,7 @@ priv fn assert_canonical(r: rational.Rational) fails { std.Malformed, std.DivByZ
+     assert std.Hash.hash(rt) == std.Hash.hash(r)
+ }
+ 
+-test "negative BigInt mixed arithmetic regression (gcd_bigint_u64)" {
++test "negative BigInt mixed arithmetic regression (single-limb gcd)" {
+     // Regression: negative 64-bit BigInt numerator -(2^63 + 1) = -9223372036854775809 is divisible by 3.
+     let neg_big = rational.Rational.parse("-9223372036854775809")?
+     let third = rational.Rational.from_ratio(1, 3)?
+diff --git a/pkg/rational/gcd.blood b/pkg/rational/gcd.blood
+index 080591a44..d27dc6f9c 100644
+--- a/pkg/rational/gcd.blood
++++ b/pkg/rational/gcd.blood
+@@ -1,5 +1,4 @@
+-/// Internal unsigned 64-bit, 128-bit, and `BigInt` GCD and exact-width arithmetic helpers
+-/// for `pkg/rational`.
++/// Internal 64-bit and 128-bit exact-width arithmetic and powers for `pkg/rational`.
+ namespace rational
+ 
+ /// Exact powers of 10 fitting in `u64` (`10^0` through `10^19`).
+@@ -103,21 +102,23 @@ priv fn u128_rem_u64(x: U128, d: u64) -> u64 requires d > 0u64 {
+ }
+ 
+ /// Remainder of `x % d` for `d > 0`, allocation-free.
+-@inline
++@inline @overflow(wrap)
+ priv fn u128_rem(x: U128, d: U128) -> U128 requires !u128_is_zero(d) {
+     if d.hi == 0u64 {
+         return U128 { hi: 0u64, lo: u128_rem_u64(x, d.lo) }
+     }
+     if u128_cmp(x, d) is .Less { return x }
+     if d.hi.leading_zeros() == 0u64 { return u128_sub(x, d) }
+-    let u: [u64; 3] = [x.lo, x.hi, 0u64]
+-    let v: [u64; 2] = [d.lo, d.hi]
+-    let vtmp: [u64; 2] = [0u64; 2]
+-    let rn: u64 = limbs_rem_inplace(mut u, 2u64, v, 2u64, mut vtmp)
+-    U128 {
+-        hi: if rn >= 2u64 { u[1u64] } else { 0u64 },
+-        lo: if rn >= 1u64 { u[0u64] } else { 0u64 },
+-    }
++    // Halving `x` keeps the top digit below the normalized one; the quotient of the leading words
++    // is then at most one too large (Hacker's Delight, 9-5), so it is taken one smaller.
++    let n: u64 = d.hi.leading_zeros()
++    let top: u64 = (d.hi << n) | (d.lo >> (64u64 - n))
++    let (q1, _r) = div_2by1(x.hi >> 1u64, (x.hi << 63u64) | (x.lo >> 1u64), top)
++    let q0: u64 = q1 >> (63u64 - n)
++    let q: u64 = if q0 == 0u64 { 0u64 } else { q0 - 1u64 }
++    let p: U128 = u128_mul(q, d.lo)
++    let r: U128 = u128_sub(x, U128 { hi: p.hi + q * d.hi, lo: p.lo })
++    if u128_cmp(r, d) is .Less { r } else { u128_sub(r, d) }
+ }
+ 
+ /// Exact IEEE-754 binary64 conversion (round to nearest, ties to even) for any non-zero
+@@ -169,70 +170,14 @@ priv fn small_ratio_to_f64_exact(neg: bool, a: u64, b: u64) -> (f64, bool)
+ 
+ /// Converts signed 128-bit magnitude `(x.hi * 2^64 + x.lo)` to `BigInt`.
+ priv fn u128_to_bigint(neg: bool, x: U128) -> std.bigint.BigInt {
+-    if x.hi == 0u64 {
+-        if x.lo == 0u64 { return std.bigint.BigInt.zero() }
+-        let v = std.bigint.BigInt.from_u64(x.lo)
+-        return if neg { v.neg() } else { v }
+-    }
+-    let acc = std.bigint.BigInt.from_u64(x.hi).shl(64u64)
+-    if x.lo != 0u64 {
+-        acc = acc.add(std.bigint.BigInt.from_u64(x.lo))
+-    }
+-    if neg { acc.neg() } else { acc }
+-}
+-
+-/// Stein's binary GCD for `u64`, allocation-free.
+-@inline @overflow(wrap)
+-priv fn gcd_u64(a0: u64, b0: u64) -> u64 {
+-    if a0 == 0u64 { return b0 }
+-    if b0 == 0u64 { return a0 }
+-    let shift: u64 = (a0 | b0).trailing_zeros()
+-    let a: u64 = a0 >> a0.trailing_zeros()
+-    let b: u64 = b0
+-    while true {
+-        b = b >> b.trailing_zeros()
+-        if a > b {
+-            let tmp: u64 = a
+-            a = b
+-            b = tmp
+-        }
+-        b = b - a
+-        if b == 0u64 { break }
+-    }
+-    a << shift
++    std.bigint.BigInt.from_limbs(neg, [x.lo, x.hi])
+ }
+ 
+ /// Returns `|a| mod 2^64` (exact magnitude when `a.bit_len() <= 64`), zero allocations.
+ @inline
+ priv fn bigint_low_mag(a: std.bigint.BigInt) -> u64 {
+-    let w: u64 = a.to_u64_wrapping()
+-    if a.is_neg() { std.u64.wrapping_sub(0u64, w) } else { w }
+-}
+-
+-/// `gcd(|a|, b)` where `b > 0` fits in `u64`; uses single-limb `BigInt.rem` plus `gcd_u64`.
+-priv fn gcd_bigint_u64(a: std.bigint.BigInt, b: u64) -> u64 requires b > 0u64 {
+-    if b == 1u64 || a.is_zero() { return if a.is_zero() { b } else { 1u64 } }
+-    if a.bit_len() <= 64u64 {
+-        return gcd_u64(bigint_low_mag(a), b)
+-    }
+-    let .Ok(rem) = try a.rem(std.bigint.BigInt.from_u64(b)) else { assert false; return 1u64 }
+-    gcd_u64(b, bigint_low_mag(rem))
+-}
+-
+-/// `gcd(|a|, b)` reusing an already-constructed `b_big == BigInt.from_u64(b)` to avoid
+-/// duplicate single-limb `BigInt` allocation when `b_big` is also needed for multiplication.
+-priv fn gcd_bigint_u64_with(a: std.bigint.BigInt, b: u64, b_big: std.bigint.BigInt) -> u64 requires b > 0u64 {
+-    if b == 1u64 || a.is_zero() { return if a.is_zero() { b } else { 1u64 } }
+-    if a.bit_len() <= 64u64 {
+-        return gcd_u64(bigint_low_mag(a), b)
+-    }
+-    let .Ok(rem) = try a.rem(b_big) else { assert false; return 1u64 }
+-    gcd_u64(b, bigint_low_mag(rem))
+-}
+-
+-@inline @overflow(wrap)
+-priv fn u128_trailing_zeros(x: U128) -> u64 {
+-    if x.lo != 0u64 { x.lo.trailing_zeros() } else { 64u64 + x.hi.trailing_zeros() }
++    let v: [u64] = a.limbs()
++    if v.len == 0u64 { 0u64 } else { v[0u64] }
+ }
+ 
+ @inline @overflow(wrap)
+@@ -245,619 +190,6 @@ priv fn u128_shr(x: U128, s: u64) -> U128 {
+     }
+ }
+ 
+-@inline @overflow(wrap)
+-priv fn u128_shl(x: U128, s: u64) -> U128 {
+-    if s == 0u64 { return x }
+-    if s < 64u64 {
+-        U128 { hi: (x.hi << s) | (x.lo >> (64u64 - s)), lo: x.lo << s }
+-    } else {
+-        U128 { hi: x.lo << (s - 64u64), lo: 0u64 }
+-    }
+-}
+-
+-/// Stein's binary GCD for 128-bit unsigned integers, allocation-free.
+-@overflow(wrap)
+-priv fn gcd_u128(a0: U128, b0: U128) -> U128 {
+-    if u128_is_zero(a0) { return b0 }
+-    if u128_is_zero(b0) { return a0 }
+-    let shift: u64 = u128_trailing_zeros(U128 { hi: a0.hi | b0.hi, lo: a0.lo | b0.lo })
+-    let a: U128 = u128_shr(a0, u128_trailing_zeros(a0))
+-    let b: U128 = b0
+-    while true {
+-        b = u128_shr(b, u128_trailing_zeros(b))
+-        if a.hi == 0u64 && b.hi == 0u64 {
+-            return u128_shl(U128 { hi: 0u64, lo: gcd_u64(a.lo, b.lo) }, shift)
+-        }
+-        if u128_cmp(a, b) is .Greater {
+-            let tmp: U128 = a
+-            a = b
+-            b = tmp
+-        }
+-        b = u128_sub(b, a)
+-        if u128_is_zero(b) { break }
+-    }
+-    u128_shl(a, shift)
+-}
+-
+-/// Extracts `|x|` with `x.bit_len() <= 128` into a register `U128`.
+-@inline
+-priv fn bigint_mag_to_u128(x: std.bigint.BigInt) -> U128 {
+-    if x.bit_len() <= 64u64 {
+-        return U128 { hi: 0u64, lo: bigint_low_mag(x) }
+-    }
+-    let ax = if x.is_neg() { x.abs() } else { x.clone() }
+-    let lo: u64 = ax.to_u64_wrapping()
+-    let hi: u64 = ax.shr(64u64).to_u64_wrapping()
+-    U128 { hi, lo }
+-}
+-
+-// --- Zero-allocation mutable limb-slice Lehmer GCD ---
+-
+-priv const GCD_STACK_LIMBS: u64 = 64u64
+-
+-@inline @overflow(wrap)
+-priv fn hex8_to_u32(w_le: u64) -> u64 {
+-    let w: u64 = w_le.swap_bytes()
+-    let n: u64 = (w & 0x0f0f_0f0f_0f0f_0f0fu64) + 9u64 * ((w >> 6u64) & 0x0101_0101_0101_0101u64)
+-    let p0: u64 = ((n & 0x0f00_0f00_0f00_0f00u64) >> 4u64) | (n & 0x000f_000f_000f_000fu64)
+-    let p1: u64 = ((p0 & 0x00ff_0000_00ff_0000u64) >> 8u64) | (p0 & 0x0000_00ff_0000_00ffu64)
+-    ((p1 >> 16u64) & 0xffff_0000u64) | (p1 & 0x0000_ffffu64)
+-}
+-
+-@inline @overflow(wrap)
+-priv fn fmt_hex_u32_le(x: u32) -> u64 {
+-    let t: u64 = x.swap_bytes().to_u64()
+-    let p0: u64 = (t | (t << 16u64)) & 0x0000_ffff_0000_ffffu64
+-    let p1: u64 = (p0 | (p0 << 8u64)) & 0x00ff_00ff_00ff_00ffu64
+-    let nib: u64 = ((p1 >> 4u64) | (p1 << 8u64)) & 0x0f0f_0f0f_0f0f_0f0fu64
+-    let gt9: u64 = ((nib + 0x0606_0606_0606_0606u64) & 0x1010_1010_1010_1010u64) >> 4u64
+-    nib + 0x3030_3030_3030_3030u64 + gt9 * 39u64
+-}
+-
+-/// Unpacks `|x|` into little-endian `u64` limbs `dst[0..n]` via SWAR hex decode, returning `n`.
+-@overflow(wrap)
+-priv fn bigint_unpack_mag(x: std.bigint.BigInt, mut dst: [u64]) -> u64 {
+-    if x.is_zero() { return 0u64 }
+-    let hex: str = x.to_str_radix(16u32)
+-    let src: [u8] = hex
+-    let slen: u64 = src.len()
+-    let start: u64 = if slen > 0u64 && src[0u64] == '-' { 1u64 } else { 0u64 }
+-    let digits: u64 = slen - start
+-    let nlimbs: u64 = (digits + 15u64) >> 4u64
+-    assert dst.len() >= nlimbs
+-    let rem: u64 = digits & 15u64
+-    let i: u64 = start
+-    let wi: u64 = nlimbs
+-    if rem != 0u64 {
+-        let v: u64 = 0u64
+-        let end_r: u64 = start + rem
+-        while i < end_r {
+-            let b: u8 = src[i]
+-            let d: u64 = if b <= '9' { (b - '0').to_u64() } else { (b - 'a' + 10u8).to_u64() }
+-            v = (v << 4u64) | d
+-            i += 1u64
+-        }
+-        wi -= 1u64
+-        dst[wi] = v
+-    }
+-    while wi > 0u64 {
+-        wi -= 1u64
+-        let h0: u64 = hex8_to_u32(std.bytes.load_u64_le(src, i))
+-        let h1: u64 = hex8_to_u32(std.bytes.load_u64_le(src, i + 8u64))
+-        dst[wi] = (h0 << 32u64) | h1
+-        i += 16u64
+-    }
+-    nlimbs
+-}
+-
+-/// Packs canonical little-endian `u64` limbs `a[0..n]` into a non-negative `BigInt`.
+-@overflow(wrap)
+-priv fn limbs_to_bigint(a: [u64], n: u64) -> std.bigint.BigInt
+-    requires n <= a.len()
+-{
+-    if n == 0u64 { return std.bigint.BigInt.zero() }
+-    if n == 1u64 { return std.bigint.BigInt.from_u64(a[0u64]) }
+-    if n == 2u64 { return u128_to_bigint(false, U128 { hi: a[1u64], lo: a[0u64] }) }
+-    let total: u64 = n * 16u64
+-    if n <= GCD_STACK_LIMBS {
+-        let buf: [u8; 1024] = [0u8; 1024]
+-        let at: u64 = 0u64
+-        let wi: u64 = n
+-        while wi > 0u64 {
+-            wi -= 1u64
+-            let lv: u64 = a[wi]
+-            std.bytes.store_u64_le_slice(mut buf, at, fmt_hex_u32_le((lv >> 32u64).to_u32()))
+-            std.bytes.store_u64_le_slice(mut buf, at + 8u64, fmt_hex_u32_le(lv.to_u32()))
+-            at += 16u64
+-        }
+-        let .Ok(s) = try std.text.from_utf8_slice(buf[0u64..total]) else { assert false; return std.bigint.BigInt.one() }
+-        let .Ok(res) = try std.bigint.BigInt.parse_radix(s, 16u32) else { assert false; return std.bigint.BigInt.one() }
+-        return res
+-    }
+-    let bytes = std.bytes.Bytes.with_capacity(total)
+-    let tmp: [u8; 16] = [0u8; 16]
+-    let wi: u64 = n
+-    while wi > 0u64 {
+-        wi -= 1u64
+-        let lv: u64 = a[wi]
+-        std.bytes.store_u64_le_slice(mut tmp, 0u64, fmt_hex_u32_le((lv >> 32u64).to_u32()))
+-        std.bytes.store_u64_le_slice(mut tmp, 8u64, fmt_hex_u32_le(lv.to_u32()))
+-        bytes.push_bytes(tmp)
+-    }
+-    let .Ok(s) = try bytes.to_str() else { assert false; return std.bigint.BigInt.one() }
+-    let .Ok(res) = try std.bigint.BigInt.parse_radix(s, 16u32) else { assert false; return std.bigint.BigInt.one() }
+-    res
+-}
+-
+-@inline
+-priv fn limbs_trim(a: [u64], len: u64) -> u64
+-    requires len <= a.len()
+-{
+-    let n: u64 = len
+-    while n > 0u64 && a[n - 1u64] == 0u64 { n -= 1u64 }
+-    n
+-}
+-
+-@inline @overflow(wrap)
+-priv fn limbs_bit_len(a: [u64], n: u64) -> u64
+-    requires n <= a.len()
+-{
+-    if n == 0u64 { 0u64 } else { (n - 1u64) * 64u64 + (64u64 - a[n - 1u64].leading_zeros()) }
+-}
+-
+-@inline
+-priv fn limbs_cmp(a: [u64], an: u64, b: [u64], bn: u64) -> Ordering
+-    requires an <= a.len() && bn <= b.len()
+-{
+-    if an != bn { return if an < bn { .Less } else { .Greater } }
+-    let i: u64 = an
+-    while i > 0u64 {
+-        i -= 1u64
+-        let av: u64 = a[i]
+-        let bv: u64 = b[i]
+-        if av != bv { return if av < bv { .Less } else { .Greater } }
+-    }
+-    .Equal
+-}
+-
+-/// Extracts `floor(a[0..an] / 2^shift)` as a 63-bit `u64` in registers (zero allocations).
+-@inline @overflow(wrap)
+-priv fn limbs_top_63(a: [u64], an: u64, shift: u64) -> u64
+-    requires an <= a.len()
+-{
+-    let w: u64 = shift >> 6u64
+-    let r: u64 = shift & 63u64
+-    let lo: u64 = if w < an { a[w] } else { 0u64 }
+-    if r == 0u64 { return lo }
+-    let hi: u64 = if w + 1u64 < an { a[w + 1u64] } else { 0u64 }
+-    (lo >> r) | (hi << (64u64 - r))
+-}
+-
+-/// Single-pass fused `out = ka * a[0..an] - kb * b[0..bn]` with `ka, kb < 2^63` and `ka*a >= kb*b`.
+-@overflow(wrap)
+-priv fn limbs_sub_linear(a: [u64], an: u64, ka: u64, b: [u64], bn: u64, kb: u64, mut out: [u64]) -> u64
+-    requires an <= a.len() && bn <= b.len() && an < out.len() && bn < out.len()
+-{
+-    let n: u64 = if an > bn { an } else { bn }
+-    let ca: u64 = 0u64
+-    let cb: u64 = 0u64
+-    let bw: bool = false
+-    let min_n: u64 = if an < bn { an } else { bn }
+-    let i: u64 = 0u64
+-    while i < min_n {
+-        let pa = std.u64.mul_wide(a[i], ka)
+-        let (p_lo, pc) = std.u64.carrying_add(pa.lo, ca, false)
+-        ca = pa.hi + (if pc { 1u64 } else { 0u64 })
+-        let pb = std.u64.mul_wide(b[i], kb)
+-        let (n_lo, nc) = std.u64.carrying_add(pb.lo, cb, false)
+-        cb = pb.hi + (if nc { 1u64 } else { 0u64 })
+-        let (d0, bw0) = std.u64.borrowing_sub(p_lo, n_lo, bw)
+-        out[i] = d0
+-        bw = bw0
+-        i += 1u64
+-    }
+-    while i < an {
+-        let pa = std.u64.mul_wide(a[i], ka)
+-        let (p_lo, pc) = std.u64.carrying_add(pa.lo, ca, false)
+-        ca = pa.hi + (if pc { 1u64 } else { 0u64 })
+-        let n_lo: u64 = cb
+-        cb = 0u64
+-        let (d0, bw0) = std.u64.borrowing_sub(p_lo, n_lo, bw)
+-        out[i] = d0
+-        bw = bw0
+-        i += 1u64
+-    }
+-    while i < bn {
+-        let p_lo: u64 = ca
+-        ca = 0u64
+-        let pb = std.u64.mul_wide(b[i], kb)
+-        let (n_lo, nc) = std.u64.carrying_add(pb.lo, cb, false)
+-        cb = pb.hi + (if nc { 1u64 } else { 0u64 })
+-        let (d0, bw0) = std.u64.borrowing_sub(p_lo, n_lo, bw)
+-        out[i] = d0
+-        bw = bw0
+-        i += 1u64
+-    }
+-    let top: u64 = ca - cb - (if bw { 1u64 } else { 0u64 })
+-    if top != 0u64 {
+-        out[n] = top
+-        return n + 1u64
+-    }
+-    limbs_trim(out, n)
+-}
+-
+-/// Remainder `a[0..an] % d` for `d > 0`, allocation-free.
+-@overflow(wrap)
+-priv fn limbs_rem_u64(a: [u64], an: u64, d: u64) -> u64
+-    requires d > 0u64 && an <= a.len()
+-{
+-    if an == 0u64 || d == 1u64 { return 0u64 }
+-    let i: u64 = an - 1u64
+-    let rem: u64 = a[i] % d
+-    while i > 0u64 {
+-        i -= 1u64
+-        let (_q, nr) = div_2by1(rem, a[i], d)
+-        rem = nr
+-    }
+-    rem
+-}
+-
+-/// Knuth Algorithm D inner loop writing `us = us % vs` in place (`vs` normalized, `vn >= 2`).
+-@overflow(wrap)
+-priv fn limbs_rem_knuth_norm(mut us: [u64], un: u64, vs: [u64], vn: u64)
+-    requires vn >= 2u64 && un >= vn && un < us.len() && vn <= vs.len()
+-{
+-    let vn1: u64 = vs[vn - 1u64]
+-    let vn2: u64 = vs[vn - 2u64]
+-    let j: u64 = un - vn + 1u64
+-    while j > 0u64 {
+-        j -= 1u64
+-        let u2: u64 = us[j + vn]
+-        let u1: u64 = us[j + vn - 1u64]
+-        let u0: u64 = us[j + vn - 2u64]
+-        let qhat: u64 = 0u64
+-        let rhat: u64 = 0u64
+-        let r_ov: bool = false
+-        if u2 >= vn1 {
+-            qhat = std.u64.MAX
+-            let (nr, c) = std.u64.carrying_add(u1, vn1, false)
+-            rhat = nr
+-            r_ov = c
+-        } else {
+-            let (qh, rh) = div_2by1(u2, u1, vn1)
+-            qhat = qh
+-            rhat = rh
+-        }
+-        while !r_ov {
+-            let p = std.u64.mul_wide(qhat, vn2)
+-            if p.hi < rhat || (p.hi == rhat && p.lo <= u0) { break }
+-            qhat -= 1u64
+-            let (nr, c) = std.u64.carrying_add(rhat, vn1, false)
+-            rhat = nr
+-            if c { r_ov = true }
+-        }
+-        let borrow: u64 = 0u64
+-        let k: u64 = 0u64
+-        while k < vn {
+-            let p = std.u64.mul_wide(vs[k], qhat)
+-            let (sub_lo, c0) = std.u64.carrying_add(p.lo, borrow, false)
+-            let uv: u64 = us[j + k]
+-            let (nv, bw) = std.u64.borrowing_sub(uv, sub_lo, false)
+-            us[j + k] = nv
+-            borrow = p.hi + (if c0 { 1u64 } else { 0u64 }) + (if bw { 1u64 } else { 0u64 })
+-            k += 1u64
+-        }
+-        let top_u: u64 = us[j + vn]
+-        us[j + vn] = top_u - borrow
+-        if top_u < borrow {
+-            let carry: bool = false
+-            let z: u64 = 0u64
+-            while z < vn {
+-                let (s0, c0) = std.u64.carrying_add(us[j + z], vs[z], carry)
+-                us[j + z] = s0
+-                carry = c0
+-                z += 1u64
+-            }
+-            if carry { us[j + vn] = us[j + vn] + 1u64 }
+-        }
+-    }
+-}
+-
+-/// Computes `u[0..un] %= v[0..vn]` in place (`vn >= 2`, `u.len() > un`), returning trimmed length.
+-/// Uses `vtmp` (len >= `vn`) for normalized divisor when shifting is needed; zero heap allocations.
+-@overflow(wrap)
+-priv fn limbs_rem_inplace(mut u: [u64], un: u64, v: [u64], vn: u64, mut vtmp: [u64]) -> u64
+-    requires vn >= 2u64 && un < u.len() && vn <= v.len() && vn <= vtmp.len()
+-{
+-    if limbs_cmp(u, un, v, vn) is .Less { return un }
+-    let sh: u64 = v[vn - 1u64].leading_zeros()
+-    if sh == 0u64 {
+-        u[un] = 0u64
+-        limbs_rem_knuth_norm(mut u, un, v, vn)
+-        return limbs_trim(u, vn)
+-    }
+-    let rsh: u64 = 64u64 - sh
+-    let carry: u64 = 0u64
+-    let i: u64 = 0u64
+-    while i < un {
+-        let lv: u64 = u[i]
+-        u[i] = (lv << sh) | carry
+-        carry = lv >> rsh
+-        i += 1u64
+-    }
+-    u[un] = carry
+-    carry = 0u64
+-    i = 0u64
+-    while i < vn {
+-        let lv: u64 = v[i]
+-        vtmp[i] = (lv << sh) | carry
+-        carry = lv >> rsh
+-        i += 1u64
+-    }
+-    limbs_rem_knuth_norm(mut u, un, vtmp, vn)
+-    i = 0u64
+-    while i + 1u64 < vn {
+-        u[i] = (u[i] >> sh) | (u[i + 1u64] << rsh)
+-        i += 1u64
+-    }
+-    u[vn - 1u64] = u[vn - 1u64] >> sh
+-    limbs_trim(u, vn)
+-}
+-
+-/// Outcome of one statically-disjoint GCD step on active `(x, y)` and scratch `(tx, ty)`.
+-@derive(Copy)
+-priv enum GcdStep {
+-    /// Base case resolved: `g` fits in `U128` (zero heap allocs).
+-    DoneU128(U128),
+-    /// Euclidean step mutated `x = x % y` in place; next step swaps `(x, y)` -> `(y, x)`.
+-    EuclidSwapped { new_xn: u64, new_yn: u64 },
+-    /// Lehmer step wrote `(nx, ny)` into `(tx, ty)`; next step flips active pair to `(tx, ty)`.
+-    LehmerFlipped { new_xn: u64, new_yn: u64 },
+-}
+-
+-/// One step of in-place 63-bit single-register Lehmer GCD on four disjoint buffers `(x, y, tx, ty)`.
+-/// Uses division-free fast paths for `q == 1` and `q == 2` (~58.5% of Euclidean steps by
+-/// Gauss-Kuzmin) and fused single-pass `limbs_sub_linear` updates.
+-@overflow(wrap)
+-priv fn limbs_gcd_step(
+-    mut x: [u64], xn: u64,
+-    y: [u64], yn: u64,
+-    mut tx: [u64],
+-    mut ty: [u64],
+-) -> GcdStep
+-    requires yn >= 1u64 && xn >= yn && xn < x.len() && yn <= y.len() && xn < tx.len() && xn < ty.len()
+-{
+-    if xn <= 1u64 {
+-        let g: u64 = gcd_u64(x[0u64], y[0u64])
+-        return GcdStep.DoneU128(U128 { hi: 0u64, lo: g })
+-    }
+-    if yn == 1u64 {
+-        let d: u64 = y[0u64]
+-        let r: u64 = limbs_rem_u64(x, xn, d)
+-        return GcdStep.DoneU128(U128 { hi: 0u64, lo: gcd_u64(d, r) })
+-    }
+-    if xn <= 2u64 {
+-        let ax = U128 { hi: x[1u64], lo: x[0u64] }
+-        let ay = U128 { hi: y[1u64], lo: y[0u64] }
+-        return GcdStep.DoneU128(gcd_u128(ax, ay))
+-    }
+-    let xb: u64 = limbs_bit_len(x, xn)
+-    let yb: u64 = limbs_bit_len(y, yn)
+-    let do_euclid: bool = xb - yb >= 31u64
+-    let u00: u64 = 1u64
+-    let u01: u64 = 0u64
+-    let u10: u64 = 0u64
+-    let u11: u64 = 1u64
+-    let even: bool = true
+-    if !do_euclid {
+-        let shift: u64 = xb - 63u64
+-        let u: u64 = limbs_top_63(x, xn, shift)
+-        let v: u64 = limbs_top_63(y, yn, shift)
+-        while true {
+-            // Even step: x' = u00*x - u01*y, y' = u11*y - u10*x.
+-            if v <= u10 || u < u01 { break }
+-            let n_lo: u64 = u - u01
+-            let d_hi: u64 = v + u11
+-            if n_lo < d_hi { break }
+-            let n_hi: u64 = u + u00
+-            let d_lo: u64 = v - u10
+-            let q: u64 = 0u64
+-            let r1: u64 = n_lo - d_hi
+-            if r1 < d_hi {
+-                if n_hi - d_lo >= d_lo { break }
+-                q = 1u64
+-            } else {
+-                let r2: u64 = r1 - d_hi
+-                if r2 < d_hi {
+-                    if n_hi - d_lo - d_lo >= d_lo { break }
+-                    q = 2u64
+-                } else {
+-                    let q_lo: u64 = n_lo / d_hi
+-                    let q_hi: u64 = n_hi / d_lo
+-                    if q_lo != q_hi { break }
+-                    q = q_lo
+-                }
+-            }
+-            let nv0: u64 = if q == 1u64 { u - v } else { u - q * v }
+-            u = v
+-            v = nv0
+-            let nu10: u64 = u00 + q * u10
+-            let nu11: u64 = u01 + q * u11
+-            u00 = u10
+-            u01 = u11
+-            u10 = nu10
+-            u11 = nu11
+-            even = false
+-
+-            // Odd step: x' = u01*y - u00*x, y' = u10*x - u11*y.
+-            if v <= u11 || u < u00 { break }
+-            let n_lo2: u64 = u - u00
+-            let d_hi2: u64 = v + u10
+-            if n_lo2 < d_hi2 { break }
+-            let n_hi2: u64 = u + u01
+-            let d_lo2: u64 = v - u11
+-            let q2: u64 = 0u64
+-            let r1_2: u64 = n_lo2 - d_hi2
+-            if r1_2 < d_hi2 {
+-                if n_hi2 - d_lo2 >= d_lo2 { break }
+-                q2 = 1u64
+-            } else {
+-                let r2_2: u64 = r1_2 - d_hi2
+-                if r2_2 < d_hi2 {
+-                    if n_hi2 - d_lo2 - d_lo2 >= d_lo2 { break }
+-                    q2 = 2u64
+-                } else {
+-                    let q_lo2: u64 = n_lo2 / d_hi2
+-                    let q_hi2: u64 = n_hi2 / d_lo2
+-                    if q_lo2 != q_hi2 { break }
+-                    q2 = q_lo2
+-                }
+-            }
+-            let nv1: u64 = if q2 == 1u64 { u - v } else { u - q2 * v }
+-            u = v
+-            v = nv1
+-            let nu10_2: u64 = u00 + q2 * u10
+-            let nu11_2: u64 = u01 + q2 * u11
+-            u00 = u10
+-            u01 = u11
+-            u10 = nu10_2
+-            u11 = nu11_2
+-            even = true
+-        }
+-        if u01 == 0u64 { do_euclid = true }
+-    }
+-    if do_euclid {
+-        let rn: u64 = limbs_rem_inplace(mut x, xn, y, yn, mut tx)
+-        return GcdStep.EuclidSwapped { new_xn: yn, new_yn: rn }
+-    }
+-    let nxn: u64 = if even {
+-        limbs_sub_linear(x, xn, u00, y, yn, u01, mut tx)
+-    } else {
+-        limbs_sub_linear(y, yn, u01, x, xn, u00, mut tx)
+-    }
+-    let nyn: u64 = if even {
+-        limbs_sub_linear(y, yn, u11, x, xn, u10, mut ty)
+-    } else {
+-        limbs_sub_linear(x, xn, u10, y, yn, u11, mut ty)
+-    }
+-    GcdStep.LehmerFlipped { new_xn: nxn, new_yn: nyn }
+-}
+-
+-/// Runs 63-bit single-register Lehmer GCD in place over two disjoint pairs `(b0, b1)` and `(b2, b3)`
+-/// (each len >= `max(n0, n1) + 1`, with inputs in `b0[0..n0]` and `b1[0..n1]`).
+-/// Returns `(result_buf_id, result_len)` where `id` in `0..4` identifies which buffer holds `gcd`.
+-@overflow(wrap)
+-priv fn limbs_gcd_driver(
+-    mut b0: [u64], n0: u64,
+-    mut b1: [u64], n1: u64,
+-    mut b2: [u64],
+-    mut b3: [u64],
+-) -> (u64, u64) {
+-    let use_b23: bool = false
+-    let swap_xy: bool = limbs_cmp(b0, n0, b1, n1) is .Less
+-    let xn: u64 = if swap_xy { n1 } else { n0 }
+-    let yn: u64 = if swap_xy { n0 } else { n1 }
+-    while yn > 0u64 {
+-        let step: GcdStep = if !use_b23 {
+-            if !swap_xy {
+-                limbs_gcd_step(mut b0, xn, b1, yn, mut b2, mut b3)
+-            } else {
+-                limbs_gcd_step(mut b1, xn, b0, yn, mut b2, mut b3)
+-            }
+-        } else {
+-            if !swap_xy {
+-                limbs_gcd_step(mut b2, xn, b3, yn, mut b0, mut b1)
+-            } else {
+-                limbs_gcd_step(mut b3, xn, b2, yn, mut b0, mut b1)
+-            }
+-        }
+-        match step {
+-            GcdStep.DoneU128(g) => {
+-                b0[0u64] = g.lo
+-                if g.hi != 0u64 {
+-                    b0[1u64] = g.hi
+-                    return (0u64, 2u64)
+-                }
+-                return (0u64, if g.lo == 0u64 { 0u64 } else { 1u64 })
+-            },
+-            GcdStep.EuclidSwapped { new_xn, new_yn } => {
+-                swap_xy = !swap_xy
+-                xn = new_xn
+-                yn = new_yn
+-            },
+-            GcdStep.LehmerFlipped { new_xn, new_yn } => {
+-                use_b23 = !use_b23
+-                swap_xy = false
+-                xn = new_xn
+-                yn = new_yn
+-            },
+-        }
+-    }
+-    let res_id: u64 = if !use_b23 {
+-        if !swap_xy { 0u64 } else { 1u64 }
+-    } else {
+-        if !swap_xy { 2u64 } else { 3u64 }
+-    }
+-    (res_id, xn)
+-}
+-
+-/// Exact non-negative `gcd(|a|, |b|)` over `BigInt`:
+-/// - `<= 64` bits (either operand): single-limb `gcd_u64` / `gcd_bigint_u64`
+-/// - `<= 128` bits: register `gcd_u128`
+-/// - `> 128` bits: in-place mutable 63-bit Lehmer 2x2 cofactor GCD over stack `[u64; 65]`
+-///   buffers (zero loop allocations up to 4096 bits; `Vec<u64>` scratch above 4096 bits).
+-priv fn gcd_bigint(a: std.bigint.BigInt, b: std.bigint.BigInt) -> std.bigint.BigInt {
+-    if a.is_zero() { return b.abs() }
+-    if b.is_zero() { return a.abs() }
+-    let ab: u64 = a.bit_len()
+-    let bb: u64 = b.bit_len()
+-    if ab <= 64u64 && bb <= 64u64 {
+-        return std.bigint.BigInt.from_u64(gcd_u64(bigint_low_mag(a), bigint_low_mag(b)))
+-    }
+-    if bb <= 64u64 {
+-        return std.bigint.BigInt.from_u64(gcd_bigint_u64(a, bigint_low_mag(b)))
+-    }
+-    if ab <= 64u64 {
+-        return std.bigint.BigInt.from_u64(gcd_bigint_u64(b, bigint_low_mag(a)))
+-    }
+-    if ab <= 128u64 && bb <= 128u64 {
+-        let g = gcd_u128(bigint_mag_to_u128(a), bigint_mag_to_u128(b))
+-        return u128_to_bigint(false, g)
+-    }
+-    let an_est: u64 = (ab + 63u64) >> 6u64
+-    let bn_est: u64 = (bb + 63u64) >> 6u64
+-    let max_n: u64 = if an_est > bn_est { an_est } else { bn_est }
+-    if max_n <= GCD_STACK_LIMBS {
+-        let b0: [u64; 65] = [0u64; 65]
+-        let b1: [u64; 65] = [0u64; 65]
+-        let b2: [u64; 65] = [0u64; 65]
+-        let b3: [u64; 65] = [0u64; 65]
+-        let n0: u64 = bigint_unpack_mag(a, mut b0)
+-        let n1: u64 = bigint_unpack_mag(b, mut b1)
+-        let (res_id, res_len) = limbs_gcd_driver(mut b0, n0, mut b1, n1, mut b2, mut b3)
+-        if res_id == 0u64 { return limbs_to_bigint(b0, res_len) }
+-        if res_id == 1u64 { return limbs_to_bigint(b1, res_len) }
+-        if res_id == 2u64 { return limbs_to_bigint(b2, res_len) }
+-        return limbs_to_bigint(b3, res_len)
+-    }
+-    let cap: u64 = max_n + 1u64
+-    let v0: Vec<u64> = Vec.filled<u64>(cap, 0u64)
+-    let v1: Vec<u64> = Vec.filled<u64>(cap, 0u64)
+-    let v2: Vec<u64> = Vec.filled<u64>(cap, 0u64)
+-    let v3: Vec<u64> = Vec.filled<u64>(cap, 0u64)
+-    let s0: [u64] = v0.view_of_mut()
+-    let s1: [u64] = v1.view_of_mut()
+-    let s2: [u64] = v2.view_of_mut()
+-    let s3: [u64] = v3.view_of_mut()
+-    let n0: u64 = bigint_unpack_mag(a, mut s0)
+-    let n1: u64 = bigint_unpack_mag(b, mut s1)
+-    let (res_id, res_len) = limbs_gcd_driver(mut s0, n0, mut s1, n1, mut s2, mut s3)
+-    if res_id == 0u64 { return limbs_to_bigint(s0, res_len) }
+-    if res_id == 1u64 { return limbs_to_bigint(s1, res_len) }
+-    if res_id == 2u64 { return limbs_to_bigint(s2, res_len) }
+-    limbs_to_bigint(s3, res_len)
+-}
+-
+ /// Returns `10^exp` as a `BigInt` via chunked base-`10^19` binary exponentiation.
+ /// Bounded so `chunks = exp / 19` fits both `BigInt.pow`'s `MAX_LIMBS` guard (base bit
+ /// length 64 => `chunks <= MAX_LIMBS`) and `u32`, so `.to_u32()` never truncates.
+diff --git a/pkg/rational/rational.blood b/pkg/rational/rational.blood
+index 623f84d99..c47d788db 100644
+--- a/pkg/rational/rational.blood
++++ b/pkg/rational/rational.blood
+@@ -99,7 +99,7 @@ priv fn normalize_bigint(move num0: std.bigint.BigInt, move den0: std.bigint.Big
+     if den.bit_len() == 1u64 || num.bit_len() == 1u64 {
+         return make_big_reduced(move num, move den)
+     }
+-    let g = gcd_bigint(num, den)
++    let g = num.gcd(den)
+     if g.bit_len() > 1u64 {
+         let rn = num.div(g)?
+         let rd = den.div(g)?
+@@ -115,7 +115,7 @@ priv fn normalize_signed_u64(neg: bool, num: u64, den: u64) -> Rational requires
+     if den == 1u64 {
+         return make_signed_u64_reduced(neg, num, 1u64)
+     }
+-    let g: u64 = gcd_u64(num, den)
++    let g: u64 = std.u64.gcd(num, den)
+     make_signed_u64_reduced(neg, num / g, den / g)
+ }
+ 
+@@ -413,7 +413,7 @@ priv fn cmp_big_small(an: std.bigint.BigInt, ad: std.bigint.BigInt, bn: i64, bd:
+         }
+     }
+     // Sign-preserving cross-multiplication: ad > 0 and bd > 0, so an * bd <=> bn * ad directly.
+-    let lhs = if bd == 1u64 { an.clone() } else { an.mul(std.bigint.BigInt.from_u64(bd)) }
++    let lhs = if bd == 1u64 { an.clone() } else { an.mul_u64(bd) }
+     let rhs = ad.mul(std.bigint.BigInt.from_i64(bn))
+     std.Ord.cmp(lhs, rhs)
+ }
+@@ -667,7 +667,7 @@ priv fn add_small_small(an: i64, ad: u64, bn0: i64, bd: u64, sub_rhs: bool) -> R
+         return add_small_scaled_term(sb, sa, bd >> ad.trailing_zeros(), bd)
+     }
+ 
+-    let g: u64 = if ad == bd { ad } else { gcd_u64(ad, bd) }
++    let g: u64 = if ad == bd { ad } else { std.u64.gcd(ad, bd) }
+     let ad_p: u64 = ad / g
+     let bd_p: u64 = bd / g
+ 
+@@ -698,7 +698,7 @@ priv fn add_small_small(an: i64, ad: u64, bn0: i64, bd: u64, sub_rhs: bool) -> R
+     let g2: u64 = 1u64
+     if g > 1u64 {
+         let r: u64 = u128_rem_u64(t, g)
+-        g2 = gcd_u64(r, g)
++        g2 = std.u64.gcd(r, g)
+         if g2 > 1u64 {
+             let (q, _rem) = u128_div_rem_u64(t, g2)
+             t = q
+@@ -708,23 +708,15 @@ priv fn add_small_small(an: i64, ad: u64, bn0: i64, bd: u64, sub_rhs: bool) -> R
+     make_u128_reduced(t_neg, t, u128_mul(ad_p, bd / g2))
+ }
+ 
+-/// Computes `lhs + (-1)^b_neg * b_mag * term` without multiplying or allocating when `b_mag == 1`
+-/// or `term == 1`.
++/// Computes `lhs + (-1)^b_neg * b_mag * term` in the limbs of `lhs`.
+ @inline
+-priv fn add_scaled_u64(lhs: std.bigint.BigInt, term: std.bigint.BigInt, b_neg: bool, b_mag: u64) -> std.bigint.BigInt {
+-    if b_mag == 1u64 {
+-        return if b_neg { lhs.sub(term) } else { lhs.add(term) }
+-    }
+-    let prod = if term.bit_len() == 1u64 {
+-        std.bigint.BigInt.from_u64(b_mag)
+-    } else {
+-        term.mul(std.bigint.BigInt.from_u64(b_mag))
+-    }
+-    if b_neg { lhs.sub(prod) } else { lhs.add(prod) }
++priv fn add_scaled_u64(move lhs: std.bigint.BigInt, term: std.bigint.BigInt, b_neg: bool, b_mag: u64) -> std.bigint.BigInt {
++    if b_neg { lhs.sub_mul_u64(term, b_mag) } else { lhs.add_mul_u64(term, b_mag) }
++    lhs
+ }
+ 
+ /// Exact `(-1)^neg_res * (an/ad + (-1)^sub_rhs * (bn0/bd))` for `Big` + `Small`, exploiting
+-/// single-limb GCD/div/mul, reusing `BigInt.from_u64(bd)`, and avoiding `.neg()` re-clones on
++/// single-limb GCD/div/mul, and avoiding `.neg()` re-clones on
+ /// `Small - Big`.
+ priv fn add_big_small(an: std.bigint.BigInt, ad: std.bigint.BigInt, bn0: i64, bd: u64, sub_rhs: bool, neg_res: bool) -> Rational {
+     if bn0 == 0 {
+@@ -737,7 +729,7 @@ priv fn add_big_small(an: std.bigint.BigInt, ad: std.bigint.BigInt, bn0: i64, bd
+     let b_mag: u64 = std.i64.unsigned_abs(bn0)
+ 
+     if bd == 1u64 {
+-        let num0 = add_scaled_u64(an, ad, b_neg, b_mag)
++        let num0 = add_scaled_u64(an.clone(), ad, b_neg, b_mag)
+         let num = if neg_res { num0.neg() } else { num0 }
+         if ad.bit_len() == 1u64 {
+             return make_big_int(move num)
+@@ -751,7 +743,7 @@ priv fn add_big_small(an: std.bigint.BigInt, ad: std.bigint.BigInt, bn0: i64, bd
+         let s: u64 = (ad.to_u64_wrapping() | bd).trailing_zeros()
+         if s == k {
+             let ad_p = ad.shr(k)
+-            let t = add_scaled_u64(an, ad_p, b_neg, b_mag)
++            let t = add_scaled_u64(an.clone(), ad_p, b_neg, b_mag)
+             // Two's-complement negation preserves trailing zeros, so this is min(ctz(|t|), k).
+             let s2: u64 = (t.to_u64_wrapping() | bd).trailing_zeros()
+             if s2 == 0 {
+@@ -784,28 +776,27 @@ priv fn add_big_small(an: std.bigint.BigInt, ad: std.bigint.BigInt, bn0: i64, bd
+         }
+     }
+ 
+-    let bd_big = std.bigint.BigInt.from_u64(bd)
+-    let g: u64 = gcd_bigint_u64_with(ad, bd, bd_big)
++    let g: u64 = ad.gcd_u64(bd)
+     if g == 1u64 {
+-        let lhs = an.mul(bd_big)
++        let lhs = an.mul_u64(bd)
+         let t0 = add_scaled_u64(lhs, ad, b_neg, b_mag)
+         if t0.is_zero() { return Rational.zero() }
+         let t = if neg_res { t0.neg() } else { t0 }
+-        let final_den = ad.mul(bd_big)
++        let final_den = ad.mul_u64(bd)
+         return make_big_reduced(move t, move final_den)
+     }
+ 
+     let bd_p: u64 = bd / g
+-    let .Ok(ad_p) = try ad.div(if g == bd { bd_big } else { std.bigint.BigInt.from_u64(g) }) else { assert false; return Rational.zero() }
++    let .Ok(ad_p) = try ad.div(std.bigint.BigInt.from_u64(g)) else { assert false; return Rational.zero() }
+     let t = if bd_p == 1u64 {
+-        add_scaled_u64(an, ad_p, b_neg, b_mag)
++        add_scaled_u64(an.clone(), ad_p, b_neg, b_mag)
+     } else {
+-        let lhs = an.mul(std.bigint.BigInt.from_u64(bd_p))
++        let lhs = an.mul_u64(bd_p)
+         add_scaled_u64(lhs, ad_p, b_neg, b_mag)
+     }
+     if t.is_zero() { return Rational.zero() }
+ 
+-    let g2: u64 = gcd_bigint_u64(t, g)
++    let g2: u64 = t.gcd_u64(g)
+     if g2 == 1u64 && bd_p == 1u64 {
+         let final_num = if neg_res { t.neg() } else { t }
+         return make_big_reduced(move final_num, ad.clone())
+@@ -821,13 +812,13 @@ priv fn add_big_small(an: std.bigint.BigInt, ad: std.bigint.BigInt, bn0: i64, bd
+     let final_den = if den_mul == 1u64 {
+         ad_p
+     } else {
+-        ad_p.mul(std.bigint.BigInt.from_u64(den_mul))
++        ad_p.mul_u64(den_mul)
+     }
+     make_big_reduced(move final_num, move final_den)
+ }
+ 
+ /// Reduces `t / 2^k` (given `den == 2^k`, `k >= 1`) to canonical form by stripping
+-/// `min(tz, k)` trailing zero bits (returning `0` when `t` is zero) instead of running `gcd_bigint`.
++/// `min(tz, k)` trailing zero bits (returning `0` when `t` is zero) instead of running a gcd.
+ priv fn reduce_big_over_pow2(move t: std.bigint.BigInt, den: std.bigint.BigInt, k: u64) -> Rational
+     requires k >= 1
+ {
+@@ -886,7 +877,7 @@ priv fn add_big_big(an: std.bigint.BigInt, ad: std.bigint.BigInt, bn: std.bigint
+         }
+     }
+ 
+-    let g = gcd_bigint(ad, bd)
++    let g = ad.gcd(bd)
+     if g.bit_len() == 1u64 {
+         let lhs = an.mul(bd)
+         let rhs = bn.mul(ad)
+@@ -902,7 +893,7 @@ priv fn add_big_big(an: std.bigint.BigInt, ad: std.bigint.BigInt, bn: std.bigint
+     let t = if sub_rhs { lhs.sub(rhs) } else { lhs.add(rhs) }
+     if t.is_zero() { return Rational.zero() }
+ 
+-    let g2 = gcd_bigint(t, g)
++    let g2 = t.gcd(g)
+     if g2.bit_len() == 1u64 {
+         let final_den = ad_p.mul(bd)
+         return make_big_reduced(move t, move final_den)
+@@ -919,8 +910,8 @@ priv fn mul_small_small(an: i64, ad: u64, bn: i64, bd: u64) -> Rational {
+     let neg: bool = (an < 0) != (bn < 0)
+     let am: u64 = std.i64.unsigned_abs(an)
+     let bm: u64 = std.i64.unsigned_abs(bn)
+-    let g1: u64 = if bd == 1u64 { 1u64 } else { gcd_u64(am, bd) }
+-    let g2: u64 = if ad == 1u64 { 1u64 } else { gcd_u64(bm, ad) }
++    let g1: u64 = if bd == 1u64 { 1u64 } else { std.u64.gcd(am, bd) }
++    let g2: u64 = if ad == 1u64 { 1u64 } else { std.u64.gcd(bm, ad) }
+     make_u128_reduced(neg, u128_mul(am / g1, bm / g2), u128_mul(ad / g2, bd / g1))
+ }
+ 
+@@ -929,35 +920,35 @@ priv fn mul_big_small(an: std.bigint.BigInt, ad: std.bigint.BigInt, bn: i64, bd:
+     if bn == 0 { return Rational.zero() }
+     let flip: bool = bn < 0
+     let bm: u64 = std.i64.unsigned_abs(bn)
+-    let g1: u64 = if bd == 1u64 { 1u64 } else { gcd_bigint_u64(an, bd) }
+-    let g2: u64 = if bm == 1u64 { 1u64 } else { gcd_bigint_u64(ad, bm) }
++    let g1: u64 = if bd == 1u64 { 1u64 } else { an.gcd_u64(bd) }
++    let g2: u64 = if bm == 1u64 { 1u64 } else { ad.gcd_u64(bm) }
+     let bm_red: u64 = if g2 > 1u64 { bm / g2 } else { bm }
+     let bd_red: u64 = if g1 > 1u64 { bd / g1 } else { bd }
+     let final_num = if g1 == 1u64 {
+         if bm_red == 1u64 {
+             if flip { an.neg() } else { an.clone() }
+         } else {
+-            let p = an.mul(std.bigint.BigInt.from_u64(bm_red))
++            let p = an.mul_u64(bm_red)
+             if flip { p.neg() } else { p }
+         }
+     } else {
+         let .Ok(an_red) = try an.div(std.bigint.BigInt.from_u64(g1)) else { assert false; return Rational.zero() }
+-        let p = if bm_red == 1u64 { an_red } else { an_red.mul(std.bigint.BigInt.from_u64(bm_red)) }
++        let p = if bm_red == 1u64 { an_red } else { an_red.mul_u64(bm_red) }
+         if flip { p.neg() } else { p }
+     }
+     let final_den = if g2 == 1u64 {
+-        if bd_red == 1u64 { ad.clone() } else { ad.mul(std.bigint.BigInt.from_u64(bd_red)) }
++        if bd_red == 1u64 { ad.clone() } else { ad.mul_u64(bd_red) }
+     } else {
+         let .Ok(ad_red) = try ad.div(std.bigint.BigInt.from_u64(g2)) else { assert false; return Rational.zero() }
+-        if bd_red == 1u64 { ad_red } else { ad_red.mul(std.bigint.BigInt.from_u64(bd_red)) }
++        if bd_red == 1u64 { ad_red } else { ad_red.mul_u64(bd_red) }
+     }
+     make_big_reduced(move final_num, move final_den)
+ }
+ 
+ /// Exact `Big * Big` via cross-cancellation without cloning operands when `g1 == 1` or `g2 == 1`.
+ priv fn mul_big_big(an: std.bigint.BigInt, ad: std.bigint.BigInt, bn: std.bigint.BigInt, bd: std.bigint.BigInt) -> Rational {
+-    let g1 = gcd_bigint(an, bd)
+-    let g2 = gcd_bigint(bn, ad)
++    let g1 = an.gcd(bd)
++    let g2 = bn.gcd(ad)
+     let g1_one: bool = g1.bit_len() == 1u64
+     let g2_one: bool = g2.bit_len() == 1u64
+     if g1_one && g2_one {
+@@ -1039,8 +1030,8 @@ pub fn Rational.div(a: Rational, b: Rational) -> Rational fails { std.DivByZero
+                 let neg: bool = (an < 0) != (bn < 0)
+                 let am: u64 = std.i64.unsigned_abs(an)
+                 let bm: u64 = std.i64.unsigned_abs(bn)
+-                let g1: u64 = gcd_u64(am, bm)
+-                let g2: u64 = gcd_u64(bd, ad)
++                let g1: u64 = std.u64.gcd(am, bm)
++                let g2: u64 = std.u64.gcd(bd, ad)
+                 make_u128_reduced(neg, u128_mul(am / g1, bd / g2), u128_mul(ad / g2, bm / g1))
+             },
+             Repr.Big { .. } => a.mul(b.recip()?),
+@@ -1049,8 +1040,8 @@ pub fn Rational.div(a: Rational, b: Rational) -> Rational fails { std.DivByZero
+             Repr.Small { num: bn, den: bd } => {
+                 let neg: bool = an.is_neg() != (bn < 0)
+                 let bm: u64 = std.i64.unsigned_abs(bn)
+-                let g1: u64 = if bm == 1u64 { 1u64 } else { gcd_bigint_u64(an, bm) }
+-                let g2: u64 = if bd == 1u64 { 1u64 } else { gcd_bigint_u64(ad, bd) }
++                let g1: u64 = if bm == 1u64 { 1u64 } else { an.gcd_u64(bm) }
++                let g2: u64 = if bd == 1u64 { 1u64 } else { ad.gcd_u64(bd) }
+                 let an_r = if g1 == 1u64 {
+                     an.abs()
+                 } else {
+@@ -1063,9 +1054,9 @@ pub fn Rational.div(a: Rational, b: Rational) -> Rational fails { std.DivByZero
+                 }
+                 let bd_r: u64 = if g2 > 1u64 { bd / g2 } else { bd }
+                 let bm_r: u64 = if g1 > 1u64 { bm / g1 } else { bm }
+-                let num_mag = if bd_r == 1u64 { an_r } else { an_r.mul(std.bigint.BigInt.from_u64(bd_r)) }
++                let num_mag = if bd_r == 1u64 { an_r } else { an_r.mul_u64(bd_r) }
+                 let final_num = if neg { num_mag.neg() } else { num_mag }
+-                let final_den = if bm_r == 1u64 { ad_r } else { ad_r.mul(std.bigint.BigInt.from_u64(bm_r)) }
++                let final_den = if bm_r == 1u64 { ad_r } else { ad_r.mul_u64(bm_r) }
+                 make_big_reduced(move final_num, move final_den)
+             },
+             Repr.Big { num: bn, den: bd } => {
+@@ -1158,8 +1149,8 @@ priv fn rem_small_small(an: i64, ad: u64, bn: i64, bd: u64) -> Rational
+         .Equal => return Rational.zero(),
+         .Greater => (),
+     }
+-    let g1: u64 = gcd_u64(p, r)
+-    let g2: u64 = gcd_u64(ad, bd)
++    let g1: u64 = std.u64.gcd(p, r)
++    let g2: u64 = std.u64.gcd(ad, bd)
+     let q1: u64 = ad / g2
+     let r1: u64 = r / g1
+     if q1 == 1u64 && r1 == 1u64 { return Rational.zero() }
+@@ -1169,7 +1160,7 @@ priv fn rem_small_small(an: i64, ad: u64, bn: i64, bd: u64) -> Rational
+     // and `|a| rem |b| = (m * g1) / (q1 * bd)`. Since `gcd(g1, q1 * bd) == 1` and
+     // `gcd(m, q1) == 1`, the only remaining common factor is `g3 = gcd(m, bd)`.
+     let m: U128 = u128_rem(num_w, den_w)
+-    let g3: u64 = if bd == 1u64 { 1u64 } else { gcd_u64(u128_rem_u64(m, bd), bd) }
++    let g3: u64 = if bd == 1u64 { 1u64 } else { std.u64.gcd(u128_rem_u64(m, bd), bd) }
+     let m_r: U128 = if g3 == 1u64 { m } else { let (q, _rem) = u128_div_rem_u64(m, g3); q }
+     let s_r: u64 = bd / g3
+     // `m_r < q1 * r1`, so `m_r * g1 < q1 * r < 2^127` always fits in `U128`.
+diff --git a/std/bigint.blood b/std/bigint.blood
+index 158952174..56a94cb32 100644
+--- a/std/bigint.blood
++++ b/std/bigint.blood
+@@ -169,30 +169,6 @@ priv fn big_cmp_mag(a: BigInt, b: BigInt) -> Ordering {
+     if carry != 0u64 { v.push(carry) }
+ }
+ 
+-/// Exact `floor((2^128 - 1) / d) - 2^64` for normalized `d >= 2^63` (Granlund-Moller Alg 4
+-/// reciprocal word), computed via [[std.u64.div_rem_wide]] since `~d < 2^63 <= d`.
+-@inline priv fn gm_inv_norm(d: u64) -> u64 requires d >= 0x8000_0000_0000_0000u64 {
+-    let (q, _) = std.u64.div_rem_wide(std.u64.Wide { hi: ~d, lo: std.u64.MAX }, d) catch {
+-        std.DivByZero {} | std.Overflow {} => {
+-            assert false
+-            return 0u64
+-        }
+-    }
+-    q
+-}
+-
+-/// One Granlund-Moller Algorithm 4 2-by-1 normalized `u64` division step for `dn >= 2^63`,
+-/// `u1 < dn`, and `inv = gm_inv_norm(dn)`, returning `(q, r)` with `u1 * 2^64 + u0 = q * dn + r`.
+-@inline(always) @overflow(wrap) priv fn gm_div_2by1(u1: u64, u0: u64, dn: u64, inv: u64) -> (u64, u64) {
+-    let p: std.u64.Wide = std.u64.mul_wide(u1, inv)
+-    let (q0, c0): (u64, u64) = std.u64.add_carry(p.lo, u0, 0u64)
+-    let q1: u64 = p.hi + u1 + c0 + 1u64
+-    let r: u64 = u0 - q1 * dn
+-    if r > q0 { q1 -= 1u64; r += dn }
+-    if r >= dn { q1 += 1u64; r -= dn }
+-    (q1, r)
+-}
+-
+ /// `v = v / d` in place and truncated, returning the remainder.
+ @overflow(wrap) priv fn bigint_div_u64(mut v: Vec<u64>, d: u64) -> u64 requires d > 0u64 {
+     let n: u64 = v.len()
+@@ -205,7 +181,7 @@ priv fn big_cmp_mag(a: BigInt, b: BigInt) -> Ordering {
+     }
+     let sh: u64 = d.leading_zeros()
+     let dn: u64 = d << sh
+-    let inv: u64 = gm_inv_norm(dn)
++    let inv: u64 = std.u64.reciprocal(dn)
+     let rem: u64 = 0u64
+     let new_n: u64 = n
+     {
+@@ -219,7 +195,7 @@ priv fn big_cmp_mag(a: BigInt, b: BigInt) -> Ordering {
+         if sh == 0u64 {
+             while i > 0u64 {
+                 i -= 1u64
+-                let (q, nr): (u64, u64) = gm_div_2by1(rem, vs[i], dn, inv)
++                let (q, nr): (u64, u64) = std.u64.div_rem_by(rem, vs[i], dn, inv)
+                 vs[i] = q
+                 rem = nr
+             }
+@@ -229,7 +205,7 @@ priv fn big_cmp_mag(a: BigInt, b: BigInt) -> Ordering {
+             while i > 0u64 {
+                 i -= 1u64
+                 let limb: u64 = vs[i]
+-                let (q, nr): (u64, u64) = gm_div_2by1(rem_n | (limb >> rsh), limb << sh, dn, inv)
++                let (q, nr): (u64, u64) = std.u64.div_rem_by(rem_n | (limb >> rsh), limb << sh, dn, inv)
+                 vs[i] = q
+                 rem_n = nr
+             }
+@@ -249,13 +225,13 @@ priv fn big_cmp_mag(a: BigInt, b: BigInt) -> Ordering {
+     assert limbs.len == n
+     let sh: u64 = d.leading_zeros()
+     let dn: u64 = d << sh
+-    let inv: u64 = gm_inv_norm(dn)
++    let inv: u64 = std.u64.reciprocal(dn)
+     let i: u64 = n - 1u64
+     let rem: u64 = limbs[i] % d
+     if sh == 0u64 {
+         while i > 0u64 {
+             i -= 1u64
+-            let (_q, nr): (u64, u64) = gm_div_2by1(rem, limbs[i], dn, inv)
++            let (_q, nr): (u64, u64) = std.u64.div_rem_by(rem, limbs[i], dn, inv)
+             rem = nr
+         }
+         return rem
+@@ -265,13 +241,13 @@ priv fn big_cmp_mag(a: BigInt, b: BigInt) -> Ordering {
+     while i > 0u64 {
+         i -= 1u64
+         let limb: u64 = limbs[i]
+-        let (_q, nr): (u64, u64) = gm_div_2by1(rem_n | (limb >> rsh), limb << sh, dn, inv)
++        let (_q, nr): (u64, u64) = std.u64.div_rem_by(rem_n | (limb >> rsh), limb << sh, dn, inv)
+         rem_n = nr
+     }
+     rem_n >> sh
+ }
+ 
+-/// Divides `v[0..len]` by `10^18` in place using [[gm_div_2by1]] (`10^18 << 4 = 0xde0b6b3a76400000`,
++/// Divides `v[0..len]` by `10^18` in place using [[std.u64.div_rem_by]] (`10^18 << 4 = 0xde0b6b3a76400000`,
+ /// `inv = 0x2725dd1d243aba0e`), returning `(new_len, rem)`.
+ @overflow(wrap) priv fn bigint_div_1e18(mut v: [u64], len: u64) -> (u64, u64) {
+     assert v.len >= len
+@@ -280,7 +256,7 @@ priv fn big_cmp_mag(a: BigInt, b: BigInt) -> Ordering {
+     while i > 0u64 {
+         i -= 1u64
+         let limb: u64 = v[i]
+-        let (q, nr): (u64, u64) = gm_div_2by1(rem_n | (limb >> 60u64), limb << 4u64, 0xde0b_6b3a_7640_0000u64, 0x2725_dd1d_243a_ba0eu64)
++        let (q, nr): (u64, u64) = std.u64.div_rem_by(rem_n | (limb >> 60u64), limb << 4u64, 0xde0b_6b3a_7640_0000u64, 0x2725_dd1d_243a_ba0eu64)
+         v[i] = q
+         rem_n = nr
+     }
+@@ -1011,3 +987,97 @@ impl std.Default for BigInt {
+         BigInt.zero()
+     }
+ }
++
++/// The limbs of `|x|`, least significant first with no leading zero limb: empty for zero.
++/// Borrows `x`; nothing is copied.
++@inline
++pub fn BigInt.limbs(x: BigInt) -> [u64] {
++    x.limbs.view_of()
++}
++
++/// `sum(limbs[i] * 2^(64 * i))`, negated when `neg`. Takes the limbs without copying them, drops
++/// leading zero limbs, and gives plain zero for a zero sum whatever `neg` says.
++pub fn BigInt.from_limbs(neg: bool, move limbs: Vec<u64>) -> BigInt {
++    make_bigint(if neg { .Neg } else { .Pos }, limbs)
++}
++
++/// `a * m`, without building a `BigInt` for `m`.
++pub fn BigInt.mul_u64(a: BigInt, m: u64) -> BigInt {
++    mul_u64_vec(a.limbs.view_of(), m, a.neg)
++}
++
++/// `acc += a * m` in place. Allocates only when `acc` outgrows its capacity.
++pub fn BigInt.add_mul_u64(mut acc: BigInt, a: BigInt, m: u64) {
++    big_acc_mul(mut acc, a, m, a.neg)
++}
++
++/// `acc -= a * m` in place. Allocates only when `acc` outgrows its capacity.
++pub fn BigInt.sub_mul_u64(mut acc: BigInt, a: BigInt, m: u64) {
++    big_acc_mul(mut acc, a, m, !a.neg)
++}
++
++/// Adds `|a| * m` to `acc`, or subtracts it when `neg`.
++@overflow(wrap)
++priv fn big_acc_mul(mut acc: BigInt, a: BigInt, m: u64, neg: bool) {
++    let n: u64 = a.limbs.len()
++    if n == 0u64 || m == 0u64 { return }
++    let had: u64 = acc.limbs.len()
++    if had < n {
++        acc.limbs.reserve(n - had)
++        for _ in had..n { acc.limbs.push(0u64) }
++    }
++    let len: u64 = acc.limbs.len()
++    let same: bool = acc.neg == neg
++    let carry: u64 = 0u64
++    {
++        let v: [u64] = acc.limbs.view_of_mut()
++        let w: [u64] = a.limbs.view_of()
++        assert v.len == len && w.len == n && n <= len
++        let i: u64 = 0u64
++        if same {
++            while i < n {
++                let (lo, hi): (u64, u64) = mac_u64(w[i], m, v[i], carry)
++                v[i] = lo
++                carry = hi
++                i += 1u64
++            }
++            while i < len && carry != 0u64 {
++                let s: u64 = v[i] + carry
++                carry = if s < carry { 1u64 } else { 0u64 }
++                v[i] = s
++                i += 1u64
++            }
++        } else {
++            while i < n {
++                let (lo, hi): (u64, u64) = mac_u64(w[i], m, 0u64, carry)
++                let old: u64 = v[i]
++                v[i] = old - lo
++                carry = hi + (if old < lo { 1u64 } else { 0u64 })
++                i += 1u64
++            }
++            while i < len && carry != 0u64 {
++                let old: u64 = v[i]
++                v[i] = old - carry
++                carry = if old < carry { 1u64 } else { 0u64 }
++                i += 1u64
++            }
++            if carry != 0u64 {
++                // The product was larger: the value is `v - carry * 2^(64 * len)`. Negate it.
++                let up: u64 = 1u64
++                i = 0u64
++                while i < len {
++                    let s: u64 = ~v[i] + up
++                    up = if s < up { 1u64 } else { 0u64 }
++                    v[i] = s
++                    i += 1u64
++                }
++                carry = carry - 1u64 + up
++                acc.neg = !acc.neg
++            }
++        }
++    }
++    if carry != 0u64 { acc.limbs.push(carry); return }
++    let top: u64 = trim_len(acc.limbs.view_of(), 0u64, len)
++    acc.limbs.truncate(top)
++    if top == 0u64 { acc.neg = false }
++}
+diff --git a/std/bigint/arith.blood b/std/bigint/arith.blood
+index d7a06e1df..39f5ed21f 100644
+--- a/std/bigint/arith.blood
++++ b/std/bigint/arith.blood
+@@ -331,7 +331,7 @@ pub fn BigInt.mul(a: BigInt, b: BigInt) -> BigInt {
+     let n: u64 = vs.len
+     let vn1: u64 = vs[n - 1u64]
+     let vn2: u64 = vs[n - 2u64]
+-    let inv: u64 = gm_inv_norm(vn1)
++    let inv: u64 = std.u64.reciprocal(vn1)
+     let j: u64 = us.len - n
+     while j > 0u64 {
+         j -= 1u64
+@@ -342,7 +342,7 @@ pub fn BigInt.mul(a: BigInt, b: BigInt) -> BigInt {
+             let (r, c): (u64, u64) = std.u64.add_carry(u1, vn1, 0u64)
+             knuth_qhat_refine(std.u64.MAX, r, c != 0u64, u0, vn1, vn2)
+         } else {
+-            let (qh, rh): (u64, u64) = gm_div_2by1(u2, u1, vn1, inv)
++            let (qh, rh): (u64, u64) = std.u64.div_rem_by(u2, u1, vn1, inv)
+             knuth_qhat_refine(qh, rh, false, u0, vn1, vn2)
+         }
+         assert j + n < us.len && vs.len == n
+@@ -403,7 +403,7 @@ pub fn BigInt.mul(a: BigInt, b: BigInt) -> BigInt {
+         knuth_qhat_refine(q0, u1 - q0 * vn1, false, u0, vn1, vn2)
+     } else {
+         // Caller guarantees an == n or a[n] < b[n - 1], so normalized u2 < vn1 strictly.
+-        let (qh, rh): (u64, u64) = gm_div_2by1(u2, u1, vn1, gm_inv_norm(vn1))
++        let (qh, rh): (u64, u64) = std.u64.div_rem_by(u2, u1, vn1, std.u64.reciprocal(vn1))
+         knuth_qhat_refine(qh, rh, false, u0, vn1, vn2)
+     }
+     if !want_r {
+diff --git a/std/bigint/gcd.blood b/std/bigint/gcd.blood
+new file mode 100644
+index 000000000..0c8d8e9a1
+--- /dev/null
++++ b/std/bigint/gcd.blood
+@@ -0,0 +1,527 @@
++/// Greatest common divisors and Bezout coefficients of [[BigInt]] magnitudes. Two limbs stay in
++/// registers. Beyond that this is Euclid's algorithm: each pass works out about 62 bits of quotients
++/// from the leading 127 bits of both operands (Lehmer's method with a second digit) and applies
++/// them to every limb at once, and operands of [[GCD_HALF_MIN]] limbs or more recurse on their
++/// leading halves, so the cost follows [[BigInt.mul]] instead of the square of the length.
++namespace std.bigint;
++
++/// Operands up to this many limbs use stack buffers.
++priv const GCD_STACK: u64 = 64;
++/// Limbs in the smaller operand from which [[gcd_halve]] pays.
++priv const GCD_HALF_MIN: u64 = 3000;
++/// Limbs below which [[half_gcd]] stops recursing.
++priv const HALF_GCD_LEAF: u64 = 800;
++
++/// The combined quotients of a run of Euclid steps on `x >= y`: when `even`,
++/// `x' = m00 * x - m01 * y` and `y' = m11 * y - m10 * x`; otherwise both differences are reversed.
++@derive(Copy)
++priv struct Steps { m00: u64, m01: u64, m10: u64, m11: u64, even: bool }
++
++/// Runs Euclid's algorithm on `u` and `v`, the leading bits (`u < 2^63`) of `x` and `y`, for as
++/// long as every value the dropped bits allow gives the same quotient. The scaled `x` and `y` lie
++/// within `err` of `u` and `v`. The signs in the matrix alternate, so an error on one side of `u`
++/// can end up on either side of a later remainder: the bounds are symmetric.
++@inline(always) @overflow(wrap)
++priv fn lehmer_word(u0: u64, v0: u64, err: u64) -> Steps {
++    let (u, v): (u64, u64) = (u0, v0)
++    let (m00, m01, m10, m11): (u64, u64, u64, u64) = (1u64, 0u64, 0u64, 1u64)
++    let even: bool = true
++    while true {
++        let u_err: u64 = err * (m00 + m01)
++        let v_err: u64 = err * (m10 + m11)
++        if v <= v_err || u < u_err { break }
++        let lo_num: u64 = u - u_err
++        let hi_den: u64 = v + v_err
++        if lo_num < hi_den { break }
++        let hi_num: u64 = u + u_err
++        let lo_den: u64 = v - v_err
++        // The quotient is 1 or 2 for about 58% of steps: subtract before dividing.
++        let q: u64 = 1u64
++        let r: u64 = lo_num - hi_den
++        if r < hi_den {
++            if hi_num - lo_den >= lo_den { break }
++        } else if r - hi_den < hi_den {
++            if hi_num - lo_den - lo_den >= lo_den { break }
++            q = 2u64
++        } else {
++            q = lo_num / hi_den
++            if q != hi_num / lo_den { break }
++        }
++        let nv: u64 = u - q * v
++        u = v
++        v = nv
++        let (n10, n11): (u64, u64) = (m00 + q * m10, m01 + q * m11)
++        m00 = m10
++        m01 = m11
++        m10 = n10
++        m11 = n11
++        even = !even
++    }
++    Steps { m00, m01, m10, m11, even }
++}
++
++/// `floor(a[0..n] / 2^shift) mod 2^64`.
++@inline(always) @overflow(wrap)
++priv fn limbs_word(a: [u64], n: u64, shift: u64) -> u64 {
++    let w: u64 = shift >> 6u64
++    let r: u64 = shift & 63u64
++    let lo: u64 = if w < n { a[w] } else { 0u64 }
++    if r == 0u64 { return lo }
++    let hi: u64 = if w + 1u64 < n { a[w + 1u64] } else { 0u64 }
++    (lo >> r) | (hi << (64u64 - r))
++}
++
++/// `p * (ah:al) - q * (bh:bl)` modulo 2^128.
++@inline(always) @overflow(wrap)
++priv fn wide_diff(p: u64, ah: u64, al: u64, q: u64, bh: u64, bl: u64) -> std.u64.Wide {
++    let a: std.u64.Wide = std.u64.mul_wide(p, al)
++    let b: std.u64.Wide = std.u64.mul_wide(q, bl)
++    let hi: u64 = a.hi + p * ah - b.hi - q * bh - (if a.lo < b.lo { 1u64 } else { 0u64 })
++    std.u64.Wide { hi, lo: a.lo - b.lo }
++}
++
++/// Quotients for `x >= y >= 0` from their leading 127 bits, or none (`m01 == 0`) when those do not
++/// settle the first one. Every entry is below 2^63. Operands below 2^63 run to `y' == 0`.
++@overflow(wrap)
++priv fn lehmer_steps(x: [u64], xn: u64, y: [u64], yn: u64) -> Steps {
++    let bits: u64 = xn * 64u64 - x[xn - 1u64].leading_zeros()
++    if bits <= 63u64 { return lehmer_word(x[0u64], if yn == 0u64 { 0u64 } else { y[0u64] }, 0u64) }
++    if bits <= 127u64 {
++        let shift: u64 = bits - 63u64
++        return lehmer_word(limbs_word(x, xn, shift), limbs_word(y, yn, shift), 1u64)
++    }
++    let shift: u64 = bits - 127u64
++    let (xl, xh): (u64, u64) = (limbs_word(x, xn, shift), limbs_word(x, xn, shift + 64u64))
++    let (yl, yh): (u64, u64) = (limbs_word(y, yn, shift), limbs_word(y, yn, shift + 64u64))
++    let m: Steps = lehmer_word(xh, yh, 1u64)
++    if m.m01 == 0u64 { return m }
++    let (u, v): (std.u64.Wide, std.u64.Wide) = if m.even {
++        (wide_diff(m.m00, xh, xl, m.m01, yh, yl), wide_diff(m.m11, yh, yl, m.m10, xh, xl))
++    } else {
++        (wide_diff(m.m01, yh, yl, m.m00, xh, xl), wide_diff(m.m10, xh, xl, m.m11, yh, yl))
++    }
++    // The first digit's error, below `m11`, must vanish in the bits the second digit drops.
++    if u.hi == 0u64 || u.hi >> 63u64 != 0u64 || v.hi >> 63u64 != 0u64 { return m }
++    let drop: u64 = 65u64 - u.hi.leading_zeros()
++    if drop > 63u64 || m.m11 >> drop != 0u64 { return m }
++    let up: u64 = 64u64 - drop
++    let n: Steps = lehmer_word((u.hi << up) | (u.lo >> drop), (v.hi << up) | (v.lo >> drop), 2u64)
++    let a: std.u64.Wide = std.u64.mul_wide(n.m10, m.m01)
++    let b: std.u64.Wide = std.u64.mul_wide(n.m11, m.m11)
++    let top: u64 = a.lo + b.lo
++    if a.hi != 0u64 || b.hi != 0u64 || top < a.lo || top >> 63u64 != 0u64 { return m }
++    // `top` is the largest entry, so the others fit too.
++    Steps {
++        m00: n.m00 * m.m00 + n.m01 * m.m10,
++        m01: n.m00 * m.m01 + n.m01 * m.m11,
++        m10: n.m10 * m.m00 + n.m11 * m.m10,
++        m11: top,
++        even: n.even == m.even,
++    }
++}
++
++/// `x, y = m00 * x - m01 * y, m11 * y - m10 * x` over `n` limbs in place, or both negated when
++/// `flip`. Factors are below 2^63 and both results fit `n` limbs without a sign.
++@inline(always) @overflow(wrap)
++priv fn limbs_combine(mut x: [u64], mut y: [u64], n: u64, m: Steps, flip: bool) {
++    assert x.len >= n && y.len >= n
++    // Carries are signed high words: each difference of products is below 2^127 in size.
++    let cx: u64 = 0u64
++    let cy: u64 = 0u64
++    let i: u64 = 0u64
++    while i < n {
++        let xv: u64 = x[i]
++        let yv: u64 = y[i]
++        let (a, b): (std.u64.Wide, std.u64.Wide) = if flip {
++            (std.u64.mul_wide(yv, m.m01), std.u64.mul_wide(xv, m.m00))
++        } else {
++            (std.u64.mul_wide(xv, m.m00), std.u64.mul_wide(yv, m.m01))
++        }
++        let dx: u64 = a.lo - b.lo
++        let nx: u64 = dx + cx
++        cx = a.hi - b.hi - (if a.lo < b.lo { 1u64 } else { 0u64 }) + (cx.to_i64() >> 63).to_u64() + (if nx < dx { 1u64 } else { 0u64 })
++        x[i] = nx
++        let (c, d): (std.u64.Wide, std.u64.Wide) = if flip {
++            (std.u64.mul_wide(xv, m.m10), std.u64.mul_wide(yv, m.m11))
++        } else {
++            (std.u64.mul_wide(yv, m.m11), std.u64.mul_wide(xv, m.m10))
++        }
++        let dy: u64 = c.lo - d.lo
++        let ny: u64 = dy + cy
++        cy = c.hi - d.hi - (if c.lo < d.lo { 1u64 } else { 0u64 }) + (cy.to_i64() >> 63).to_u64() + (if ny < dy { 1u64 } else { 0u64 })
++        y[i] = ny
++        i += 1u64
++    }
++}
++
++/// `x, y = m00 * x + m01 * y, m10 * x + m11 * y` over `n` limbs in place, returning the new length
++/// (`n + 1` at most): how the magnitudes of Bezout coefficients grow under `m`.
++@overflow(wrap)
++priv fn limbs_grow(mut x: [u64], mut y: [u64], n: u64, m: Steps) -> u64 {
++    assert x.len > n && y.len > n
++    let cx: u64 = 0u64
++    let cy: u64 = 0u64
++    let i: u64 = 0u64
++    while i < n {
++        let xv: u64 = x[i]
++        let yv: u64 = y[i]
++        // Two products of factors below 2^63 and 2^64 plus a carry stay below 2^128.
++        let (lo, hi): (u64, u64) = mac_u64(xv, m.m00, 0u64, cx)
++        let (nx, hx): (u64, u64) = mac_u64(yv, m.m01, lo, 0u64)
++        cx = hi + hx
++        x[i] = nx
++        let (lo2, hi2): (u64, u64) = mac_u64(xv, m.m10, 0u64, cy)
++        let (ny, hy): (u64, u64) = mac_u64(yv, m.m11, lo2, 0u64)
++        cy = hi2 + hy
++        y[i] = ny
++        i += 1u64
++    }
++    x[n] = cx
++    y[n] = cy
++    if cx | cy == 0u64 { n } else { n + 1u64 }
++}
++
++/// One pass over `x >= y > 0`: a run of quotients when the leading bits settle one, else a
++/// division. `t` holds one limb more than `x`. Returns the new lengths.
++@overflow(wrap)
++priv fn gcd_pass(mut x: [u64], xn: u64, mut y: [u64], yn: u64, mut t: [u64]) -> (u64, u64) {
++    let m: Steps = if xn - yn > 1u64 { Steps { m00: 1u64, m01: 0u64, m10: 0u64, m11: 1u64, even: true } } else { lehmer_steps(x, xn, y, yn) }
++    if m.m01 != 0u64 {
++        let i: u64 = yn
++        while i < xn { y[i] = 0u64; i += 1u64 }
++        if m.even { limbs_combine(mut x, mut y, xn, m, false) } else { limbs_combine(mut x, mut y, xn, m, true) }
++        return (trim_len(x, 0u64, xn), trim_len(y, 0u64, xn))
++    }
++    if yn == 1u64 {
++        let d: u64 = y[0u64]
++        y[0u64] = bigint_rem_u64(x[0u64..xn], d)
++        x[0u64] = d
++        return (1u64, trim_len(y, 0u64, 1u64))
++    }
++    t[xn] = 0u64
++    let none: [u64; 1] = [0u64; 1]
++    div_rem_mag_into(x[0u64..xn], y[0u64..yn], mut t[0u64..xn + 1u64], mut none[0u64..0u64], false, true)
++    let i: u64 = 0u64
++    while i < yn { x[i] = y[i]; y[i] = t[i]; i += 1u64 }
++    (yn, trim_len(y, 0u64, yn))
++}
++
++/// Leaves the greatest common divisor of `x >= y` in `x` and returns its length.
++priv fn gcd_limbs(mut x: [u64], an: u64, mut y: [u64], bn: u64, mut t: [u64]) -> u64 {
++    let (xn, yn): (u64, u64) = (an, bn)
++    while yn != 0u64 && xn > 1u64 {
++        let (nx, ny) = gcd_pass(mut x, xn, mut y, yn, mut t)
++        xn = nx
++        yn = ny
++    }
++    if yn != 0u64 { x[0u64] = std.u64.gcd(x[0u64], y[0u64]) }
++    xn
++}
++
++priv fn copy_limbs(mut to: [u64], from: [u64]) {
++    let n: u64 = from.len
++    assert to.len >= n
++    let i: u64 = 0u64
++    while i < n { to[i] = from[i]; i += 1u64 }
++}
++
++/// Bits `64 * from ..` of `|x|`, or `0` when there are none.
++priv fn high_limbs(x: BigInt, from: u64) -> BigInt {
++    let v: [u64] = x.limbs.view_of()
++    if from >= v.len { BigInt.zero() } else { make_bigint(.Pos, v[from..v.len].to_vec()) }
++}
++
++/// `|x| mod 2^(64 * to)`.
++priv fn low_limbs(x: BigInt, to: u64) -> BigInt {
++    let v: [u64] = x.limbs.view_of()
++    make_bigint(.Pos, v[0u64..if to < v.len { to } else { v.len }].to_vec())
++}
++
++/// The values Euclid's algorithm reaches from some `(p, q)`, with the integer matrix of
++/// determinant `1` or `-1` that takes `(p, q)` there: `a = t00 * p + t01 * q >= b = t10 * p + t11 * q`.
++/// Any such matrix keeps the greatest common divisor, so a wrong quotient could cost time only.
++priv struct Reached { t00: BigInt, t01: BigInt, t10: BigInt, t11: BigInt, a: BigInt, b: BigInt }
++
++/// `r` with `a >= b >= 0` again after its rows were combined.
++priv fn reached_in_order(move r: Reached) -> Reached {
++    let Reached { t00, t01, t10, t11, a, b } = move r
++    if a.neg { a.neg = false; t00 = t00.neg(); t01 = t01.neg() }
++    if b.neg { b.neg = false; t10 = t10.neg(); t11 = t11.neg() }
++    if big_cmp_mag(a, b) is .Less { return Reached { t00: t10, t01: t11, t10: t00, t11: t01, a: b, b: a } }
++    Reached { t00, t01, t10, t11, a, b }
++}
++
++/// One division step from `r`, whose `b` is not zero.
++priv fn reached_divide(move r: Reached) -> Reached {
++    let Reached { t00, t01, t10, t11, a, b } = move r
++    let Option.Some((q, rem)) = (try a.div_rem(b)).ok() else { return Reached { t00, t01, t10, t11, a, b } }
++    let (n0, n1): (BigInt, BigInt) = (t00.sub(q.mul(t10)), t01.sub(q.mul(t11)))
++    Reached { t00: t10, t01: t11, t10: n0, t11: n1, a: b, b: rem }
++}
++
++/// `r`, reached from the limbs of `a` and `b` above `from`, continued to `a` and `b` themselves.
++priv fn reached_below(move r: Reached, a: BigInt, b: BigInt, from: u64) -> Reached {
++    let (al, bl): (BigInt, BigInt) = (low_limbs(a, from), low_limbs(b, from))
++    let na: BigInt = r.a.shl(from * 64u64).add(r.t00.mul(al)).add(r.t01.mul(bl))
++    let nb: BigInt = r.b.shl(from * 64u64).add(r.t10.mul(al)).add(r.t11.mul(bl))
++    r.a = na
++    r.b = nb
++    reached_in_order(r)
++}
++
++/// Runs Euclid's algorithm on `a >= b >= 0` until `b` has about half the limbs of `a`.
++priv fn half_gcd(a: BigInt, b: BigInt) -> Reached {
++    let n: u64 = a.limbs.len()
++    let stop: u64 = n / 2u64 + 1u64
++    if b.limbs.len() <= stop {
++        return Reached { t00: BigInt.one(), t01: BigInt.zero(), t10: BigInt.zero(), t11: BigInt.one(), a: a.clone(), b: b.clone() }
++    }
++    if n < HALF_GCD_LEAF { return half_gcd_leaf(a, b, stop) }
++    let from: u64 = n / 2u64
++    let r: Reached = reached_below(half_gcd(high_limbs(a, from), high_limbs(b, from)), a, b, from)
++    if r.b.limbs.len() <= stop { return r }
++    r = reached_divide(r)
++    if r.b.limbs.len() <= stop { return r }
++    // The second half again drops about half of what it looks at, which ends at `stop`.
++    let len: u64 = r.a.limbs.len()
++    let from2: u64 = if len < 2u64 * stop { 2u64 * stop - len } else { 0u64 }
++    let s: Reached = reached_below(half_gcd(high_limbs(r.a, from2), high_limbs(r.b, from2)), r.a, r.b, from2)
++    Reached {
++        t00: s.t00.mul(r.t00).add(s.t01.mul(r.t10)),
++        t01: s.t00.mul(r.t01).add(s.t01.mul(r.t11)),
++        t10: s.t10.mul(r.t00).add(s.t11.mul(r.t10)),
++        t11: s.t10.mul(r.t01).add(s.t11.mul(r.t11)),
++        a: s.a,
++        b: s.b,
++    }
++}
++
++/// [[half_gcd]] by [[lehmer_steps]] alone, stopping early where they settle no quotient.
++priv fn half_gcd_leaf(a: BigInt, b: BigInt, stop: u64) -> Reached {
++    let n: u64 = a.limbs.len()
++    let xs: Vec<u64> = a.limbs.clone()
++    let ys: Vec<u64> = Vec.filled<u64>(n, 0u64)
++    let (x, y): ([u64], [u64]) = (xs.view_of_mut(), ys.view_of_mut())
++    copy_limbs(mut y, b.limbs.view_of())
++    let cap: u64 = n + 2u64
++    let (c0, c1): (Vec<u64>, Vec<u64>) = (Vec.filled<u64>(cap, 0u64), Vec.filled<u64>(cap, 0u64))
++    let (d0, d1): (Vec<u64>, Vec<u64>) = (Vec.filled<u64>(cap, 0u64), Vec.filled<u64>(cap, 0u64))
++    let (p0, p1): ([u64], [u64]) = (c0.view_of_mut(), c1.view_of_mut())
++    let (q0, q1): ([u64], [u64]) = (d0.view_of_mut(), d1.view_of_mut())
++    p0[0u64] = 1u64
++    q1[0u64] = 1u64
++    let (pn, qn): (u64, u64) = (1u64, 1u64)
++    let (xn, yn): (u64, u64) = (n, b.limbs.len())
++    let even: bool = true
++    while yn > stop && xn - yn <= 1u64 {
++        let m: Steps = lehmer_steps(x, xn, y, yn)
++        if m.m01 == 0u64 { break }
++        if m.even { limbs_combine(mut x, mut y, xn, m, false) } else { limbs_combine(mut x, mut y, xn, m, true) }
++        xn = trim_len(x, 0u64, xn)
++        yn = trim_len(y, 0u64, xn)
++        pn = limbs_grow(mut p0, mut p1, pn, m)
++        qn = limbs_grow(mut q0, mut q1, qn, m)
++        even = even == m.even
++    }
++    // Rows are `+p0 -q0` and `-p1 +q1` after an even number of steps, negated after an odd one.
++    let (on, off): (Sign, Sign) = if even { (.Pos, .Neg) } else { (.Neg, .Pos) }
++    Reached {
++        t00: make_bigint(on, c0),
++        t01: make_bigint(off, d0),
++        t10: make_bigint(off, c1),
++        t11: make_bigint(on, d1),
++        a: make_bigint(.Pos, xs),
++        b: make_bigint(.Pos, ys),
++    }
++}
++
++/// One [[half_gcd]] over the upper part of `a >= b`, then a division, which always shortens.
++priv fn gcd_halve(a: BigInt, b: BigInt) -> Reached {
++    let n: u64 = a.limbs.len()
++    let from: u64 = n / 2u64
++    let r: Reached = if b.limbs.len() <= from + from / 2u64 {
++        Reached { t00: BigInt.one(), t01: BigInt.zero(), t10: BigInt.zero(), t11: BigInt.one(), a: a.clone(), b: b.clone() }
++    } else {
++        reached_below(half_gcd(high_limbs(a, from), high_limbs(b, from)), a, b, from)
++    }
++    if r.b.is_zero() { r } else { reached_divide(r) }
++}
++
++/// The greatest common divisor of two-limb values that are not zero, by shifts and subtractions in
++/// registers: at this length a run of quotients costs more than it saves.
++@overflow(wrap)
++priv fn gcd_two(a: [u64], b: [u64]) -> BigInt {
++    let (xl, xh): (u64, u64) = (a[0u64], a[1u64])
++    let (yl, yh): (u64, u64) = (b[0u64], b[1u64])
++    let low: u64 = xl | yl
++    let twos: u64 = if low != 0u64 { low.trailing_zeros() } else { 64u64 + (xh | yh).trailing_zeros() }
++    if xl == 0u64 { xl = xh; xh = 0u64 }
++    let s: u64 = xl.trailing_zeros()
++    if s != 0u64 { xl = (xl >> s) | (xh << (64u64 - s)); xh = xh >> s }
++    while xh | yh != 0u64 {
++        // `x` is odd; make `y` odd, then keep the smaller and the difference.
++        if yl == 0u64 { yl = yh; yh = 0u64 }
++        let r: u64 = yl.trailing_zeros()
++        if r != 0u64 { yl = (yl >> r) | (yh << (64u64 - r)); yh = yh >> r }
++        if xh > yh || (xh == yh && xl > yl) {
++            let (tl, th): (u64, u64) = (xl, xh)
++            xl = yl
++            xh = yh
++            yl = tl
++            yh = th
++        }
++        yh = yh - xh - (if yl < xl { 1u64 } else { 0u64 })
++        yl = yl - xl
++        if yl | yh == 0u64 { break }
++    }
++    if xh == 0u64 { return BigInt.from_u64(std.u64.gcd(xl, yl)).shl(twos) }
++    make_bigint(.Pos, [xl, xh]).shl(twos)
++}
++
++/// [[BigInt.gcd]] for `|a| >= |b| > 0` in cleared buffers: `x` and `y` as long as `a` at least, `t`
++/// one limb longer.
++priv fn gcd_in(a: BigInt, b: BigInt, mut x: [u64], mut y: [u64], mut t: [u64]) -> BigInt {
++    copy_limbs(mut x, a.limbs.view_of())
++    copy_limbs(mut y, b.limbs.view_of())
++    let n: u64 = gcd_limbs(mut x, a.limbs.len(), mut y, b.limbs.len(), mut t)
++    BigInt { neg: false, limbs: x[0u64..n].to_vec() }
++}
++
++/// The greatest common divisor of `|a|` and `b`, which divides `b`. Allocates nothing.
++pub fn BigInt.gcd_u64(a: BigInt, b: u64) -> u64 requires b > 0u64 {
++    let v: [u64] = a.limbs.view_of()
++    if v.len == 1u64 { return std.u64.gcd(b, v[0u64]) }
++    std.u64.gcd(b, bigint_rem_u64(v, b))
++}
++
++/// The greatest common divisor of `|a|` and `|b|`, never negative; `gcd(0, 0) == 0`.
++/// Operands of up to 64 limbs (4096 bits) allocate the result only, longer ones a few buffers of
++/// their own size. The cost is about the square of the length up to some 200,000 bits, then follows
++/// [[BigInt.mul]].
++pub fn BigInt.gcd(a: BigInt, b: BigInt) -> BigInt {
++    let (an, bn): (u64, u64) = (a.limbs.len(), b.limbs.len())
++    if an == 0u64 { return b.abs() }
++    if bn == 0u64 { return a.abs() }
++    if bn == 1u64 { return BigInt.from_u64(a.gcd_u64(b.limbs[0u64])) }
++    if an == 1u64 { return BigInt.from_u64(b.gcd_u64(a.limbs[0u64])) }
++    if an == 2u64 && bn == 2u64 { return gcd_two(a.limbs.view_of(), b.limbs.view_of()) }
++    if big_cmp_mag(a, b) is .Less { return b.gcd(a) }
++    if bn >= GCD_HALF_MIN {
++        let r: Reached = gcd_halve(a, b)
++        while r.b.limbs.len() >= GCD_HALF_MIN { r = gcd_halve(r.a, r.b) }
++        return r.a.gcd(r.b)
++    }
++    // Clearing a buffer of 64 limbs would show in the time of a short one.
++    if an <= 8u64 {
++        let (x, y): ([u64; 8], [u64; 8]) = ([0u64; 8], [0u64; 8])
++        let t: [u64; 9] = [0u64; 9]
++        return gcd_in(a, b, mut x, mut y, mut t)
++    }
++    if an <= GCD_STACK {
++        let (x, y): ([u64; 64], [u64; 64]) = ([0u64; 64], [0u64; 64])
++        let t: [u64; 65] = [0u64; 65]
++        return gcd_in(a, b, mut x, mut y, mut t)
++    }
++    let x: Vec<u64> = a.limbs.clone()
++    let y: Vec<u64> = Vec.filled<u64>(an, 0u64)
++    let t: Vec<u64> = Vec.filled<u64>(an + 1u64, 0u64)
++    let ys: [u64] = y.view_of_mut()
++    copy_limbs(mut ys, b.limbs.view_of())
++    let n: u64 = gcd_limbs(mut x.view_of_mut(), an, mut ys, bn, mut t.view_of_mut())
++    x.truncate(n)
++    BigInt { neg: false, limbs: x }
++}
++
++/// [[BigInt.gcd_ext]] on magnitudes `x >= y > 0`: the divisor `g` and a signed `c` with
++/// `c * p = g` modulo the other operand, where `p` is `y` when `of_y` and `x` otherwise.
++priv fn gcd_ext_limbs(x: BigInt, y: BigInt, of_y: bool) -> (BigInt, BigInt) {
++    let n: u64 = x.limbs.len()
++    let (xs, ys): (Vec<u64>, Vec<u64>) = (x.limbs.clone(), Vec.filled<u64>(n, 0u64))
++    let (xv, yv): ([u64], [u64]) = (xs.view_of_mut(), ys.view_of_mut())
++    copy_limbs(mut yv, y.limbs.view_of())
++    // `c0 * p` and `c1 * p` are the current `x` and `y` with alternating signs. Neither
++    // coefficient exceeds the other operand.
++    let cap: u64 = (if of_y { n } else { y.limbs.len() }) + 3u64
++    let (c0, c1): (Vec<u64>, Vec<u64>) = (Vec.filled<u64>(cap, 0u64), Vec.filled<u64>(cap, 0u64))
++    let (p, q): ([u64], [u64]) = (c0.view_of_mut(), c1.view_of_mut())
++    if of_y { q[0u64] = 1u64 } else { p[0u64] = 1u64 }
++    let even: bool = !of_y
++    let cn: u64 = 1u64
++    let (xn, yn): (u64, u64) = (n, y.limbs.len())
++    while yn != 0u64 {
++        let m: Steps = if xn - yn > 1u64 { Steps { m00: 1u64, m01: 0u64, m10: 0u64, m11: 1u64, even: true } } else { lehmer_steps(xv, xn, yv, yn) }
++        if m.m01 != 0u64 {
++            let i: u64 = yn
++            while i < xn { yv[i] = 0u64; i += 1u64 }
++            if m.even { limbs_combine(mut xv, mut yv, xn, m, false) } else { limbs_combine(mut xv, mut yv, xn, m, true) }
++            xn = trim_len(xv, 0u64, xn)
++            yn = trim_len(yv, 0u64, xn)
++            cn = limbs_grow(mut p, mut q, cn, m)
++            even = even == m.even
++            continue
++        }
++        let (quo, rem): (Vec<u64>, Vec<u64>) = if yn == 1u64 {
++            let quo: Vec<u64> = xv[0u64..xn].to_vec()
++            let r: u64 = bigint_div_u64(mut quo, yv[0u64])
++            (quo, [r])
++        } else {
++            div_rem_mag(xv[0u64..xn], yv[0u64..yn], true, true)
++        }
++        let i: u64 = 0u64
++        while i < yn { xv[i] = yv[i]; yv[i] = rem[i]; i += 1u64 }
++        xn = yn
++        yn = trim_len(yv, 0u64, yn)
++        // c0, c1 = c1, c0 + quo * c1
++        let qn: u64 = trim_len(quo.view_of(), 0u64, quo.len())
++        let sum: Vec<u64> = Vec.filled<u64>(qn + cn + 1u64, 0u64)
++        let sv: [u64] = sum.view_of_mut()
++        mul_slice(quo.view_of(), 0u64, qn, q, 0u64, cn, mut sv, 0u64)
++        add_into_at(mut sv, 0u64, p, cn)
++        let sn: u64 = trim_len(sv, 0u64, qn + cn + 1u64)
++        copy_limbs(mut p, q[0u64..cn])
++        copy_limbs(mut q, sv[0u64..sn])
++        if sn > cn { cn = sn }
++        even = !even
++    }
++    // A division leaves old limbs above the live ones.
++    xs.truncate(xn)
++    (make_bigint(.Pos, xs), make_bigint(if even { .Pos } else { .Neg }, c0))
++}
++
++/// The exact quotient of values `b` is known to divide.
++priv fn exact_quotient(a: BigInt, b: BigInt) -> BigInt {
++    let .Ok(q) = try a.div(b) else { return BigInt.zero() }
++    q
++}
++
++/// `(g, x, y)` with `g == gcd(a, b)` and `a * x + b * y == g`. For `b != 0`, `x` is the one solution
++/// with `0 <= x < |b| / g`, so when `g == 1` it is the inverse of `a` modulo `|b|`; for `b == 0`,
++/// `x` is the sign of `a` and `y` is `0`. Costs a few times [[BigInt.gcd]].
++pub fn BigInt.gcd_ext(a: BigInt, b: BigInt) -> (BigInt, BigInt, BigInt) {
++    if b.is_zero() { return (a.abs(), if a.is_zero() { BigInt.zero() } else { BigInt.from_i64(if a.neg { -1 } else { 1 }) }, BigInt.zero()) }
++    if a.is_zero() { return (b.abs(), BigInt.zero(), BigInt.from_i64(if b.neg { -1 } else { 1 })) }
++    let of_y: bool = big_cmp_mag(a, b) is .Less
++    let (p, q): (BigInt, BigInt) = if of_y { (b.abs(), a.abs()) } else { (a.abs(), b.abs()) }
++    let (g, c): (BigInt, BigInt) = if q.limbs.len() < GCD_HALF_MIN { gcd_ext_limbs(p, q, of_y) } else {
++        // `c0` and `c1` are the coefficients of `a` in the current pair.
++        let (c0, c1): (BigInt, BigInt) = if of_y { (BigInt.zero(), BigInt.one()) } else { (BigInt.one(), BigInt.zero()) }
++        while q.limbs.len() >= GCD_HALF_MIN {
++            let r: Reached = gcd_halve(p, q)
++            let next: BigInt = r.t00.mul(c0).add(r.t01.mul(c1))
++            c1 = r.t10.mul(c0).add(r.t11.mul(c1))
++            c0 = next
++            p = r.a
++            q = r.b
++        }
++        if q.is_zero() { (p, c0) } else {
++            let (g, u) = gcd_ext_limbs(p, q, false)
++            let v: BigInt = exact_quotient(g.sub(u.mul(p)), q)
++            (g, u.mul(c0).add(v.mul(c1)))
++        }
++    }
++    let modulus: BigInt = exact_quotient(b, g).abs()
++    let .Ok(x) = try (if a.neg { c.neg() } else { c }).rem(modulus) else { return (g, BigInt.zero(), BigInt.zero()) }
++    if x.neg { x = x.add(modulus) }
++    let y: BigInt = exact_quotient(g.sub(a.mul(x)), b)
++    (g, x, y)
++}
+diff --git a/std/bigint_tests.blood b/std/bigint_tests.blood
+index f51720439..7921109a0 100644
+--- a/std/bigint_tests.blood
++++ b/std/bigint_tests.blood
+@@ -1997,7 +1997,7 @@ test "shl_into and div_rem_mag_into u64-paired shifts and big_shr_mag early exit
+ 
+ test "u64-limb boundaries: MAX_LIMBS, 64-bit GM divisors, u2==vn1 Knuth D, shl/shr 64, and to_f64" {
+     assert std.bigint.MAX_LIMBS == 8_388_608u64
+-    // Edge single-u64 divisors exercising gm_inv_norm & sh==0/1/62.
++    // Edge single-u64 divisors exercising std.u64.reciprocal & sh==0/1/62.
+     let divs: [u64; 10] = [
+         2u64, 3u64, 10u64, 0x8000_0000_0000_0000u64, 0x8000_0000_0000_0001u64,
+         0x8000_0000_ffff_ffffu64, 0xffff_ffff_0000_0000u64, 0xffff_ffff_0000_0001u64,
+@@ -2193,3 +2193,137 @@ test "split radix conversion round-trips long runs of zeros and nines and keeps
+         assert parse_err_at("${bs[0u64..100u64]}?${bs[101u64..d.to_u64() - 1u64]}?") == 100u64
+     }
+ }
++
++/// A value of `limbs` limbs whose words come from a fixed generator, or are runs of ones and zeros.
++priv fn wide(seed: u64, limbs: u64, runs: bool) -> std.bigint.BigInt {
++    let s: u64 = seed
++    let out: Vec<u64> = []
++    for _ in 0..limbs {
++        s = s.wrapping_mul(6364136223846793005).wrapping_add(1442695040888963407)
++        let w = s ^ (s >> 29)
++        out.push(if !runs { w } else if w & 1 == 0 { 0 } else { std.u64.MAX })
++    }
++    std.bigint.BigInt.from_limbs(false, out)
++}
++
++/// Euclid's algorithm by division alone, the reference for [[std.bigint.BigInt.gcd]].
++priv fn plain_gcd(a: std.bigint.BigInt, b: std.bigint.BigInt) -> std.bigint.BigInt fails { std.DivByZero } {
++    let (x, y) = (a.abs(), b.abs())
++    while !y.is_zero() {
++        let r = x.rem(y)?
++        x = y
++        y = r
++    }
++    x
++}
++
++/// Checks the whole contract of `gcd`, `gcd_ext` and `gcd_u64` for one pair.
++priv fn gcd_holds(a: std.bigint.BigInt, b: std.bigint.BigInt, want: std.bigint.BigInt) -> bool fails { std.DivByZero } {
++    let (g, x, y) = a.gcd_ext(b)
++    if g != want || a.gcd(b) != want || b.gcd(a) != want || a.mul(x).add(b.mul(y)) != want { return false }
++    if b.is_zero() { return y.is_zero() && x.cmp(bi(if a.is_neg() { -1 } else if a.is_zero() { 0 } else { 1 })) is .Equal }
++    let one_word = b.limbs().len != 1 || a.gcd_u64(b.limbs()[0]) == want.limbs()[0]
++    one_word && !x.is_neg() && x < b.div(g)?.abs()
++}
++
++test "gcd and gcd_ext on zero, signs, equal and one-word values" {
++    let big = wide(5, 3, false)
++    let pairs = [
++        (bi(0), bi(0), bi(0)), (bi(0), bi(-7), bi(7)), (bi(-7), bi(0), bi(7)), (bi(1), bi(-1), bi(1)),
++        (bi(12), bi(-18), bi(6)), (bi(-18), bi(-12), bi(6)), (bi(17), bi(17), bi(17)),
++        (bu(std.u64.MAX), two_pow(64), bi(1)), (two_pow(200), two_pow(127), two_pow(127)),
++        (big.clone(), big.neg(), big.clone()), (big.mul(bi(6)), big.mul(bi(-10)), big.mul(bi(2))),
++    ]
++    for (a, b, g) in pairs { assert gcd_holds(a, b, g)? }
++}
++
++test "gcd agrees with division around the limb and buffer sizes" {
++    for n in [1u64, 2, 3, 7, 8, 9, 63, 64, 65, 66] {
++        for runs in [false, true] {
++            let (a, b) = (wide(n, n, runs), wide(n + 100, n, runs))
++            assert gcd_holds(a, b, plain_gcd(a, b)?)?
++            assert gcd_holds(a.neg(), b.shr(1), plain_gcd(a, b.shr(1))?)?
++            // One bit either side of a limb edge.
++            assert gcd_holds(two_pow(64 * n), a, plain_gcd(two_pow(64 * n), a)?)?
++            assert gcd_holds(a, two_pow(64 * n - 1).sub(bi(1)), plain_gcd(a, two_pow(64 * n - 1).sub(bi(1)))?)?
++        }
++        let g = wide(n + 7, n / 2 + 1, false)
++        let (a, b) = (g.mul(wide(n, n, false)), g.mul(wide(n + 3, 2, false)))
++        assert gcd_holds(a, b, plain_gcd(a, b)?)?
++    }
++}
++
++test "gcd takes every quotient size, and Fibonacci numbers take only ones" {
++    // Neighbours in a chain built from chosen quotients have exactly that chain as their quotients.
++    let quotients = [1u64, 2, 3, 1, 0x7fff_ffff, 0x8000_0000, 1, 0x1_0000_0001, 0x7fff_ffff_ffff_ffff, 0x8000_0000_0000_0000, std.u64.MAX, 1, 1]
++    for shift in 0..quotients.len() {
++        let (x, y) = (bi(3), bi(0))
++        for i in 0..60 {
++            let next = x.mul_u64(quotients[(i * (shift + 1)) % quotients.len()]).add(y)
++            y = x
++            x = next
++        }
++        assert gcd_holds(x, y, bi(3))? && gcd_holds(y, x.neg(), bi(3))?
++    }
++    let (x, y) = (bi(1), bi(1))
++    for _ in 0..700 {
++        let next = x.add(y)
++        y = x
++        x = next
++    }
++    assert gcd_holds(x, y, bi(1))?
++}
++
++/// Pairs an odd run of quotients once got wrong: the error bounds of the dropped bits had the
++/// signs of an even one.
++test "gcd keeps to quotients the dropped bits settle on both signs" {
++    let a = std.bigint.BigInt.parse_radix("4000003121da72fce7d430e8ccf2e8e", 16)?
++    let b = std.bigint.BigInt.parse_radix("7ffffffffffa57fffe000000000016a", 16)?
++    assert gcd_holds(a, b, bu(0x1f_ffff_ffff_fe96))?
++}
++
++test "gcd by halves agrees with a planted divisor" {
++    let g = wide(9, 40, false)
++    // Neighbouring multiples of `g`: their quotients are coprime.
++    for n in [2959u64, 2960, 2961, 3100] {
++        let k = wide(n, n, false)
++        let (a, b) = (g.mul(k.mul(bi(2)).add(bi(1))), g.mul(k))
++        let (p, q) = (a.mul(bi(3)).add(b.mul(bi(5))), a.add(b.mul(bi(2))))
++        // The determinant 3 * 2 - 5 * 1 is 1, so `p` and `q` have the divisor of `a` and `b`.
++        assert p.gcd(q) == g
++        let (d, x, y) = q.gcd_ext(p.neg())
++        assert d == g && q.mul(x).sub(p.mul(y)) == g && !x.is_neg() && x.mul(g) < p
++    }
++    let (a, b) = (wide(1, 3010, false), wide(2, 3005, false))
++    let c = a.gcd(b)
++    assert a.rem(c)?.is_zero() && b.rem(c)?.is_zero() && a.div(c)?.gcd(b.div(c)?) == bi(1)
++}
++
++test "limbs and from_limbs are inverse and canonical" {
++    assert bi(0).limbs().len == 0 && bi(-5).limbs()[0] == 5 && two_pow(128).limbs().len == 3
++    let empty: Vec<u64> = []
++    assert std.bigint.BigInt.from_limbs(true, empty) == bi(0) && std.bigint.BigInt.from_limbs(true, [0, 0]) == bi(0)
++    assert !std.bigint.BigInt.from_limbs(true, [0, 0]).is_neg()
++    assert std.bigint.BigInt.from_limbs(true, [0, 1, 0]) == two_pow(64).neg()
++    let x = wide(3, 9, false).neg()
++    assert std.bigint.BigInt.from_limbs(x.is_neg(), x.limbs().to_vec()) == x
++}
++
++test "one-word products in place agree with mul, add and sub" {
++    let values = [bi(0), bi(1), bi(-1), bu(std.u64.MAX), two_pow(64), two_pow(64).neg(), two_pow(128).sub(bi(1)), two_pow(128), wide(4, 5, false), wide(4, 5, true).neg(), wide(8, 2, false)]
++    for a in values {
++        for m in [0u64, 1, 2, 10, 0x8000_0000_0000_0000, std.u64.MAX] {
++            let p = a.mul(bu(m))
++            assert a.mul_u64(m) == p
++            for acc in values {
++                for start in [acc.clone(), p.clone(), p.neg(), p.add(bi(1)), p.sub(bi(1)), p.neg().add(bi(1))] {
++                    let (up, down) = (start.clone(), start.clone())
++                    up.add_mul_u64(a, m)
++                    down.sub_mul_u64(a, m)
++                    assert up == start.add(p) && down == start.sub(p)
++                    assert !(up.is_zero() && up.is_neg()) && !(down.is_zero() && down.is_neg())
++                }
++            }
++        }
++    }
++}
+diff --git a/std/bits.blood b/std/bits.blood
+index 7094f3854..0d311a827 100644
+--- a/std/bits.blood
++++ b/std/bits.blood
+@@ -7,7 +7,8 @@
+ /// sequences, while `reverse_bits` uses parallel bit swaps.
+ /// SWAR lane finds, radix keys, and hash rounds use them.
+ /// Covers [[std.u8.mul_wide]], [[std.u16.mul_wide]], [[std.u32.mul_wide]],
+-/// [[std.u64.mul_wide]], [[std.u64.div_rem_wide]], [[std.u8.Wide]], [[std.u16.Wide]], [[std.u32.Wide]],
++/// [[std.u64.mul_wide]], [[std.u64.div_rem_wide]], [[std.u64.reciprocal]], [[std.u64.div_rem_by]],
++/// [[std.u64.gcd]], [[std.u64.mul_mod]], [[std.u64.pow_mod]], [[std.u8.Wide]], [[std.u16.Wide]], [[std.u32.Wide]],
+ /// [[std.u64.Wide]], [[std.u8.mul_hi]], [[std.u16.mul_hi]], [[std.u32.mul_hi]],
+ /// [[std.u64.mul_hi]], [[std.u8.trailing_zeros]], [[std.u16.trailing_zeros]],
+ /// [[std.u32.trailing_zeros]], [[std.u64.trailing_zeros]], [[std.u8.leading_zeros]],
+@@ -91,6 +92,81 @@ pub fn std.u64.div_rem_wide(w: std.u64.Wide, d: u64) -> (u64, u64) fails { std.D
+     div_rem_wide_nonzero_hi(w.hi, w.lo, d)
+ }
+ 
++/// The reciprocal word `floor((2^128 - 1) / d) - 2^64` of a divisor whose top bit is set, for
++/// [[std.u64.div_rem_by]]. Costs one 128-by-64-bit division, so it pays from the second division
++/// by the same `d` on.
++@inline
++pub fn std.u64.reciprocal(d: u64) -> u64 requires d >= 0x8000_0000_0000_0000 {
++    // `~d < 2^63 <= d`, and `~d` is not zero unless `d` is all ones.
++    let hi = ~d
++    if hi == 0 { std.u64.MAX / d } else { div_rem_wide_nonzero_hi(hi, std.u64.MAX, d).0 }
++}
++
++/// Exact `(quotient, remainder)` of `(hi * 2^64 + lo) / d` with two multiplications, given
++/// `inverse == std.u64.reciprocal(d)` and `hi < d`. For a divisor without its top bit, shift divisor
++/// and dividend left by its leading zeros first; the remainder comes out shifted too.
++@inline(always)
++@overflow(wrap)
++pub fn std.u64.div_rem_by(hi: u64, lo: u64, d: u64, inverse: u64) -> (u64, u64) {
++    let p = std.u64.mul_wide(hi, inverse)
++    let (q0, carry) = std.u64.add_carry(p.lo, lo, 0u64)
++    let q = p.hi + hi + carry + 1
++    let r = lo - q * d
++    if r > q0 { q -= 1; r += d }
++    if r >= d { q += 1; r -= d }
++    (q, r)
++}
++
++/// The greatest common divisor, `0` only for `gcd(0, 0)`. No division: one shift, compare and
++/// subtraction per step.
++@overflow(wrap)
++pub fn std.u64.gcd(a: u64, b: u64) -> u64 {
++    if a == 0 { return b }
++    if b == 0 { return a }
++    let x = a >> a.trailing_zeros()
++    let y = b
++    while y != 0 {
++        y = y >> y.trailing_zeros()
++        let (lo, hi) = if x < y { (x, y) } else { (y, x) }
++        x = lo
++        y = hi - lo
++    }
++    x << (a | b).trailing_zeros()
++}
++
++/// `a * b` modulo `m`, exact for all operands. Costs a 128-by-64-bit division: for many products
++/// modulo one `m` as a power, use [[std.u64.pow_mod]].
++pub fn std.u64.mul_mod(a: u64, b: u64, m: u64) -> u64 requires m > 0 {
++    let p = std.u64.mul_wide(a, b)
++    let hi = if p.hi < m { p.hi } else { p.hi % m }
++    if hi == 0 { p.lo % m } else { div_rem_wide_nonzero_hi(hi, p.lo, m).1 }
++}
++
++/// `base` to the power `exp` modulo `m`, with `0^0 == 1` (so `0` when `m == 1`). One division sets
++/// up a reciprocal; every product after that takes multiplications only.
++pub fn std.u64.pow_mod(base: u64, exp: u64, m: u64) -> u64 requires m > 0 {
++    if m == 1 { return 0 }
++    // Residues are kept shifted so that the modulus has its top bit set.
++    let shift = m.leading_zeros()
++    let modulus = m << shift
++    let inverse = std.u64.reciprocal(modulus)
++    let square = (base % m) << shift
++    let out = 1u64 << shift
++    let left = exp
++    while left != 0 {
++        if left & 1 == 1 {
++            let p = std.u64.mul_wide(out >> shift, square)
++            out = std.u64.div_rem_by(p.hi, p.lo, modulus, inverse).1
++        }
++        left = left >> 1
++        if left != 0 {
++            let p = std.u64.mul_wide(square >> shift, square)
++            square = std.u64.div_rem_by(p.hi, p.lo, modulus, inverse).1
++        }
++    }
++    out >> shift
++}
++
+ /// One normalized 3-by-2 32-bit-digit quotient step for Knuth Algorithm D.
+ /// Requires `vn1 >= 2^31`, `vn0 < 2^32`, `u_lo < 2^32`, and `u_hi < vn1 * 2^32 + vn0`.
+ @inline
+diff --git a/std/bits_tests.blood b/std/bits_tests.blood
+index 145c19967..a39a18f98 100644
+--- a/std/bits_tests.blood
++++ b/std/bits_tests.blood
+@@ -852,3 +852,41 @@ test "u8 carrying_add and borrowing_sub match exact 16-bit arithmetic exhaustive
+         }
+     }
+ }
++
++priv fn big(x: u64) -> std.bigint.BigInt { std.bigint.BigInt.from_u64(x) }
++
++test "u64 gcd, mul_mod and pow_mod against BigInt" {
++    let words = [0u64, 1, 2, 3, 10, 63, 64, 0xffff_ffff, 0x1_0000_0000, 0x1_0000_0001, 0x7fff_ffff_ffff_ffff, 0x8000_0000_0000_0000, 0x8000_0000_0000_0001, std.u64.MAX - 58, std.u64.MAX]
++    for a in words {
++        for b in words {
++            assert big(std.u64.gcd(a, b)) == big(a).gcd(big(b))
++            for m in words {
++                if m == 0 { continue }
++                assert big(std.u64.mul_mod(a, b, m)) == big(a).mul(big(b)).rem(big(m))?
++                // The exponent `b` bit by bit, from the top.
++                let want = 1 % m
++                for i in 0..64 {
++                    want = std.u64.mul_mod(want, want, m)
++                    if (b >> (63 - i)) & 1 == 1 { want = std.u64.mul_mod(want, a, m) }
++                }
++                assert std.u64.pow_mod(a, b, m) == want
++            }
++        }
++    }
++    // Fermat: 2^64 - 59 is prime.
++    let p = std.u64.MAX - 58
++    assert std.u64.pow_mod(2, p - 1, p) == 1 && std.u64.pow_mod(0, 0, 7) == 1 && std.u64.pow_mod(5, 0, 1) == 0
++}
++
++test "division by a reciprocal word is exact at the edges" {
++    for d in [0x8000_0000_0000_0000u64, 0x8000_0000_0000_0001, 0xffff_ffff_0000_0000, std.u64.MAX - 1, std.u64.MAX] {
++        let inverse = std.u64.reciprocal(d)
++        for hi in [0u64, 1, d / 2, d - 2, d - 1] {
++            for lo in [0u64, 1, d - 1, d, std.u64.MAX] {
++                let (q, r) = std.u64.div_rem_by(hi, lo, d, inverse)
++                let (want_q, want_r) = std.u64.div_rem_wide(std.u64.Wide { hi, lo }, d)?
++                assert q == want_q && r == want_r
++            }
++        }
++    }
++}

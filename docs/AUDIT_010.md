@@ -44,7 +44,24 @@ optimizer and back end were **not** read.
 | Upstream: matrix products were a scalar triple loop | `blas.Fast`, `blas.FastPar` |
 | During development: modular remainder left a short dividend unreduced, so some reducible polynomials were called irreducible | Found by the independent oracle before any release; fixed |
 
+## Compiler patches 0006 to 0008
+
+Four agents wrote programs in Blood and recorded where the language got in the way. These patches fix the first causes.
+
+- **0006.** `for x in xs` took `xs` at its last use and so refused programs that still held a view of it; it now always borrows,
+  and `for x in move xs` takes. Literals in tuples, `catch` arms, paired loop variables and an array passed for `Vec<T>` wait for
+  the use that types them. Three existing test rows recorded the old refusals and now expect acceptance, with new refusals beside them.
+- **0007.** `BigInt.gcd`, `gcd_ext`, limb access and one-word updates; `std.u64.gcd`, `mul_mod`, `pow_mod`. `pkg/rational` no longer
+  passes through hexadecimal text to compute a gcd. Fuzzing found wrong results in about 0.05% of cases in a first version, from error
+  bounds that ignored alternating signs; the fix has a regression test.
+- **0008.** Hints on mixed integer widths suggested `.to_u32()` on the wide side, which silently drops bits. They now widen the narrow
+  side or name a checked conversion; 38 `to_*_checked` functions fail with `Overflow`. New lint `brace_name_literal`.
+
+Still refused: `r.1` on a tuple whose other item has no type yet, `let (a, b) = (0, 3)`, and `for p in all { if p < lo { lo = p } }`.
+
 ## Test failures that remain, and why
+
+The section below is from before patches 0006 to 0008; [validation](VALIDATION.md) has the current counts.
 
 The failing sets on the patched and the pristine tree were compared by name.
 

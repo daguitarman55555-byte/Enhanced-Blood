@@ -6,8 +6,10 @@ mkdir -p build
 blood check exact.main
 blood test packages/exact
 blood build exact.main -o "$PWD/build/exact"
-(cd upstream; blood test pkg/blas/blas_tests.blood pkg/blas/fast_tests.blood std/sync std/bigint_tests.blood pkg/rational)
+(cd upstream; blood test pkg/blas/blas_tests.blood pkg/blas/fast_tests.blood std/sync std/bigint_tests.blood pkg/rational \
+    std/bits_tests.blood std/num_checked_tests.blood compiler/own/loop_source_tests.blood compiler/check/untyped_lit_use_tests.blood)
 bash scripts/build-probe.sh upstream tests/bigint_probe.blood bigprobe "$PWD/build/bigint-probe"
+bash scripts/build-probe.sh upstream tests/number_theory_probe.blood numprobe "$PWD/build/number-theory-probe"
 
 # The suites only read the built programs, so they run side by side.
 exe="$PWD/build/exact"; logs="$(mktemp -d)"; trap 'rm -rf "$logs"' EXIT
@@ -18,6 +20,7 @@ for suite in differential algebra_differential json_contract audit_boundaries po
     start "$suite" python3 "tests/$suite.py" "$exe"
 done
 start bigint python3 tests/bigint_large_differential.py "$PWD/build/bigint-probe"
+start number_theory python3 tests/number_theory_differential.py "$PWD/build/number-theory-probe"
 start batch python3 tests/batch_cases.py "$exe" "$PWD/build/cases.json"
 start code_map python3 tests/code_map_contract.py
 start audit_resume python3 tests/audit_resume_contract.py

@@ -92,3 +92,19 @@ Times include process start.
 - One crossover to the number-theoretic transform at 1,200 limbs: 0.75-0.83x near 1,700 limbs.
 - Recursive decimal parsing from 3,000 digits: 0.75-0.88x at 200-400 limbs. From 8,000: 0.92x at 600.
 - AVX-512 tile for results under 12 rows or one tile width: 0.58x for `sgemm` at n = 16.
+
+## Greatest common divisor and rationals (patch 0007)
+
+Best of 25 (gcd) or 40 (rational) runs, old and new interleaved, on a busy machine: differences of a few percent are noise.
+
+| `gcd`, 64-bit limbs | `pkg/rational` before | `BigInt.gcd` |
+| --: | --: | --: |
+| 1 | 29 ns | 31 ns |
+| 8 | 838 ns | 745 ns |
+| 64 | 13.5 us | 9.1 us |
+| 256 | 156 us | 74.6 us |
+| 1,024 | 2.19 ms | 0.99 ms |
+| 8,192 | 132 ms | 39 ms |
+
+Adding a small rational to a two-limb one went from 64 to 32 ns and a 64-limb product from 31.0 to 21.8 us. One-limb gcd is about
+2 ns slower. `std.u64.pow_mod` with a 64-bit exponent takes about 280 ns, against 1,310 ns by repeated `mul_mod`.

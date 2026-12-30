@@ -38,6 +38,21 @@ blood build blood.drive.main --db /tmp/db1 -o ../build/s1
 sha256sum ../build/s1 ../build/s2 ../build/s3
 ```
 
+### With the compiler patches (2026-12-30)
+
+Patches 0001 to 0008, Clang 23.1.8. Stages 2 and 3 are byte-identical
+(`0d488708b4ee2f46d3d29f118a026604ed44e348e242e48cd085c44e21de3e3e`). Stage 1 differs because the released compiler built it.
+The stages took 99, 101 and 131 s at 8.6 GiB, on a machine busy with other builds, so these times are no comparison with the table.
+
+| Suite, run with stage 3 | Run | Failed | Cause |
+| --- | --: | --: | --- |
+| `std` | 5,601 | 2 | `CStr` timeouts, also on pristine upstream |
+| `pkg` | 14,075 | 1 | `quic.live ... MAX_STREAMS` is flaky: rerun, 1 of 6 failed patched and 2 of 6 pristine |
+| `compiler` | 19,106 (12 skipped) | 16 | 15 names; 10 pass once `BLOOD_NO_VERDICT_CACHE=1` is unset, the other 5 also fail on pristine upstream |
+
+`tests/number_theory_differential.py` compares the new `gcd`, `gcd_ext`, one-word and modular operations with Python: 10,952 results
+per seed, four seeds, all equal.
+
 Stage 3 then linted, checked and tested the tree; see [the audit](AUDIT_010.md) for the failures it shares with pristine upstream.
 
 ## WebAssembly
