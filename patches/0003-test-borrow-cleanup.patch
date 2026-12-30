@@ -1,0 +1,88 @@
+--- a/std/bigint_tests.blood
++++ b/std/bigint_tests.blood
+@@ -502,10 +502,8 @@
+         dec("1234567890123456789012345678901234567890")?,
+     ]
+     let checked: u64 = 0
+-    for i in 0..bases.len() {
+-        for j in 0..bases.len() {
+-            let a: std.bigint.BigInt = bases[i].clone()
+-            let b: std.bigint.BigInt = bases[j].clone()
++    for a in bases.view_of() {
++        for b in bases.view_of() {
+             assert div_holds(a, b)?
+             assert div_holds(a.neg(), b)?
+             assert div_holds(a, b.neg())?
+@@ -795,10 +793,8 @@
+         neg128,
+     ]
+     let checked: u64 = 0
+-    for i in 0..vals.len() {
+-        for j in 0..vals.len() {
+-            let a: std.bigint.BigInt = vals[i].clone()
+-            let b: std.bigint.BigInt = vals[j].clone()
++    for a in vals.view_of() {
++        for b in vals.view_of() {
+             assert a.bit_and(b) == b.bit_and(a)
+             assert a.bit_or(b) == b.bit_or(a)
+             assert a.bit_xor(b) == b.bit_xor(a)
+@@ -1245,7 +1241,7 @@
+     // 1. an == n == 3 exact add-back: b = [0xffff_ffff, 0, 1], a = [0, 0, 2] => qhat=2, true q=1.
+     let b3: std.bigint.BigInt = base32.mul(base32).add(max32)
+     let a3: std.bigint.BigInt = base32.mul(base32).mul(std.bigint.BigInt.from_u64(2u64))
+-    let (q3, r3) = a3.div_rem(b3.clone())?
++    let (q3, r3) = a3.div_rem(b3)?
+     assert q3 == one && r3 == a3.sub(b3)
+ 
+     // 2. an == n + 1 across leading-zero shifts sh in {0, 1, 15, 30} (30 is the max reachable shift
+@@ -1259,41 +1255,41 @@
+             for qv in [1u64, 2u64, 9u64, 10u64, 0x10000u64, 0x7fff_ffffu64, 0xffff_fffeu64] {
+                 let qb: std.bigint.BigInt = std.bigint.BigInt.from_u64(qv)
+                 let rem_in: std.bigint.BigInt = std.bigint.BigInt.from_u64(qv ^ 0x55aa_1234u64)
+-                let a: std.bigint.BigInt = qb.mul(b_hi.clone()).add(rem_in.clone())
+-                let (q, r) = a.div_rem(b_hi.clone())?
++                let a: std.bigint.BigInt = qb.mul(b_hi).add(rem_in)
++                let (q, r) = a.div_rem(b_hi)?
+                 assert q == qb && r == rem_in
+-                assert a.rem(b_hi.clone())? == rem_in
++                assert a.rem(b_hi)? == rem_in
+             }
+             // Add-back when sh == 0 and n >= 3 (a = 2 * b_hi - 1, an == n).
+             let a_eq: std.bigint.BigInt = b_hi.mul(std.bigint.BigInt.from_u64(2u64)).sub(one)
+-            let (qe, re) = a_eq.div_rem(b_hi.clone())?
++            let (qe, re) = a_eq.div_rem(b_hi)?
+             assert qe == one && re == b_hi.sub(one)
+         }
+     }
+ 
+     // 3. Max reachable shift (sh == 30, b = 2 * BASE^2) with maximum single-limb quotient BASE - 1 and zero remainder.
+     let b30: std.bigint.BigInt = std.bigint.BigInt.from_u64(2u64).mul(base32).mul(base32)
+-    let a30: std.bigint.BigInt = max32.mul(b30.clone())
++    let a30: std.bigint.BigInt = max32.mul(b30)
+     let (q30, r30) = a30.div_rem(b30)?
+     assert q30 == max32 && r30 == std.bigint.BigInt.zero()
+ 
+     // 4. Two-step estimator decrement (an == n + 1, sh == 0): b = [BASE-1, BASE-2, BASE/2], a = (BASE/2 - 1) * BASE^3.
+     let bd: std.bigint.BigInt = std.bigint.BigInt.from_u64(0x8000_0000u64).mul(base32).add(std.bigint.BigInt.from_u64(0xffff_fffeu64)).mul(base32).add(max32)
+     let ad: std.bigint.BigInt = std.bigint.BigInt.from_u64(0x7fff_ffffu64).mul(base32).mul(base32).mul(base32)
+-    let (qd, rd) = ad.div_rem(bd.clone())?
++    let (qd, rd) = ad.div_rem(bd)?
+     assert qd == std.bigint.BigInt.from_u64(0xffff_fffcu64) && qd.mul(bd).add(rd) == ad
+ 
+     // 5. Exact an == n + 1 add-back at sh == 0 (vn2 == 0, low limb == BASE - 1, a_lo == 0 => q0 = BASE - 1,
+     // true q = BASE - 2 after borrow add-back), plus a matching sh == 15 near-max quotient check.
+     let ba0: std.bigint.BigInt = std.bigint.BigInt.from_u64(0x8000_0000u64).mul(base32).mul(base32).add(max32)
+     let aa0: std.bigint.BigInt = std.bigint.BigInt.from_u64(0x7fff_ffffu64).mul(base32).add(std.bigint.BigInt.from_u64(0x8000_0000u64)).mul(base32).mul(base32)
+-    let (qa0, ra0) = aa0.div_rem(ba0.clone())?
++    let (qa0, ra0) = aa0.div_rem(ba0)?
+     assert qa0 == std.bigint.BigInt.from_u64(0xffff_fffeu64) && qa0.mul(ba0).add(ra0) == aa0
+ 
+     let ba15: std.bigint.BigInt = std.bigint.BigInt.from_u64(0x0001_0000u64).mul(base32).mul(base32).add(max32)
+     let aa15: std.bigint.BigInt = std.bigint.BigInt.from_u64(0x0000_ffffu64).mul(base32).add(std.bigint.BigInt.from_u64(0x4000_0000u64)).mul(base32).mul(base32)
+-    let (qa15, ra15) = aa15.div_rem(ba15.clone())?
+-    assert qa15.mul(ba15.clone()).add(ra15.clone()) == aa15 && ra15 < ba15
++    let (qa15, ra15) = aa15.div_rem(ba15)?
++    assert qa15.mul(ba15).add(ra15) == aa15 && ra15 < ba15
+ 
+     // 6. u64-paired carry/borrow corners (odd n = 5 and even n = 4) with qhat = 3:
+     // bc has pair 0 = 2^64 - 1 and pair 1 = 0x5555_5555_5555_5555 (3 * pair 1 = u64.MAX, p.hi = 0).

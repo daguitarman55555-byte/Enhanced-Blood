@@ -1,0 +1,213 @@
+namespace exact
+
+pub struct PolyDivision {
+    pub quotient: Vec<rational.Rational>,
+    pub remainder: Vec<rational.Rational>,
+}
+
+pub struct PolyGcd {
+    pub gcd: Vec<rational.Rational>,
+    pub bezout_a: Vec<rational.Rational>,
+    pub bezout_b: Vec<rational.Rational>,
+    pub cofactor_a: Vec<rational.Rational>,
+    pub cofactor_b: Vec<rational.Rational>,
+}
+
+priv fn trim_poly(mut p: Vec<rational.Rational>) {
+    while p.len() > 1u64 && p[p.len()-1u64].is_zero() {
+        let _last = p.pop() ?? rational.Rational.zero()
+    }
+}
+
+priv fn poly_zero(p: [rational.Rational]) -> bool {
+    for c in p { if !c.is_zero() { return false } }
+    true
+}
+
+priv fn poly_copy(p: [rational.Rational], limit: u64) -> Vec<rational.Rational> fails { EvalError } {
+    if p.len() == 0u64 || p.len() > limit { fail EvalError.Limit {} }
+    let out = Vec.with_capacity<rational.Rational>(p.len())
+    for c in p {
+        check_bound(c)?
+        out.push(c.clone())
+    }
+    trim_poly(mut out)
+    out
+}
+
+priv fn poly_equal(a: [rational.Rational], b: [rational.Rational]) -> bool {
+    let n = if a.len() > b.len() { a.len() } else { b.len() }
+    for i in 0u64..n {
+        if i >= a.len() {
+            if !b[i].is_zero() { return false }
+        } else if i >= b.len() {
+            if !a[i].is_zero() { return false }
+        } else if a[i] != b[i] { return false }
+    }
+    true
+}
+
+priv fn poly_mul(a: [rational.Rational], b: [rational.Rational]) -> Vec<rational.Rational> fails { EvalError } {
+    if a.len() == 0u64 || b.len() == 0u64 || a.len()+b.len() > 514u64 { fail EvalError.Limit {} }
+    let out = Vec.filled<rational.Rational>(a.len()+b.len()-1u64, rational.Rational.zero())
+    for i in 0u64..a.len() {
+        if a[i].is_zero() { continue }
+        for j in 0u64..b.len() {
+            if b[j].is_zero() { continue }
+            let term = bounded(move a[i].mul(b[j]))?
+            out[i+j] = bounded(move out[i+j].add(term))?
+        }
+    }
+    trim_poly(mut out)
+    out
+}
+
+priv fn poly_combine(a: [rational.Rational], b: [rational.Rational], subtract: bool) -> Vec<rational.Rational> fails { EvalError } {
+    let n = if a.len()>b.len() { a.len() } else { b.len() }
+    if n == 0u64 || n > 513u64 { fail EvalError.Limit {} }
+    let out = Vec.with_capacity<rational.Rational>(n)
+    for i in 0u64..n {
+        let x = if i<a.len() { a[i].clone() } else { rational.Rational.zero() }
+        let y = if i<b.len() { b[i].clone() } else { rational.Rational.zero() }
+        out.push(if subtract { bounded(move x.sub(y))? } else { bounded(move x.add(y))? })
+    }
+    trim_poly(mut out)
+    out
+}
+
+/// Division over Q[x]. Ascending coefficient order; zero is [0].
+pub fn polynomial_divide(a: [rational.Rational], b: [rational.Rational]) -> PolyDivision fails { EvalError, std.DivByZero } {
+    let r = poly_copy(a,257u64)?
+    let divisor = poly_copy(b,257u64)?
+    if poly_zero(divisor.view_of()) { fail std.DivByZero {} }
+    let qlen = if r.len()>=divisor.len() { r.len()-divisor.len()+1u64 } else { 1u64 }
+    let q = Vec.filled<rational.Rational>(qlen,rational.Rational.zero())
+    while r.len()>=divisor.len() && !poly_zero(r.view_of()) {
+        let shift = r.len()-divisor.len()
+        let factor = bounded(move r[r.len()-1u64].div(divisor[divisor.len()-1u64])?)?
+        q[shift] = factor.clone()
+        // Leading coefficient cancels exactly by construction. Update lower terms only.
+        for j in 0u64..(divisor.len()-1u64) {
+            if divisor[j].is_zero() { continue }
+            let term = bounded(move factor.mul(divisor[j]))?
+            r[shift+j] = bounded(move r[shift+j].sub(term))?
+        }
+        r[r.len()-1u64] = rational.Rational.zero()
+        trim_poly(mut r)
+    }
+    trim_poly(mut q)
+    PolyDivision { quotient: q, remainder: r }
+}
+
+/// Independent certificate check: A = BQ + R and degree R < degree B.
+pub fn verify_polynomial_division(a: [rational.Rational], b: [rational.Rational], q: [rational.Rational], r: [rational.Rational]) -> bool fails { EvalError } {
+    let aa=poly_copy(a,257u64)?
+    let bb=poly_copy(b,257u64)?
+    let qq=poly_copy(q,257u64)?
+    let rr=poly_copy(r,257u64)?
+    if poly_zero(bb.view_of()) || (!poly_zero(rr.view_of()) && rr.len()>=bb.len()) { return false }
+    let product=poly_mul(bb.view_of(),qq.view_of())?
+    let total=poly_combine(product.view_of(),rr.view_of(),false)?
+    poly_equal(aa.view_of(),total.view_of())
+}
+
+/// Extended Euclidean algorithm with monic gcd, Bézout and divisibility witnesses.
+pub fn polynomial_gcd(a: [rational.Rational], b: [rational.Rational]) -> PolyGcd fails { EvalError, std.DivByZero } {
+    let r0=poly_copy(a,257u64)?
+    let r1=poly_copy(b,257u64)?
+    let s0=Vec.filled<rational.Rational>(1u64,rational.Rational.one())
+    let s1=Vec.filled<rational.Rational>(1u64,rational.Rational.zero())
+    let t0=Vec.filled<rational.Rational>(1u64,rational.Rational.zero())
+    let t1=Vec.filled<rational.Rational>(1u64,rational.Rational.one())
+    while !poly_zero(r1.view_of()) {
+        let part=polynomial_divide(r0.view_of(),r1.view_of())?
+        let ps=poly_mul(part.quotient.view_of(),s1.view_of())?
+        let pt=poly_mul(part.quotient.view_of(),t1.view_of())?
+        let s2=poly_combine(s0.view_of(),ps.view_of(),true)?
+        let t2=poly_combine(t0.view_of(),pt.view_of(),true)?
+        r0=move r1
+        r1=move part.remainder
+        s0=move s1
+        s1=move s2
+        t0=move t1
+        t1=move t2
+    }
+    if poly_zero(r0.view_of()) {
+        let z=Vec.filled<rational.Rational>(1u64,rational.Rational.zero())
+        return PolyGcd { gcd:z.clone(),bezout_a:z.clone(),bezout_b:z.clone(),cofactor_a:z.clone(),cofactor_b:move z }
+    }
+    let leading=r0[r0.len()-1u64].clone()
+    for i in 0u64..r0.len() { r0[i]=bounded(move r0[i].div(leading)?)? }
+    for i in 0u64..s0.len() { s0[i]=bounded(move s0[i].div(leading)?)? }
+    for i in 0u64..t0.len() { t0[i]=bounded(move t0[i].div(leading)?)? }
+    let da=polynomial_divide(a,r0.view_of())?
+    let db=polynomial_divide(b,r0.view_of())?
+    PolyGcd { gcd:move r0,bezout_a:move s0,bezout_b:move t0,cofactor_a:move da.quotient,cofactor_b:move db.quotient }
+}
+
+/// Verifies monicity, both divisibility identities, and the Bézout identity.
+/// These imply that every common divisor divides gcd, without repeating Euclid.
+pub fn verify_polynomial_gcd(a: [rational.Rational], b: [rational.Rational], witness: PolyGcd) -> bool fails { EvalError } {
+    let aa=poly_copy(a,257u64)?
+    let bb=poly_copy(b,257u64)?
+    let d=poly_copy(witness.gcd.view_of(),257u64)?
+    let s=poly_copy(witness.bezout_a.view_of(),257u64)?
+    let t=poly_copy(witness.bezout_b.view_of(),257u64)?
+    let ca=poly_copy(witness.cofactor_a.view_of(),257u64)?
+    let cb=poly_copy(witness.cofactor_b.view_of(),257u64)?
+    if poly_zero(d.view_of()) { return poly_zero(aa.view_of()) && poly_zero(bb.view_of()) }
+    if !d[d.len()-1u64].is_one() { return false }
+    let pa=poly_mul(d.view_of(),ca.view_of())?
+    let pb=poly_mul(d.view_of(),cb.view_of())?
+    if !poly_equal(aa.view_of(),pa.view_of()) || !poly_equal(bb.view_of(),pb.view_of()) { return false }
+    let sa=poly_mul(s.view_of(),aa.view_of())?
+    let tb=poly_mul(t.view_of(),bb.view_of())?
+    let sum=poly_combine(sa.view_of(),tb.view_of(),false)?
+    poly_equal(sum.view_of(),d.view_of())
+}
+
+/// Canonical rational function over Q(x), plus the original domain restriction.
+/// The original denominator's zeros remain excluded even if a factor cancels.
+pub struct RationalFunction {
+    pub numerator: Vec<rational.Rational>,
+    pub denominator: Vec<rational.Rational>,
+    pub excluded_zeros: Vec<rational.Rational>,
+    pub cancellation: PolyGcd,
+}
+
+pub fn simplify_rational_function(a: [rational.Rational],b: [rational.Rational]) -> RationalFunction fails { EvalError,std.DivByZero } {
+    let original=poly_copy(b,257u64)?
+    if poly_zero(original.view_of()) { fail std.DivByZero {} }
+    let w=polynomial_gcd(a,original.view_of())?
+    let n=poly_copy(w.cofactor_a.view_of(),257u64)?
+    let d=poly_copy(w.cofactor_b.view_of(),257u64)?
+    let leading=d[d.len()-1u64].clone()
+    for i in 0u64..n.len() { n[i]=bounded(move n[i].div(leading)?)? }
+    for i in 0u64..d.len() { d[i]=bounded(move d[i].div(leading)?)? }
+    RationalFunction { numerator:move n,denominator:move d,excluded_zeros:move original,cancellation:move w }
+}
+
+/// Check cancellation, normalization, exact functional equality and retention of
+/// the domain restriction. Bézout/divisibility certificate proves coprimality.
+pub fn verify_rational_function(a: [rational.Rational],b: [rational.Rational],w: RationalFunction) -> bool fails { EvalError } {
+    let original=poly_copy(b,257u64)?
+    let aa=poly_copy(a,257u64)?
+    let n=poly_copy(w.numerator.view_of(),257u64)?
+    let d=poly_copy(w.denominator.view_of(),257u64)?
+    let exclusions=poly_copy(w.excluded_zeros.view_of(),257u64)?
+    if poly_zero(original.view_of()) || poly_zero(d.view_of()) || !d[d.len()-1u64].is_one() {
+        return false
+    }
+    if !poly_equal(original.view_of(),exclusions.view_of()) || !verify_polynomial_gcd(aa.view_of(),original.view_of(),w.cancellation)? {
+        return false
+    }
+    // The reduced pair must be exactly a common scalar rescaling of the certified cofactors.
+    let cn=poly_copy(w.cancellation.cofactor_a.view_of(),257u64)?
+    let cd=poly_copy(w.cancellation.cofactor_b.view_of(),257u64)?
+    if poly_zero(cd.view_of()) { return false }
+    let lead=cd[cd.len()-1u64]
+    let scalar=[lead.clone()]
+    let scaledn=poly_mul(n.view_of(),scalar)?
+    let scaledd=poly_mul(d.view_of(),scalar)?
+    poly_equal(scaledn.view_of(),cn.view_of()) && poly_equal(scaledd.view_of(),cd.view_of())
+}

@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 """Bounded, resumable compiler lint batches with explicit source-file coverage."""
 import argparse
+import collections
 import hashlib
 import json
 import os
@@ -17,6 +18,7 @@ p.add_argument("--batch-size",type=int,default=32)
 p.add_argument("--timeout",type=int,default=120)
 p.add_argument("--max-batches",type=int,default=0,help="0 = no cap; set for long scans")
 p.add_argument("--resume",action="store_true")
+p.add_argument("--compact",action="store_true",help="retain warning/error detail and aggregate advice by rule for portable checkpoints")
 a=p.parse_args()
 root=pathlib.Path(a.root).resolve()
 out=(root/a.out).resolve()
@@ -50,10 +52,10 @@ fingerprint=digest()
 ordered=sorted(files)
 batches=[ordered[i:i+a.batch_size] for i in range(0,len(ordered),a.batch_size)]
 report={"schema_version":1,"fingerprint":fingerprint,"scope":a.scope,"files":len(ordered),
-        "batch_size":a.batch_size,"batches":[]}
+        "batch_size":a.batch_size,"compact":a.compact,"batches":[]}
 if a.resume and out.exists():
     old=json.loads(out.read_text())
-    if old.get("fingerprint")!=fingerprint or old.get("batch_size")!=a.batch_size:
+    if old.get("fingerprint")!=fingerprint or old.get("batch_size")!=a.batch_size or old.get("compact",False)!=a.compact:
         p.error("audit inputs changed; restart without --resume")
     report=old
 def save():
@@ -65,8 +67,13 @@ def save():
     tmp.replace(out)
 done={b["index"]:b for b in report["batches"] if b.get("completed")}
 attempted=0
-for i,batch in enumerate(batches):
-    if i in done:continue
+# On resume, prioritize never-attempted work so an expensive failed batch
+# cannot starve the rest of the inventory. Retry failures after new batches.
+previous={b["index"] for b in report["batches"]}
+pending=[i for i in range(len(batches)) if i not in done]
+pending.sort(key=lambda i:(i in previous,i))
+for i in pending:
+    batch=batches[i]
     if a.max_batches and attempted>=a.max_batches:break
     attempted+=1
     item={"index":i,"files":batch,"completed":False}
@@ -76,6 +83,10 @@ for i,batch in enumerate(batches):
         data=json.loads(r.stdout)
         # A warning exit is still a completed analysis with actionable findings.
         if r.returncode in (0,1) and isinstance(data,dict) and "findings" in data:
+            if a.compact:
+                findings=data["findings"]
+                data["advice_by_rule"]=dict(collections.Counter(f.get("rule","unknown") for f in findings if f.get("severity")=="advice"))
+                data["findings"]=[f for f in findings if f.get("severity")!="advice"]
             item["result"]=data;item["completed"]=True
         else:item["error"]=str(data)[:2000]
     except (subprocess.TimeoutExpired,OSError,ValueError) as err:

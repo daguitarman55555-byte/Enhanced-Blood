@@ -2,19 +2,19 @@
 
 Experimental extension of the Blood language for rigorous scientific computing and AI-assisted programming. The complete upstream source is pinned as a Git submodule; enhancements are maintained as reviewable patches until their test and release gates pass.
 
-## Current scope (0.0.3, development)
+## Current scope (0.0.4, development)
 
 - Blood 0.0.26 baseline, upstream commit `5e39bf1df33b6f948a10ad29dc8060682bf0233d`.
 - Native Blood exact rational expression evaluator; uses upstream `rational` and `std.bigint` rather than floating point.
 - Measured signed power-of-two BigInt exponentiation optimization (8.78–481.22x on three targeted workloads; non-dyadic controls within 3.5%).
-- Exact polynomial calculus, rational rectangular linear systems, and independently checkable certificates.
+- Exact polynomial calculus, division and extended GCD; domain-preserving rational function simplification; exact rational and radical quadratic roots; rectangular linear systems and independently checkable certificates.
 - AI-friendly JSON result protocol, batched compiler inspection, and a compiler-resolved code map with an offline interactive viewer.
 - Allocation-free rational size checks and sparse linear-algebra fast paths.
 - Native tests and an independent deterministic Python Fraction oracle.
 
 This is not a finished compiler or general-purpose mathematical solver. The supported arithmetic subset is evaluated exactly; other forms must not be presented as proven answers. See [roadmap](docs/ROADMAP.md), [validation](docs/VALIDATION.md), [benchmarks](docs/BENCHMARKS.md), and [certificate protocol](docs/EXACT_API.md).
 
-See [v0.0.3 audit and benchmarks](docs/AUDIT_003.md) for the latest audit.
+See [v0.0.4 audit](docs/AUDIT_004.md) for the latest audit and [v0.0.3 benchmarks](docs/AUDIT_003.md) for measured optimization evidence.
 
 ## Getting started
 
@@ -98,3 +98,14 @@ python3 scripts/audit-source.py
 ~~~
 
 See the audit document for full upstream batch options and execution limits.
+
+
+### Certified exact algebra (v0.0.4)
+
+~~~sh
+./build/exact --json poly-gcd 3 -1 0 1 -1 1
+./build/exact --json rational-simplify 3 -1 0 1 -1 1
+./build/exact --json quadratic 1 0 -2
+~~~
+
+The first command emits Bézout and divisibility witnesses; the second simplifies while preserving excluded denominator roots; the third represents both exact roots of x²-2. These commands extend the existing rational expression grammar rather than changing it.

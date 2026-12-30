@@ -1,0 +1,96 @@
+namespace exact
+
+/// Represents the complete complex solution set of a rational polynomial of degree <= 2.
+/// Pair means center +/- sqrt(radicand), with principal complex square root.
+pub enum QuadraticSolution {
+    All {},
+    None {},
+    Linear { root: rational.Rational },
+    Pair {
+        center: rational.Rational,
+        radicand: rational.Rational,
+        rational_roots: Vec<rational.Rational>,
+    },
+}
+
+/// Exact integer floor square root (Newton iteration); input size bounded by rational limits.
+priv fn integer_sqrt(n: std.bigint.BigInt) -> std.bigint.BigInt fails { EvalError, std.DivByZero } {
+    if n.is_neg() || n.bit_len()>8192u64 { fail EvalError.Limit {} }
+    if n.is_zero() { return std.bigint.BigInt.zero() }
+    let g=std.bigint.BigInt.one().shl((n.bit_len()+1u64)/2u64)
+    while true {
+        let next=g.add(n.div(g)?).shr(1u64)
+        if next>=g { return g }
+        g=move next
+    }
+    g
+}
+
+priv fn rational_sqrt(x: rational.Rational) -> Vec<rational.Rational> fails { EvalError, std.DivByZero } {
+    let out=Vec.with_capacity<rational.Rational>(1u64)
+    if x.is_neg() { return out }
+    let num=x.num()
+    let den=x.den()
+    let rn=integer_sqrt(num)?
+    let rd=integer_sqrt(den)?
+    if rn.mul(rn)==num && rd.mul(rd)==den {
+        out.push(bounded(move rational.Rational.from_bigint_ratio(rn,rd)?)?)
+    }
+    out
+}
+
+pub fn solve_quadratic(a: rational.Rational,b: rational.Rational,c: rational.Rational) -> QuadraticSolution fails { EvalError, std.DivByZero } {
+    check_bound(a)?
+    check_bound(b)?
+    check_bound(c)?
+    if a.is_zero() {
+        if b.is_zero() {
+            return if c.is_zero() { QuadraticSolution.All {} } else { QuadraticSolution.None {} }
+        }
+        return QuadraticSolution.Linear { root:bounded(move c.neg().div(b)?)? }
+    }
+    // Complete the square without constructing 4*a*a or b*b when cancellation is possible.
+    let center=bounded(move bounded(move b.neg().div(a)?)?.div_i64(2)?)?
+    let c_over_a=bounded(move c.div(a)?)?
+    let radicand=bounded(move bounded(move center.mul(center))?.sub(c_over_a))?
+    let roots=Vec.with_capacity<rational.Rational>(2u64)
+    let sq=rational_sqrt(radicand)?
+    if sq.len()==1u64 {
+        roots.push(bounded(move center.sub(sq[0]))?)
+        if !sq[0].is_zero() { roots.push(bounded(move center.add(sq[0]))?) }
+    }
+    QuadraticSolution.Pair { center:move center,radicand:move radicand,rational_roots:move roots }
+}
+
+/// Checks the coefficient identity a*((x-center)^2-radicand) = a*x^2+b*x+c
+/// and, if rational roots are supplied, verifies their distinctness and completeness.
+pub fn verify_quadratic(a: rational.Rational,b: rational.Rational,c: rational.Rational,witness: QuadraticSolution) -> bool fails { EvalError } {
+    check_bound(a)?
+    check_bound(b)?
+    check_bound(c)?
+    match witness {
+        .All {} => a.is_zero() && b.is_zero() && c.is_zero(),
+        .None {} => a.is_zero() && b.is_zero() && !c.is_zero(),
+        .Linear { root } => {
+            check_bound(root)?
+            a.is_zero() && !b.is_zero() && bounded(move bounded(move b.mul(root))?.add(c))?.is_zero()
+        },
+        .Pair { center,radicand,rational_roots } => {
+            check_bound(center)?
+            check_bound(radicand)?
+            if a.is_zero() { return false }
+            let cb=bounded(move bounded(move a.mul(center))?.mul_i64(-2))?
+            let cc=bounded(move a.mul(bounded(move bounded(move center.mul(center))?.sub(radicand))?))?
+            if cb!=b || cc!=c { return false }
+            if rational_roots.len()==0u64 { return true }
+            if rational_roots.len()==1u64 { return radicand.is_zero() && rational_roots[0]==center }
+            if rational_roots.len()!=2u64 || rational_roots[0]==rational_roots[1] || radicand.is_neg() { return false }
+            for root in rational_roots {
+                check_bound(root)?
+                let diff=bounded(move root.sub(center))?
+                if bounded(move diff.mul(diff))?!=radicand { return false }
+            }
+            true
+        },
+    }
+}

@@ -1,0 +1,46 @@
+namespace exact
+
+test "polynomial quotient remainder and Bezout certificates" {
+    let a = [rational.Rational.from_i64(-1),rational.Rational.zero(),rational.Rational.one()]
+    let b = [rational.Rational.from_i64(-1),rational.Rational.one()]
+    let result = polynomial_divide(a,b)?
+    assert result.quotient.len()==2u64
+    assert result.quotient[0].is_one() && result.quotient[1].is_one()
+    assert verify_polynomial_division(a,b,result.quotient.view_of(),result.remainder.view_of())?
+    let w=polynomial_gcd(a,b)?
+    assert w.gcd.len()==2u64 && w.gcd[0]==rational.Rational.from_i64(-1) && w.gcd[1].is_one()
+    assert verify_polynomial_gcd(a,b,w)?
+}
+
+test "polynomial certificate checker rejects forged quotient and gcd" {
+    let a=[rational.Rational.one(),rational.Rational.zero(),rational.Rational.one()]
+    let b=[rational.Rational.one(),rational.Rational.one()]
+    let z=[rational.Rational.zero()]
+    assert !verify_polynomial_division(a,b,z,z)?
+    let w=polynomial_gcd(a,b)?
+    assert w.gcd.len()==1u64 && w.gcd[0].is_one()
+    assert verify_polynomial_gcd(a,b,w)?
+}
+
+test "polynomial zero and constant cases" {
+    let z=[rational.Rational.zero(),rational.Rational.zero()]
+    let c=[rational.Rational.from_i64(7)]
+    let w=polynomial_gcd(z,z)?
+    assert verify_polynomial_gcd(z,z,w)?
+    let v=polynomial_gcd(z,c)?
+    assert v.gcd[0].is_one() && verify_polynomial_gcd(z,c,v)?
+    let q=polynomial_divide(z,c)?
+    assert verify_polynomial_division(z,c,q.quotient.view_of(),q.remainder.view_of())?
+}
+
+test "rational function cancellation preserves removable domain exclusions" {
+    let a=[rational.Rational.from_i64(-1),rational.Rational.zero(),rational.Rational.one()]
+    let b=[rational.Rational.from_i64(-1),rational.Rational.one()]
+    let answer=simplify_rational_function(a,b)?
+    assert verify_rational_function(a,b,answer)?
+    assert answer.numerator.len()==2u64 && answer.numerator[0].is_one() && answer.numerator[1].is_one()
+    assert answer.denominator.len()==1u64 && answer.denominator[0].is_one()
+    assert answer.excluded_zeros.len()==2u64
+    let forged=RationalFunction { numerator:answer.numerator.clone(),denominator:answer.denominator.clone(),excluded_zeros:answer.denominator.clone(),cancellation:answer.cancellation }
+    assert !verify_rational_function(a,b,forged)?
+}

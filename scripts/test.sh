@@ -10,4 +10,7 @@ python3 tests/differential.py "$PWD/build/exact"
 python3 tests/algebra_differential.py "$PWD/build/exact"
 python3 tests/json_contract.py "$PWD/build/exact"
 python3 tests/audit_boundaries.py "$PWD/build/exact"
+python3 tests/poly_certificates.py "$PWD/build/exact"
+python3 tests/quadratic_certificates.py "$PWD/build/exact"
 python3 tests/code_map_contract.py
+python3 tests/audit_resume_contract.py

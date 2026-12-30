@@ -1,0 +1,39 @@
+namespace exact
+
+test "quadratic rational roots radical roots and degenerate systems" {
+    let one=rational.Rational.one()
+    let zero=rational.Rational.zero()
+    let n2=rational.Rational.from_i64(-2)
+    let w=solve_quadratic(one,zero,n2)?
+    assert verify_quadratic(one,zero,n2,w)?
+    match w {
+        .Pair { center,radicand,rational_roots } => {
+            assert center.is_zero() && radicand==rational.Rational.from_i64(2) && rational_roots.len()==0u64
+        },
+        _ => { assert false },
+    }
+    let n4=rational.Rational.from_i64(-4)
+    let v=solve_quadratic(one,zero,n4)?
+    assert verify_quadratic(one,zero,n4,v)?
+    match v {
+        .Pair { rational_roots,.. } => {
+            assert rational_roots.len()==2u64 && rational_roots[0]==n2 && rational_roots[1]==n2.neg()
+        },
+        _ => { assert false },
+    }
+    let l=solve_quadratic(zero,one,n2)?
+    assert verify_quadratic(zero,one,n2,l)?
+    assert !verify_quadratic(one,zero,n2,l)?
+    let all=solve_quadratic(zero,zero,zero)?
+    assert verify_quadratic(zero,zero,zero,all)?
+    let none=solve_quadratic(zero,zero,one)?
+    assert verify_quadratic(zero,zero,one,none)?
+}
+
+test "quadratic certificate rejects forged center and radicand" {
+    let one=rational.Rational.one()
+    let zero=rational.Rational.zero()
+    let roots=Vec.with_capacity<rational.Rational>(2u64)
+    let forged=QuadraticSolution.Pair { center:one.clone(),radicand:one.clone(),rational_roots:move roots }
+    assert !verify_quadratic(one,zero,one,forged)?
+}

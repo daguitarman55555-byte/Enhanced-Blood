@@ -76,6 +76,71 @@ priv fn dispatch(args: [str], json: bool) -> str fails { EvalError, std.Malforme
             let formatted = format_values(result.view_of(), json)
             return if json { "{\"status\":\"EXACT\",\"kind\":\"polynomial\",\"coefficients\":${formatted}}" } else { "EXACT COEFFS ${formatted}" }
         }
+        if cmd == "quadratic" {
+            if args.len()!=4u64 { return status("INVALID","expected a b c",json) }
+            let a=evaluate(args[1])?
+            let b=evaluate(args[2])?
+            let c=evaluate(args[3])?
+            let result=solve_quadratic(a,b,c)?
+            if !verify_quadratic(a,b,c,result)? { return status("INTERNAL_ERROR","certificate verification failed",json) }
+            match result {
+                .All {} => { return if json { "{\"status\":\"EXACT\",\"kind\":\"quadratic\",\"solution\":\"ALL_COMPLEX\"}" } else { "EXACT all complex numbers" } },
+                .None {} => { return if json { "{\"status\":\"PROVEN_UNSAT\",\"kind\":\"quadratic\",\"solution\":\"NONE\"}" } else { "PROVEN_UNSAT no roots" } },
+                .Linear { root } => {
+                    let v=root.to_str()
+                    return if json { "{\"status\":\"EXACT\",\"kind\":\"quadratic\",\"solution\":\"LINEAR\",\"roots\":[\"${v}\"]}" } else { "EXACT root=${v}" }
+                },
+                .Pair { center,radicand,rational_roots } => {
+                    let kind=if rational_roots.len()>0u64 { "RATIONAL" } else if radicand.is_neg() { "COMPLEX_RADICAL" } else { "REAL_RADICAL" }
+                    let x=center.to_str()
+                    let d=radicand.to_str()
+                    let roots=format_values(rational_roots.view_of(),json)
+                    return if json { "{\"status\":\"EXACT\",\"kind\":\"quadratic\",\"solution\":\"${kind}\",\"center\":\"${x}\",\"radicand\":\"${d}\",\"rational_roots\":${roots}}" } else { "EXACT ${kind} center=${x} radicand=${d} rational_roots=${roots}" }
+                },
+            }
+        }
+        if cmd == "poly-div" || cmd == "poly-gcd" || cmd == "rational-simplify" {
+            let count = small_nat(args[1])?
+            if count == 0u64 || count > 257u64 || 2u64+count >= args.len() || args.len()-2u64-count > 257u64 {
+                return status("INVALID", "coefficient counts", json)
+            }
+            let av = parse_values(args[0u64..2u64+count], 2u64, 257u64)?
+            let bv = parse_values(args, 2u64+count, 257u64)?
+            if cmd == "poly-div" {
+                let part = polynomial_divide(av.view_of(),bv.view_of())?
+                if !verify_polynomial_division(av.view_of(),bv.view_of(),part.quotient.view_of(),part.remainder.view_of())? {
+                    return status("INTERNAL_ERROR","certificate verification failed",json)
+                }
+                let q = format_values(part.quotient.view_of(),json)
+                let r = format_values(part.remainder.view_of(),json)
+                return if json { "{\"status\":\"EXACT\",\"kind\":\"poly_division\",\"quotient\":${q},\"remainder\":${r}}" } else { "EXACT quotient=${q} remainder=${r}" }
+            }
+            if cmd == "rational-simplify" {
+                let w=simplify_rational_function(av.view_of(),bv.view_of())?
+                if !verify_rational_function(av.view_of(),bv.view_of(),w)? {
+                    return status("INTERNAL_ERROR","certificate verification failed",json)
+                }
+                let n=format_values(w.numerator.view_of(),json)
+                let d=format_values(w.denominator.view_of(),json)
+                let e=format_values(w.excluded_zeros.view_of(),json)
+                let g=format_values(w.cancellation.gcd.view_of(),json)
+                let sa=format_values(w.cancellation.bezout_a.view_of(),json)
+                let sb=format_values(w.cancellation.bezout_b.view_of(),json)
+                let ca=format_values(w.cancellation.cofactor_a.view_of(),json)
+                let cb=format_values(w.cancellation.cofactor_b.view_of(),json)
+                return if json { "{\"status\":\"EXACT\",\"kind\":\"rational_function\",\"numerator\":${n},\"denominator\":${d},\"excluded_zeros\":${e},\"gcd\":${g},\"bezout_a\":${sa},\"bezout_b\":${sb},\"cofactor_a\":${ca},\"cofactor_b\":${cb}}" } else { "EXACT numerator=${n} denominator=${d} excluded_zeros=${e} gcd=${g}" }
+            }
+            let w = polynomial_gcd(av.view_of(),bv.view_of())?
+            if !verify_polynomial_gcd(av.view_of(),bv.view_of(),w)? {
+                return status("INTERNAL_ERROR","certificate verification failed",json)
+            }
+            let d=format_values(w.gcd.view_of(),json)
+            let sa=format_values(w.bezout_a.view_of(),json)
+            let sb=format_values(w.bezout_b.view_of(),json)
+            let ca=format_values(w.cofactor_a.view_of(),json)
+            let cb=format_values(w.cofactor_b.view_of(),json)
+            return if json { "{\"status\":\"EXACT\",\"kind\":\"poly_gcd\",\"gcd\":${d},\"bezout_a\":${sa},\"bezout_b\":${sb},\"cofactor_a\":${ca},\"cofactor_b\":${cb}}" } else { "EXACT gcd=${d} bezout_a=${sa} bezout_b=${sb} cofactor_a=${ca} cofactor_b=${cb}" }
+        }
         if cmd == "linear" {
             let rows = small_nat(args[1])?
             let cols = small_nat(args[2])?
@@ -105,7 +170,7 @@ priv fn dispatch(args: [str], json: bool) -> str fails { EvalError, std.Malforme
         }
     }
     if json { return status("INVALID", "usage", true) }
-    "USAGE exact 'expression' | poly-diff order c0 c1 ... | poly-integrate order c0 c1 ... | poly-at x c0 c1 ... | linear rows cols augmented-row-major"
+    "USAGE exact 'expression' | poly-diff order c0 c1 ... | poly-integrate order c0 c1 ... | poly-at x c0 c1 ... | poly-div countA a0 ... b0 ... | poly-gcd countA a0 ... b0 ... | rational-simplify countA a0 ... b0 ... | quadratic a b c | linear rows cols augmented-row-major"
 }
 
 pub fn main() needs { std.sys.Stdio, std.sys.Env } fails { std.sys.IoError } {

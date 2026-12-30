@@ -38,7 +38,17 @@ Release criteria: documented supported semantics, independent differential and p
 - [x] Measured isolated runtime optimization, exact parity and non-dyadic controls.
 - [x] Bounded exact rational arithmetic, arbitrary supported polynomial-order calculus, and certified rectangular linear systems.
 - [x] JSON exact results, native compiler diagnostics inspection and reproducible test/benchmark commands.
-- [ ] Self-hosted compiler rebuild and compiler-stage verification: environment has killed two builds (including one worker).
+- [ ] Self-hosted compiler rebuild and compiler-stage verification: environment has killed three builds (including one worker and explicit opt=0, lto=off).
 - [ ] General symbolic algebra, algebraic numbers, automated calculus, and performance changes to the compiler's own frontend/backend remain later work.
 
 This is a scoped engineering milestone, not a claim of completion or a measured percentage of all possible language/solver functionality.
+
+
+## v0.0.4 continuation
+
+- [x] All 673 selected standard-library source files linted in bounded batches; compact evidence retained in docs/audits.
+- [x] Removed all previously identified BigInt test-copy findings and reran native arithmetic tests.
+- [x] Exact Euclidean polynomial division, extended GCD, rational-function cancellation with original domain restrictions, and quadratic root-set certification.
+- [ ] Complete compiler/package audits and triage; compiler source lint requires smaller scopes/longer runs.
+- [ ] Self-hosting with stage-two verifier still blocked by process termination.
+- [ ] General algebraic numbers, multivariate symbolic solver, calculus beyond current supported classes, and compiler frontend/backend performance release gates.

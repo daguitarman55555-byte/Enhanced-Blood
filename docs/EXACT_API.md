@@ -41,3 +41,30 @@ python3 scripts/ai-inspect.py --entry exact.main --path packages/exact
 ~~~
 
 Outputs the original compiler's machine-readable check, lint, module metadata and per-file symbol outlines. The wrapper never invokes shell commands or executes the compiled target; errors and unavailable fields are explicit. Use native Blood diagnostics to inform edits, and run exact solver JSON and differential tests to test mathematical correctness. This is initial tooling, not a trained AI model or proof of superior AI code-generation ability.
+
+## Exact polynomial division, GCD and rational-function simplification (v0.0.4)
+
+Supply ascending coefficient arrays separated by the first array's length:
+
+~~~sh
+./build/exact --json poly-div 3 -1 0 1 -1 1
+./build/exact --json poly-gcd 3 -1 0 1 -1 1
+./build/exact --json rational-simplify 3 -1 0 1 -1 1
+~~~
+
+Division produces quotient and remainder with A=BQ+R and deg(R)<deg(B), or UNDEFINED for a zero divisor. Zero is canonicalized as [0]; maximum input 257 coefficients each. The verifier independently reconstructs BQ+R. GCD yields a monic polynomial D (zero for two zero polynomials), cofactors A/D and B/D, and Bézout polynomials S,T satisfying SA+TB=D. The verifier checks both divisibility identities and the Bézout identity, which proves greatest-common-divisor completeness over Q[x].
+
+Rational simplification returns reduced numerator and monic denominator, with the same GCD certificate and **excluded_zeros** (the original denominator, as a polynomial). The domain is all complex or real x for which that original denominator is nonzero, even when cancellation removes a factor. The verifier checks the original domain restriction as well as the certified rescaling of coprime cofactors. For (x²-1)/(x-1), numerator [1,1], denominator [1], excluded_zeros [-1,1], i.e. x+1 with x != 1.
+
+## Exact quadratic roots
+
+~~~sh
+./build/exact --json quadratic 1 0 -2
+# REAL_RADICAL, center "0", radicand "2"
+./build/exact --json quadratic 1 0 1
+# COMPLEX_RADICAL, center "0", radicand "-1"
+./build/exact --json quadratic 1 -5 6
+# RATIONAL, rational_roots ["2","3"]
+~~~
+
+The solution set over C is center ± sqrt(radicand), with principal complex square root; repeated zero radicand represents one root. Perfect rational squares are detected by exact integer Newton square root and simplified to rational roots. The verifier checks the completed-square coefficient identity a*((x-center)^2-radicand)=a*x^2+b*x+c, and rational root completeness when supplied. Degenerate a=0 handles linear, identity (ALL_COMPLEX) and inconsistent constant (PROVEN_UNSAT). All arithmetic uses exact rationals, bounded by the same 8192-bit budget; general algebraic numbers, arbitrary symbolic functions and higher-degree roots are not yet implemented.
