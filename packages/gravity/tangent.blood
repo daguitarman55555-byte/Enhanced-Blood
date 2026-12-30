@@ -1,0 +1,82 @@
+namespace gravity
+
+// Exact directional derivative of the Newtonian force law.
+// Caller supplies noncoincident bodies and matching perturbation arrays.
+pub fn newtonian_tangent(b: [Body], dr: [math.DVec3], out: Vec<math.DVec3>) -> Vec<math.DVec3> {
+    let n = b.len()
+    for i in 0u64..n {
+        out[i] = math.DVec3.ZERO
+    }
+    for i in 0u64..n {
+        for j in (i+1u64)..n {
+            let d = b[i].r.sub(b[j].r)
+            let w = dr[i].sub(dr[j])
+            let r2 = d.length_sq()
+            let inv = 1.0/std.f64.sqrt(r2)
+            let g = w.sub(d.scale(3.0*d.dot(w)/r2)).scale(inv/r2)
+            out[i] = out[i].sub(g.scale(b[j].mu))
+            out[j] = out[j].add(g.scale(b[i].mu))
+        }
+    }
+    out
+}
+
+// Directional derivative of EIH, reusing Newtonian acceleration,
+// potential and inverse distance caches from the primal evaluation.
+pub struct TangentWorkspace {
+    pub da: Vec<math.DVec3>,
+    pub du: Vec<f64>,
+    pub out: Vec<math.DVec3>,
+}
+
+pub fn tangent_workspace(n: u64) -> TangentWorkspace {
+    TangentWorkspace { da: Vec.filled<math.DVec3>(n,math.DVec3.ZERO), du: Vec.filled<f64>(n,0.0), out: Vec.filled<math.DVec3>(n,math.DVec3.ZERO) }
+}
+
+pub fn eih_tangent_cached(b: [Body], dr: [math.DVec3], dv: [math.DVec3], w: ForceWorkspace, t: TangentWorkspace) -> (ForceWorkspace,TangentWorkspace) {
+    let n = w.n
+    for i in 0u64..n {
+        t.da[i] = math.DVec3.ZERO
+        t.du[i] = 0.0
+    }
+    for i in 0u64..n {
+        for j in (i+1u64)..n {
+            let d = b[i].r.sub(b[j].r)
+            let dd = dr[i].sub(dr[j])
+            let x = w.inv[i*n+j]
+            let dx = -d.dot(dd)*x*x*x
+            let dg = dd.scale(x*x*x).add(d.scale(3.0*x*x*dx))
+            t.da[i] = t.da[i].sub(dg.scale(b[j].mu))
+            t.da[j] = t.da[j].add(dg.scale(b[i].mu))
+            t.du[i] += b[j].mu*dx
+            t.du[j] += b[i].mu*dx
+        }
+    }
+    for i in 0u64..n {
+        let result = t.da[i]
+        let vi = b[i].v
+        for j in 0u64..n {
+            if i == j { continue }
+            let d = b[i].r.sub(b[j].r)
+            let dd = dr[i].sub(dr[j])
+            let vj = b[j].v
+            let x = w.inv[i*n+j]
+            let dx = -d.dot(dd)*x*x*x
+            let radial = d.dot(vj)*x
+            let drad = (dd.dot(vj)+d.dot(dv[j]))*x+d.dot(vj)*dx
+            let s = -4.0*w.u[i]-w.u[j]+vi.length_sq()+2.0*vj.length_sq()-4.0*vi.dot(vj)-1.5*radial*radial-0.5*d.dot(w.a[j])
+            let ds = -4.0*t.du[i]-t.du[j]+2.0*vi.dot(dv[i])+4.0*vj.dot(dv[j])-4.0*(dv[i].dot(vj)+vi.dot(dv[j]))-3.0*radial*drad-0.5*(dd.dot(w.a[j])+d.dot(t.da[j]))
+            let f = b[j].mu*x*x*x/(C*C)
+            let df = 3.0*b[j].mu*x*x*dx/(C*C)
+            let z = vi.scale(4.0).sub(vj.scale(3.0))
+            let dz = dv[i].scale(4.0).sub(dv[j].scale(3.0))
+            let g = d.dot(z)
+            let dg = dd.dot(z)+d.dot(dz)
+            result = result.sub(dd.scale(f*s)).sub(d.scale(df*s+f*ds))
+            result = result.add(dv[i].sub(dv[j]).scale(f*g)).add(vi.sub(vj).scale(df*g+f*dg))
+            result = result.add(t.da[j].scale(3.5*b[j].mu*x/(C*C))).add(w.a[j].scale(3.5*b[j].mu*dx/(C*C)))
+        }
+        t.out[i] = result
+    }
+    (move w,move t)
+}
