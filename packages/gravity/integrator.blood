@@ -1,0 +1,36 @@
+namespace gravity
+
+// Synchronous RK4 stages; every body sees the same stage time.
+pub fn rhs(b: [Body]) -> Vec<math.DVec3> {
+    let u = potentials(b)
+    let an = Vec.with_capacity<math.DVec3>(b.len())
+    for i in 0u64..b.len() { an.push(acceleration(b,i)) }
+    let out = Vec.with_capacity<math.DVec3>(b.len())
+    for i in 0u64..b.len() { out.push(eih_acceleration(b,u.view_of(),an.view_of(),i)) }
+    out
+}
+
+priv fn stage(b: [Body], v: [Body], a: [math.DVec3], h: f64) -> Vec<Body> {
+    let out = Vec.with_capacity<Body>(b.len())
+    for i in 0u64..b.len() {
+        out.push(Body { mu: b[i].mu, r: b[i].r.add(v[i].v.scale(h)), v: b[i].v.add(a[i].scale(h)) })
+    }
+    out
+}
+
+pub fn coupled_step(b: [Body], h: f64) -> Vec<Body> {
+    let a1 = rhs(b)
+    let s2 = stage(b,b,a1.view_of(),h*0.5)
+    let a2 = rhs(s2.view_of())
+    let s3 = stage(b,s2.view_of(),a2.view_of(),h*0.5)
+    let a3 = rhs(s3.view_of())
+    let s4 = stage(b,s3.view_of(),a3.view_of(),h)
+    let a4 = rhs(s4.view_of())
+    let out = Vec.with_capacity<Body>(b.len())
+    for i in 0u64..b.len() {
+        let dr = b[i].v.add(s2[i].v.add(s3[i].v).scale(2.0)).add(s4[i].v).scale(h/6.0)
+        let dv = a1[i].add(a2[i].add(a3[i]).scale(2.0)).add(a4[i]).scale(h/6.0)
+        out.push(Body { mu: b[i].mu, r: b[i].r.add(dr), v: b[i].v.add(dv) })
+    }
+    out
+}
