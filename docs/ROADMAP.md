@@ -78,3 +78,12 @@ This is a scoped engineering milestone, not a claim of completion or a measured 
 - [ ] Benchmark rational integration against equivalent exact workloads.
 - [ ] Full compiler-wide semantic audit, hotspot profiling and self-host/stage-two gates.
 - [ ] General symbolic integration, multivariate algebra and higher-degree complex root isolation.
+
+## v0.0.8 continuation
+
+- [x] Native exact root multiplicities, verified square-free factor reconstruction and interval width refinement.
+- [x] Both baseline and rebuilt patched-store test gates passed via CI.
+- [x] First full stage-one self-host compiler executable successfully built in CI.
+- [ ] Stage-one test gate with compiler-specific rebuilt store; stage-two build and verification. A corrected run is underway.
+- [ ] Compiler-wide audit resumed on separate bounded CI branch; await checkpoint.
+- [ ] Full performance validation, multivariate/special-function math and complex root isolation.

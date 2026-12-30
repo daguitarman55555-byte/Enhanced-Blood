@@ -109,3 +109,13 @@ The supported input grammar is the same univariate rational grammar as symbolic.
 For reduced monic D, V=gcd(D,D'), D=V*S and S is square-free. The native verifier checks the exact cross-multiplied derivative identity N*V=P'*V^2*S+(U'*V-U*V')*S+W*V^2 and residue identity W=(C*S') mod S, proper degrees, monicity, P(0)=0, squarefreeness, and preservation of original exclusions. The modular linear Hermite solve also verifies its linear-system certificate. The independent Fraction oracle compares all 125 reference certificates and checks derivative and domain identities, including canceled holes.
 
 Resource bounds: numerator and denominator degree <=64 when denominator is nonconstant, deg V<=16, and existing 8192-bit intermediate and parser budgets. Polynomial-only integration uses the existing polynomial bound (output degree <=256). Exceeding supported bounds returns RESOURCE_LIMIT. Definite integration, integral branch evaluation, arbitrary elementary simplification, multivariate and transcendental integration are not implemented.
+
+## Exact real root details and multiplicities (v0.0.8)
+
+```sh
+./build/exact --json real-roots-details 128 -2 0 1
+```
+
+The first argument is a requested binary interval-width bound bits, 0..256. The remaining arguments are ascending rational polynomial coefficients. Successful nonzero-polynomial results contain kind detailed_real_roots, precision_bits, leading coefficient, factors (monic square-free polynomials and positive integer multiplicities), multiplicities (one per real interval in increasing order), and nested root_certificate with the existing Sturm evidence. Each half-open interval (lo,hi] has exact rational endpoints and hi-lo<=2^(-bits); the defining polynomial and interval, not a decimal approximation, represent the exact root. The input is reconstructed as leading times the product of factor polynomials raised to their certified multiplicities. Pairwise coprimality, squarefreeness, Sturm isolation, widths, and interval multiplicity labels are checked natively and independently. A zero polynomial returns ALL_REAL without a finite multiplicity list; a nonzero constant or polynomial with no real roots returns empty intervals. Nonreal factors are preserved in the reconstruction certificate, but individual complex roots are not isolated.
+
+Existing limits of degree <=64, 8192-bit intermediates and 4096 initial isolation steps hold; refinement is limited to 32768 steps and bits<=256. Failure to reach the requested width within limits returns RESOURCE_LIMIT, never an uncertified approximation.
