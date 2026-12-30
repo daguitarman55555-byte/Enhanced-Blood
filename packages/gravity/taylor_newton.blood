@@ -9,14 +9,13 @@ pub struct NewtonTaylor {
     pub a: Vec<f64>,
     pub d: Vec<f64>,
     pub q: Vec<f64>,
-    pub inv: Vec<f64>,
-    pub inv2: Vec<f64>,
     pub inv3: Vec<f64>,
 }
 
 pub fn newton_taylor(n: u64, order: u64) -> NewtonTaylor {
     let s = order+1u64
-    NewtonTaylor { n, order, r: Vec.filled<f64>(3u64*n*s,0.0), a: Vec.filled<f64>(3u64*n*s,0.0), d: Vec.filled<f64>(3u64*n*n*s,0.0), q: Vec.filled<f64>(n*n*s,0.0), inv: Vec.filled<f64>(n*n*s,0.0), inv2: Vec.filled<f64>(n*n*s,0.0), inv3: Vec.filled<f64>(n*n*s,0.0) }
+    let pairs = if n > 0u64 { n*(n-1u64)/2u64 } else { 0u64 }
+    NewtonTaylor { n, order, r: Vec.filled<f64>(3u64*n*s,0.0), a: Vec.filled<f64>(3u64*n*s,0.0), d: Vec.filled<f64>(3u64*pairs*s,0.0), q: Vec.filled<f64>(pairs*s,0.0), inv3: Vec.filled<f64>(pairs*s,0.0) }
 }
 
 // Requires order >= 2, matching body count, finite separated bodies,
@@ -39,7 +38,7 @@ pub fn newton_taylor_step(b: [Body], h: f64, w: NewtonTaylor, out: Vec<Body>) ->
         }
         for i in 0u64..n {
             for j in (i+1u64)..n {
-                let p = (i*n+j)*s
+                let p = (i*(2u64*n-i-1u64)/2u64+j-i-1u64)*s
                 for c in 0u64..3u64 {
                     w.d[3u64*p+c*s+k] = w.r[(3u64*i+c)*s+k]-w.r[(3u64*j+c)*s+k]
                 }
@@ -51,24 +50,15 @@ pub fn newton_taylor_step(b: [Body], h: f64, w: NewtonTaylor, out: Vec<Body>) ->
                 }
                 w.q[p+k] = qk
                 if k == 0u64 {
-                    w.inv[p] = 1.0/std.f64.sqrt(qk)
+                    let inv = 1.0/std.f64.sqrt(qk)
+                    w.inv3[p] = inv*inv*inv
                 } else {
                     let z = 0.0
                     for l in 1u64..(k+1u64) {
-                        z += (2.0*k.to_f64()-l.to_f64())*w.q[p+l]*w.inv[p+k-l]
+                        z += (2.0*k.to_f64()+l.to_f64())*w.q[p+l]*w.inv3[p+k-l]
                     }
-                    w.inv[p+k] = -z/(2.0*k.to_f64()*w.q[p])
+                    w.inv3[p+k] = -z/(2.0*k.to_f64()*w.q[p])
                 }
-                let z2 = 0.0
-                for l in 0u64..(k+1u64) {
-                    z2 += w.inv[p+l]*w.inv[p+k-l]
-                }
-                w.inv2[p+k] = z2
-                let z3 = 0.0
-                for l in 0u64..(k+1u64) {
-                    z3 += w.inv2[p+l]*w.inv[p+k-l]
-                }
-                w.inv3[p+k] = z3
                 for c in 0u64..3u64 {
                     let g = 0.0
                     for l in 0u64..(k+1u64) {
