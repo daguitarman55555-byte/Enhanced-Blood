@@ -2,6 +2,16 @@ namespace gravity
 
 pub struct ForceWorkspace {
     pub n: u64,
+    pub x: Vec<f64>,
+    pub y: Vec<f64>,
+    pub z: Vec<f64>,
+    pub vx: Vec<f64>,
+    pub vy: Vec<f64>,
+    pub vz: Vec<f64>,
+    pub ax: Vec<f64>,
+    pub ay: Vec<f64>,
+    pub az: Vec<f64>,
+    pub mu: Vec<f64>,
     pub inv: Vec<f64>,
     pub a: Vec<math.DVec3>,
     pub u: Vec<f64>,
@@ -9,7 +19,7 @@ pub struct ForceWorkspace {
 }
 
 pub fn force_workspace(n: u64) -> ForceWorkspace {
-    ForceWorkspace { n, inv: Vec.filled<f64>(n*n,0.0), a: Vec.filled<math.DVec3>(n,math.DVec3.ZERO), u: Vec.filled<f64>(n,0.0), out: Vec.filled<math.DVec3>(n,math.DVec3.ZERO) }
+    ForceWorkspace { n, x: Vec.filled<f64>(n,0.0), y: Vec.filled<f64>(n,0.0), z: Vec.filled<f64>(n,0.0), vx: Vec.filled<f64>(n,0.0), vy: Vec.filled<f64>(n,0.0), vz: Vec.filled<f64>(n,0.0), ax: Vec.filled<f64>(n,0.0), ay: Vec.filled<f64>(n,0.0), az: Vec.filled<f64>(n,0.0), mu: Vec.filled<f64>(n,0.0), inv: Vec.filled<f64>(n*n,0.0), a: Vec.filled<math.DVec3>(n,math.DVec3.ZERO), u: Vec.filled<f64>(n,0.0), out: Vec.filled<math.DVec3>(n,math.DVec3.ZERO) }
 }
 
 // Ownership is returned to caller for reuse. Requires b.len() == w.n,
