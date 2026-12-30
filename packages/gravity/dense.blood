@@ -1,0 +1,29 @@
+namespace gravity
+
+// Quartic continuous extension of Dormand-Prince 5(4).
+// Call on a successful trial BEFORE persistent_accept overwrites stage zero.
+// theta in [0,1], h must equal the trial step.
+pub fn dense_body(p: PersistentIntegrator, i: u64, h: f64, theta: f64) -> Option<Body> {
+    if !p.trial_ready || p.error > 1.0 || !std.f64.is_finite(p.error) || i >= p.work.n || !std.f64.is_finite(theta) || theta < 0.0 || theta > 1.0 || !std.f64.is_finite(h) || h <= 0.0 { return .None }
+    let t2 = theta*theta
+    let t3 = t2*theta
+    let t4 = t3*theta
+    let weights = [
+        theta-8048581381.0/2820520608.0*t2+8663915743.0/2820520608.0*t3-12715105075.0/11282082432.0*t4,
+        0.0,
+        131558114200.0/32700410799.0*t2-68118460800.0/10900136933.0*t3+87487479700.0/32700410799.0*t4,
+        -1754552775.0/470086768.0*t2+14199869525.0/1410260304.0*t3-10690763975.0/1880347072.0*t4,
+        127303824393.0/49829197408.0*t2-318862633887.0/49829197408.0*t3+701980252875.0/199316789632.0*t4,
+        -282668133.0/205662961.0*t2+2019193451.0/616988883.0*t3-1453857185.0/822651844.0*t4,
+        40617522.0/29380423.0*t2-110615467.0/29380423.0*t3+69997945.0/29380423.0*t4
+    ]
+    let b = p.base[i]
+    let r = b.r
+    let v = b.v
+    for k in 0u64..7u64 {
+        let j = k*p.work.n+i
+        r = r.add(p.work.stages[j].v.scale(h*weights[k]))
+        v = v.add(p.work.derivatives[j].scale(h*weights[k]))
+    }
+    .Some(Body { mu:b.mu,r,v })
+}
