@@ -44,8 +44,16 @@ pub fn newton_taylor_step(b: [Body], h: f64, w: NewtonTaylor, out: Vec<Body>) ->
                 }
                 let qk = 0.0
                 for c in 0u64..3u64 {
-                    for l in 0u64..(k+1u64) {
-                        qk += w.d[3u64*p+c*s+l]*w.d[3u64*p+c*s+k-l]
+                    let base = 3u64*p+c*s
+                    let half = (k+1u64)/2u64
+                    let sum = 0.0
+                    for l in 0u64..half {
+                        sum += w.d[base+l]*w.d[base+k-l]
+                    }
+                    qk += 2.0*sum
+                    if k%2u64 == 0u64 {
+                        let mid = w.d[base+k/2u64]
+                        qk += mid*mid
                     }
                 }
                 w.q[p+k] = qk
