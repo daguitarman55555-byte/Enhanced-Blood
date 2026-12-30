@@ -1,25 +1,25 @@
 namespace gravity
 
+priv const EIH_INV_C2:f64=1.0/(C*C)
+
 // Four directed EIH interactions at once; scalar tail and self exclusion.
 // Uses the pinned upstream std.simd.f64x4 API, not custom compiler intrinsics.
 pub fn evaluate_simd(b: [Body], move w: ForceWorkspace) -> ForceWorkspace {
     let w = prepare_simd4(b,move w)
     let n = w.n
     for i in 0u64..n {
-        w.x[i] = b[i].r.x
+        w.v2[i]=b[i].v.length_sq()
         w.vx[i] = b[i].v.x
         w.ax[i] = w.a[i].x
-        w.y[i] = b[i].r.y
         w.vy[i] = b[i].v.y
         w.ay[i] = w.a[i].y
-        w.z[i] = b[i].r.z
         w.vz[i] = b[i].v.z
         w.az[i] = w.a[i].z
-        w.mu[i] = b[i].mu
     }
     for i in 0u64..n {
         let ai = w.a[i]
         let vi = b[i].v
+        let si=-4.0*w.u[i]+w.v2[i]
         let sx = std.simd.f64x4.splat(0.0)
         let sy = std.simd.f64x4.splat(0.0)
         let sz = std.simd.f64x4.splat(0.0)
@@ -45,10 +45,10 @@ pub fn evaluate_simd(b: [Body], move w: ForceWorkspace) -> ForceWorkspace {
                 let two = std.simd.f64x4.splat(2.0)
                 let four = std.simd.f64x4.splat(4.0)
                 let radial = (dx*vx+dy*vy+dz*vz)*x
-                let scalar = std.simd.f64x4.splat(-4.0*w.u[i]+vi.length_sq())-u+two*(vx*vx+vy*vy+vz*vz)-four*(ix*vx+iy*vy+iz*vz)-std.simd.f64x4.splat(1.5)*radial*radial-std.simd.f64x4.splat(0.5)*(dx*ax+dy*ay+dz*az)
-                let f = mu*x*x*x/std.simd.f64x4.splat(C*C)
+                let scalar = std.simd.f64x4.splat(si)-u+two*std.simd.f64x4.load_slice(w.v2.view_of(),j)-four*(ix*vx+iy*vy+iz*vz)-std.simd.f64x4.splat(1.5)*radial*radial-std.simd.f64x4.splat(0.5)*(dx*ax+dy*ay+dz*az)
+                let f = mu*x*x*x*std.simd.f64x4.splat(EIH_INV_C2)
                 let g = f*(dx*(four*ix-std.simd.f64x4.splat(3.0)*vx)+dy*(four*iy-std.simd.f64x4.splat(3.0)*vy)+dz*(four*iz-std.simd.f64x4.splat(3.0)*vz))
-                let q = std.simd.f64x4.splat(3.5)*mu*x/std.simd.f64x4.splat(C*C)
+                let q = std.simd.f64x4.splat(3.5)*mu*x*std.simd.f64x4.splat(EIH_INV_C2)
                 sx += -dx*f*scalar+(ix-vx)*g+ax*q
                 sy += -dy*f*scalar+(iy-vy)*g+ay*q
                 sz += -dz*f*scalar+(iz-vz)*g+az*q
@@ -58,11 +58,11 @@ pub fn evaluate_simd(b: [Body], move w: ForceWorkspace) -> ForceWorkspace {
                 let x = w.inv[i*n+j]
                 let vj = b[j].v
                 let radial = d.dot(vj)*x
-                let scalar = -4.0*w.u[i]-w.u[j]+vi.length_sq()+2.0*vj.length_sq()-4.0*vi.dot(vj)-1.5*radial*radial-0.5*d.dot(w.a[j])
-                let f = b[j].mu*x*x*x/(C*C)
+                let scalar = si-w.u[j]+2.0*w.v2[j]-4.0*vi.dot(vj)-1.5*radial*radial-0.5*d.dot(w.a[j])
+                let f = b[j].mu*x*x*x*EIH_INV_C2
                 ai = ai.add(d.scale(-f*scalar))
                 ai = ai.add(vi.sub(vj).scale(f*d.dot(vi.scale(4.0).sub(vj.scale(3.0)))))
-                ai = ai.add(w.a[j].scale(3.5*b[j].mu*x/(C*C)))
+                ai = ai.add(w.a[j].scale(3.5*b[j].mu*x*EIH_INV_C2))
                 j += 1u64
             }
         }
@@ -78,20 +78,18 @@ pub fn evaluate_simd2(b: [Body], move w: ForceWorkspace) -> ForceWorkspace {
     let w = prepare_simd2(b,move w)
     let n = w.n
     for i in 0u64..n {
-        w.x[i] = b[i].r.x
+        w.v2[i]=b[i].v.length_sq()
         w.vx[i] = b[i].v.x
         w.ax[i] = w.a[i].x
-        w.y[i] = b[i].r.y
         w.vy[i] = b[i].v.y
         w.ay[i] = w.a[i].y
-        w.z[i] = b[i].r.z
         w.vz[i] = b[i].v.z
         w.az[i] = w.a[i].z
-        w.mu[i] = b[i].mu
     }
     for i in 0u64..n {
         let ai = w.a[i]
         let vi = b[i].v
+        let si=-4.0*w.u[i]+w.v2[i]
         let sx = std.simd.f64x2.splat(0.0)
         let sy = std.simd.f64x2.splat(0.0)
         let sz = std.simd.f64x2.splat(0.0)
@@ -117,10 +115,10 @@ pub fn evaluate_simd2(b: [Body], move w: ForceWorkspace) -> ForceWorkspace {
                 let two = std.simd.f64x2.splat(2.0)
                 let four = std.simd.f64x2.splat(4.0)
                 let radial = (dx*vx+dy*vy+dz*vz)*x
-                let scalar = std.simd.f64x2.splat(-4.0*w.u[i]+vi.length_sq())-u+two*(vx*vx+vy*vy+vz*vz)-four*(ix*vx+iy*vy+iz*vz)-std.simd.f64x2.splat(1.5)*radial*radial-std.simd.f64x2.splat(0.5)*(dx*ax+dy*ay+dz*az)
-                let f = mu*x*x*x/std.simd.f64x2.splat(C*C)
+                let scalar = std.simd.f64x2.splat(si)-u+two*std.simd.f64x2.load_slice(w.v2.view_of(),j)-four*(ix*vx+iy*vy+iz*vz)-std.simd.f64x2.splat(1.5)*radial*radial-std.simd.f64x2.splat(0.5)*(dx*ax+dy*ay+dz*az)
+                let f = mu*x*x*x*std.simd.f64x2.splat(EIH_INV_C2)
                 let g = f*(dx*(four*ix-std.simd.f64x2.splat(3.0)*vx)+dy*(four*iy-std.simd.f64x2.splat(3.0)*vy)+dz*(four*iz-std.simd.f64x2.splat(3.0)*vz))
-                let q = std.simd.f64x2.splat(3.5)*mu*x/std.simd.f64x2.splat(C*C)
+                let q = std.simd.f64x2.splat(3.5)*mu*x*std.simd.f64x2.splat(EIH_INV_C2)
                 sx += -dx*f*scalar+(ix-vx)*g+ax*q
                 sy += -dy*f*scalar+(iy-vy)*g+ay*q
                 sz += -dz*f*scalar+(iz-vz)*g+az*q
@@ -130,11 +128,11 @@ pub fn evaluate_simd2(b: [Body], move w: ForceWorkspace) -> ForceWorkspace {
                 let x = w.inv[i*n+j]
                 let vj = b[j].v
                 let radial = d.dot(vj)*x
-                let scalar = -4.0*w.u[i]-w.u[j]+vi.length_sq()+2.0*vj.length_sq()-4.0*vi.dot(vj)-1.5*radial*radial-0.5*d.dot(w.a[j])
-                let f = b[j].mu*x*x*x/(C*C)
+                let scalar = si-w.u[j]+2.0*w.v2[j]-4.0*vi.dot(vj)-1.5*radial*radial-0.5*d.dot(w.a[j])
+                let f = b[j].mu*x*x*x*EIH_INV_C2
                 ai = ai.add(d.scale(-f*scalar))
                 ai = ai.add(vi.sub(vj).scale(f*d.dot(vi.scale(4.0).sub(vj.scale(3.0)))))
-                ai = ai.add(w.a[j].scale(3.5*b[j].mu*x/(C*C)))
+                ai = ai.add(w.a[j].scale(3.5*b[j].mu*x*EIH_INV_C2))
                 j += 1u64
             }
         }

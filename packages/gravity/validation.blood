@@ -43,3 +43,16 @@ pub fn validated_lanes(b: [Body], scalar_time: f64, simd2_time: f64, simd4_time:
     }
     lanes
 }
+
+// Reuse the force cache: no additional pair loop. Refuse speeds over 0.1c
+// or total dimensionless Newtonian potential above 0.01. These conservative
+// cutoffs indicate model domain, not a guaranteed physical-error budget.
+pub fn valid_eih_stage(b:[Body],w:ForceWorkspace) -> bool {
+    if b.len()==0u64 || b.len()!=w.n {return false}
+    let vmax2=0.01*C*C
+    let umax=0.01*C*C
+    for i in 0u64..b.len(){
+        if !b[i].mu.is_finite() || b[i].mu<0.0 || !b[i].r.is_finite() || !b[i].v.is_finite() || b[i].v.length_sq()>vmax2 || !w.u[i].is_finite() || w.u[i]<0.0 || w.u[i]>umax || !w.out[i].is_finite(){return false}
+    }
+    true
+}

@@ -1,0 +1,29 @@
+namespace gravity
+
+// Exact spatially flat massless-scalar FRW benchmark in synchronous time:
+// gamma_ij=t^(2/3) delta_ij, K_ij=-gamma_ij/(3t),
+// phi=ln(t)/sqrt(12pi), pi=1/(t sqrt(12pi)).
+priv fn adm_benchmark_state(t:f64) -> AdmCell {
+    let x=adm_minkowski()
+    let g=std.f64.pow(t,2.0/3.0)
+    let k=-g/(3.0*t)
+    let c=1.0/std.f64.sqrt(12.0*std.f64.PI)
+    for i in 0u64..3u64 {x.g[4u64*i]=g;x.k[4u64*i]=k}
+    x.phi=c*std.f64.ln(t);x.pi=c/t
+    x
+}
+pub fn adm_benchmark(n:u64,steps:u64) -> str {
+    if n<5u64 || n>64u64 || steps<1u64 || steps>10000u64{return "INVALID grid/steps"}
+    let grid=AdmGrid {nx:n,ny:n,nz:n,dx:1.0/n.to_f64(),dy:1.0/n.to_f64(),dz:1.0/n.to_f64()}
+    let .Some(w)=adm_workspace(grid) else {return "FAILED workspace"}
+    let state=Vec.filled<AdmCell>(n*n*n,adm_benchmark_state(1.0))
+    let h=std.f64.min(0.2/steps.to_f64(),0.1/n.to_f64())
+    for i in 0u64..steps {if !adm_step(mut w,mut state,h){return "FAILED ADM step"}}
+    let exact=adm_benchmark_state(1.0+h*steps.to_f64())
+    let maxerr=0.0
+    for a in state {
+        for i in 0u64..9u64 {maxerr=std.f64.max(maxerr,std.f64.max((a.g[i]-exact.g[i]).abs(),(a.k[i]-exact.k[i]).abs()))}
+        maxerr=std.f64.max(maxerr,std.f64.max((a.phi-exact.phi).abs(),(a.pi-exact.pi).abs()))
+    }
+    "steps=${steps} cells=${n*n*n} max_error=${maxerr} hamiltonian=${w.last_hamiltonian} momentum=${w.last_momentum}"
+}

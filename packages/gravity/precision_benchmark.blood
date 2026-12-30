@@ -51,8 +51,9 @@ pub fn circle_error(state: [Fixed],t: Fixed) -> Fixed fails {PrecisionFault,std.
 pub fn precision_circle(steps: u64) -> Fixed fails {PrecisionFault,std.DivByZero} {
     if steps>131072u64 {fail PrecisionFault.Budget {}}
     let masses: Vec<Fixed>=[Fixed.one(),Fixed.zero()]
-    let w=precision_gravity(masses.view_of(),Fixed.zero(),24u64)?
+    let full=precision_gravity(masses.view_of(),Fixed.zero(),24u64)?
     let s=precision_circle_state()
+    let w=precision_zero_subspace_point(full,s.view_of())?
     let h=Fixed.ratio(1,65536)?
     let tol=Fixed.from_raw(std.bigint.BigInt.one().shl(PRECISION_BITS-350u64))
     for i in 0u64..steps {
@@ -72,9 +73,10 @@ pub fn precision_1pn_circle(steps: u64) -> Fixed fails {PrecisionFault,std.DivBy
     let eps=Fixed.ratio(1,16384)?
     let omega2=FixedInterval.point(Fixed.one().sub(eps.mul_int(4))).div(FixedInterval.point(Fixed.one().sub(eps)))?
     let omega=omega2.sqrt()?
-    let w=precision_gravity(masses.view_of(),eps,24u64)?
+    let full=precision_gravity(masses.view_of(),eps,24u64)?
     let s=precision_circle_state()
     s[10u64]=omega.lo.clone()
+    let w=precision_zero_subspace_point(full,s.view_of())?
     let h=Fixed.ratio(1,65536)?
     let tol=Fixed.from_raw(std.bigint.BigInt.one().shl(PRECISION_BITS-350u64))
     for i in 0u64..steps {

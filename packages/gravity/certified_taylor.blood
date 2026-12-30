@@ -11,6 +11,7 @@ pub struct CertifiedTaylor {
     priv coef: Vec<FixedInterval>,
     priv invq: Vec<FixedInterval>,
     priv scale: Vec<FixedInterval>,
+    priv last_h: Fixed,
     priv tube: Vec<FixedInterval>,
     priv endpoint: Vec<FixedInterval>,
     priv order: u64,
@@ -22,26 +23,16 @@ pub struct CertifiedTaylor {
 pub fn certified_workspace(w: PrecisionTaylor,order: u64) -> CertifiedTaylor fails {PrecisionFault} {
     if order<2u64 || order>64u64 {fail PrecisionFault.InvalidState {}}
     let z=FixedInterval.point(Fixed.zero())
-    CertifiedTaylor {coef:Vec.filled<FixedInterval>(w.graph.nodes.len()*(order+2u64),z.clone()),invq:Vec.filled<FixedInterval>(w.graph.nodes.len(),z.clone()),scale:Vec.filled<FixedInterval>(order+1u64,z.clone()),tube:Vec.filled<FixedInterval>(w.graph.inputs,z.clone()),endpoint:Vec.filled<FixedInterval>(w.graph.inputs,z.clone()),order,accepted:0u64,rejected:0u64,last_width:Fixed.zero(),last_remainder:Fixed.zero()}
+    CertifiedTaylor {coef:Vec.filled<FixedInterval>(w.graph.nodes.len()*(order+2u64),z.clone()),invq:Vec.filled<FixedInterval>(w.graph.nodes.len(),z.clone()),scale:Vec.filled<FixedInterval>(order+1u64,z.clone()),last_h:Fixed.zero(),tube:Vec.filled<FixedInterval>(w.graph.inputs,z.clone()),endpoint:Vec.filled<FixedInterval>(w.graph.inputs,z.clone()),order,accepted:0u64,rejected:0u64,last_width:Fixed.zero(),last_remainder:Fixed.zero()}
 }
 priv fn interval_jet_product(w: PrecisionTaylor,c: CertifiedTaylor,a: u64,b: u64,k: u64,s: u64) -> FixedInterval {
     if w.graph.nodes[a].op==J_CONST {return c.coef[a*s].mul(c.coef[b*s+k])}
     if w.graph.nodes[b].op==J_CONST {return c.coef[a*s+k].mul(c.coef[b*s])}
-    let sum=FixedInterval.point(Fixed.zero())
-    if a==b {
-        for j in 0u64..((k+1u64)/2u64) {
-            sum=sum.add(c.coef[a*s+j].mul(c.coef[a*s+k-j]))
-        }
-        sum=sum.mul_int(2i64)
-        if k%2u64==0u64 {sum=sum.add(c.coef[a*s+k/2u64].square())}
-    } else {
-        for j in 0u64..(k+1u64) {sum=sum.add(c.coef[a*s+j].mul(c.coef[b*s+k-j]))}
-    }
-    sum
+    interval_jet_convolution(c.coef.view_of(),a*s,b*s,k)
 }
-priv fn certified_eval(w: PrecisionTaylor,mut c: CertifiedTaylor,steps: u64) fails {PrecisionFault,std.DivByZero} {
+priv fn certified_eval(w: PrecisionTaylor,mut c: CertifiedTaylor,start:u64,steps: u64) fails {PrecisionFault,std.DivByZero} {
     let s=c.order+2u64
-    for k in 0u64..steps {
+    for k in start..steps {
         for i in w.graph.inputs..w.graph.nodes.len() {
             let op=w.graph.nodes[i].op
             let a=w.graph.nodes[i].a
@@ -56,8 +47,7 @@ priv fn certified_eval(w: PrecisionTaylor,mut c: CertifiedTaylor,steps: u64) fai
                     if c.coef[a*s].lo.is_zero() || c.coef[a*s].lo.is_neg(){fail PrecisionFault.Singular {}}
                     c.coef[a*s].reciprocal()?
                 } else {
-                    let sum=FixedInterval.point(Fixed.zero())
-                    for j in 1u64..(k+1u64) {sum=sum.add(c.coef[a*s+j].mul(c.coef[i*s+k-j]))}
+                    let sum=interval_inverse_convolution(c.coef.view_of(),a*s,i*s,k,false)
                     sum.mul(c.coef[i*s]).neg()
                 }
             } else {
@@ -67,10 +57,7 @@ priv fn certified_eval(w: PrecisionTaylor,mut c: CertifiedTaylor,steps: u64) fai
                     c.invq[i]=q.reciprocal()?
                     q.sqrt()?.reciprocal()?
                 } else {
-                    let sum=FixedInterval.point(Fixed.zero())
-                    for j in 1u64..(k+1u64) {
-                        sum=sum.add(c.coef[a*s+j].mul(c.coef[i*s+k-j]).mul_int((2u64*k-j).to_i64()))
-                    }
+                    let sum=interval_inverse_convolution(c.coef.view_of(),a*s,i*s,k,true)
                     sum.mul(c.invq[i]).div_nat(2u64*k)?.neg()
                 }
             }
@@ -94,15 +81,19 @@ pub fn certified_step(w: PrecisionTaylor,mut c: CertifiedTaylor,mut state: Vec<F
     if n!=state.len() || c.tube.len()!=n || c.coef.len()!=w.graph.nodes.len()*s || h.is_zero() || max_width.is_zero() || max_width.is_neg() || attempts==0u64 || attempts>64u64 {fail PrecisionFault.InvalidState {}}
     for i in 0u64..n {
         if !state[i].valid() {fail PrecisionFault.InvalidInterval {}}
+        if w.required_zero[i] && (!state[i].lo.is_zero() || !state[i].hi.is_zero()){fail PrecisionFault.InvalidState {}}
         c.tube[i]=state[i].inflate()
     }
-    let hi=FixedInterval.point(h)
-    for k in 0u64..(c.order+1u64) {c.scale[k]=hi.div_nat(k+1u64)?}
+    if h.cmp(c.last_h)!=.Equal {
+        let hi=FixedInterval.point(h)
+        for k in 0u64..(c.order+1u64) {c.scale[k]=hi.div_nat(k+1u64)?}
+        c.last_h=h.clone()
+    }
     let zero_one=FixedInterval {lo:Fixed.zero(),hi:Fixed.one()}
     let enclosed=false
     for iteration in 0u64..attempts {
         for i in 0u64..n {c.coef[i*s]=c.tube[i].clone()}
-        certified_eval(w,mut c,1u64)?
+        certified_eval(w,mut c,0u64,1u64)?
         enclosed=true
         for i in 0u64..n {
             let path=state[i].add(zero_one.mul(c.coef[i*s+1u64]))
@@ -115,8 +106,9 @@ pub fn certified_step(w: PrecisionTaylor,mut c: CertifiedTaylor,mut state: Vec<F
     if !enclosed {c.rejected+=1u64;return false}
     // Bound the derivative of degree p+1 at every possible intermediate
     // state. h is included in each coefficient via the recurrence.
-    for i in 0u64..n {c.coef[i*s]=c.tube[i].clone()}
-    certified_eval(w,mut c,c.order+1u64)?
+    // The successful Picard iteration already evaluated k=0 and f*h
+    // on precisely this tube. Continue at k=1, reusing its roots.
+    certified_eval(w,mut c,1u64,c.order+1u64)?
     let rem=Fixed.zero()
     for i in 0u64..n {
         c.endpoint[i]=c.coef[i*s+c.order+1u64].clone()
@@ -124,7 +116,7 @@ pub fn certified_step(w: PrecisionTaylor,mut c: CertifiedTaylor,mut state: Vec<F
         if r.cmp(rem)==.Greater {rem=move r}
         c.coef[i*s]=state[i].clone()
     }
-    certified_eval(w,mut c,c.order)?
+    certified_eval(w,mut c,0u64,c.order)?
     let width=Fixed.zero()
     for i in 0u64..n {
         let result=c.endpoint[i].clone()
@@ -148,8 +140,7 @@ pub fn certified_circle_report(steps: u64,relativistic: bool) -> str fails {Prec
     if steps>100000u64 {fail PrecisionFault.Budget {}}
     let masses: Vec<Fixed>=[Fixed.one(),Fixed.zero()]
     let eps=if relativistic {Fixed.ratio(1,16384)?} else {Fixed.zero()}
-    let w=precision_gravity(masses.view_of(),eps,24u64)?
-    let c=certified_workspace(w,24u64)?
+    let full=precision_gravity(masses.view_of(),eps,24u64)?
     let raw=precision_circle_state()
     let state=Vec.with_capacity<FixedInterval>(raw.len())
     for x in raw {state.push(FixedInterval.point(x))}
@@ -157,6 +148,8 @@ pub fn certified_circle_report(steps: u64,relativistic: bool) -> str fails {Prec
         let speed=FixedInterval.point(Fixed.one().sub(eps.mul_int(4))).div(FixedInterval.point(Fixed.one().sub(eps)))?.sqrt()?
         state[10u64]=speed
     }
+    let w=precision_zero_subspace(full,state.view_of())?
+    let c=certified_workspace(w,24u64)?
     let h=Fixed.ratio(1,65536)?
     let limit=Fixed.from_raw(std.bigint.BigInt.one().shl(PRECISION_BITS-340u64))
     for i in 0u64..steps {

@@ -55,6 +55,15 @@ pub fn central_step(mu: f64, b: Body, h: f64) -> Body {
 
 pub fn main() needs { std.sys.Stdio, std.sys.Env } fails { std.sys.IoError } {
     let args=std.os.args()
+    if args.len()==3u64 && args[0]=="--adm-benchmark" {
+        let output=try {
+            let n=std.bigint.BigInt.parse(args[1])?.to_u64_checked()?
+            let steps=std.bigint.BigInt.parse(args[2])?.to_u64_checked()?
+            adm_benchmark(n,steps)
+        } catch { std.Malformed { .. } | std.Overflow {} => "INVALID arguments" }
+        std.sys.Stdio.write_out("${output}\n")?
+        return
+    }
     if args.len()==2u64 && (args[0]=="--certified-benchmark" || args[0]=="--certified-1pn-benchmark" || args[0]=="--certified-3body-benchmark") {
         let output=try {
             let steps=std.bigint.BigInt.parse(args[1])?.to_u64_checked()?
@@ -82,10 +91,12 @@ pub fn main() needs { std.sys.Stdio, std.sys.Env } fails { std.sys.IoError } {
         std.sys.Stdio.write_out("${output}\n")?
         return
     }
-    if args.len()==2u64 && args[0]=="--solar-system" {
+    if (args.len()==2u64 || args.len()==3u64) && (args[0]=="--solar-system" || args[0]=="--solar-system-refined" || args[0]=="--solar-system-point" || args[0]=="--solar-system-no-asteroids" || args[0]=="--solar-system-fast") {
         let output=try {
             let days=std.bigint.BigInt.parse(args[1])?.to_u64_checked()?
-            match solar_trajectory(days) { .Some(json)=>json, .None=>"FAILED trajectory" }
+            let lanes=if args.len()==3u64 {std.bigint.BigInt.parse(args[2])?.to_u64_checked()?} else {2u64}
+            let refined=args[0]=="--solar-system-refined"
+            match solar_trajectory_profile(days,args[0]!="--solar-system-point",args[0]!="--solar-system-no-asteroids",if refined {1e-14} else {1e-12},if refined {1800.0} else if args[0]=="--solar-system-fast" {10800.0} else {3600.0},lanes) { .Some(json)=>json, .None=>"FAILED trajectory" }
         } catch {
             std.Malformed { .. } | std.Overflow {} => "INVALID days",
         }

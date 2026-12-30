@@ -88,6 +88,7 @@ pub struct PersistentIntegrator {
     pub use_simd: bool,
     pub lanes: u64,
     pub error: f64,
+    priv zonal: Vec<ZonalJ2>,
 }
 
 pub fn persistent_integrator(b: [Body]) -> PersistentIntegrator {
@@ -95,7 +96,7 @@ pub fn persistent_integrator(b: [Body]) -> PersistentIntegrator {
     let input = Vec.with_capacity<Body>(b.len())
     for p in b { base.push(p); input.push(p) }
     let work = initialize_stages(b,stage_workspace(b.len()))
-    PersistentIntegrator { base,input,work,fsal_valid:false,trial_ready:false,use_simd:false,lanes:1u64,error:0.0 }
+    PersistentIntegrator { base,input,work,fsal_valid:false,trial_ready:false,use_simd:false,lanes:1u64,error:0.0,zonal:[] }
 }
 
 pub fn persistent_trial(move p: PersistentIntegrator, h: f64, rtol: f64, atol_r: f64, atol_v: f64) -> PersistentIntegrator {
@@ -103,6 +104,7 @@ pub fn persistent_trial(move p: PersistentIntegrator, h: f64, rtol: f64, atol_r:
     p.error = 2.0
     if !std.f64.is_finite(h) || h <= 0.0 || !std.f64.is_finite(rtol) || rtol < 0.0 || !std.f64.is_finite(atol_r) || atol_r <= 0.0 || !std.f64.is_finite(atol_v) || atol_v <= 0.0 { return p }
     let n = p.work.n
+    if n==0u64 {return p}
     for k in 0u64..7u64 {
         p.work = build_dp_stage(p.base.view_of(),k,h,move p.work)
         if k == 0u64 && p.fsal_valid { continue }
@@ -114,6 +116,10 @@ pub fn persistent_trial(move p: PersistentIntegrator, h: f64, rtol: f64, atol_r:
         } else {
             p.work.force = evaluate_workspace(p.input.view_of(),move p.work.force)
         }
+        // EIH is a weak-field slow-motion approximation. This explicit
+        // engineering guard is not a bound on omitted PN terms.
+        if !valid_eih_stage(p.input.view_of(),p.work.force){return p}
+        if p.zonal.len()>0u64 && !apply_zonal_j2(p.input.view_of(),p.zonal.view_of(),mut p.work.force) {return p}
         for i in 0u64..n { p.work.derivatives[k*n+i] = p.work.force.out[i] }
     }
     p.fsal_valid = true
@@ -152,4 +158,19 @@ pub fn persistent_lanes(move p: PersistentIntegrator, lanes: u64) -> PersistentI
     p.lanes = selected
     p.use_simd = selected != 1u64
     p
+}
+
+
+// Replace extended-body model only at an accepted state. FSAL must never
+// reuse an endpoint derivative from a different force law.
+pub fn persistent_zonal(move p:PersistentIntegrator,zonal:[ZonalJ2]) -> Option<PersistentIntegrator> {
+    let next=Vec.with_capacity<ZonalJ2>(zonal.len())
+    for z in zonal {
+        if !valid_zonal_j2(z,p.base.len()) || p.base[z.source].mu<=0.0 {return .None}
+        for existing in next {if existing.source==z.source{return .None}}
+        next.push(z)
+    }
+    p.zonal=move next
+    p.fsal_valid=false;p.trial_ready=false
+    .Some(p)
 }

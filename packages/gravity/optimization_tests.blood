@@ -1,0 +1,167 @@
+namespace gravity
+
+test "integer sqrt seed maintains exact floor through limb boundaries" {
+    let one=std.bigint.BigInt.one()
+    for k in 1u64..512u64 {
+        let a=one.shl(k).add(std.bigint.BigInt.from_u64(13u64))
+        let p=a.mul(a)
+        for n in [p.sub(one),p.clone(),p.add(one)] {
+            let r=floor_sqrt(n)?
+            assert std.Ord.cmp(r.mul(r),n)!=.Greater
+            let up=r.add(one)
+            assert std.Ord.cmp(up.mul(up),n)==.Greater
+        }
+    }
+}
+test "fused interval convolution encloses exact dyadic products and tightens per-product rounding" {
+    let raw=std.bigint.BigInt.one().shl(PRECISION_BITS-20u64).add(std.bigint.BigInt.one())
+    let a=Fixed.from_raw(raw)
+    let p=fixed_interval(a.neg(),a)?
+    let q=fixed_interval(Fixed.ratio(1,3)?,Fixed.ratio(2,3)?)?
+    let c:Vec<FixedInterval>=[p.clone(),q.clone(),p.neg(),q.neg()]
+    let fused=interval_jet_convolution(c.view_of(),0u64,2u64,1u64)
+    let old=c[0].mul(c[3]).add(c[1].mul(c[2]))
+    assert old.contains(fused)
+    let exact=FixedInterval.point(Fixed.from_int(-2)).mul(FixedInterval.point(a)).mul(FixedInterval.point(q.lo))
+    assert fused.contains(exact)
+}
+test "invariant subspace reduction preserves planar dynamics and rejects off-subspace inputs" {
+    let m:Vec<Fixed>=[Fixed.one(),Fixed.zero()]
+    let full=precision_gravity(m.view_of(),Fixed.ratio(1,16384)?,24u64)?
+    let s=precision_circle_state()
+    let reduced=precision_zero_subspace_point(full,s.view_of())?
+    assert precision_graph_nodes(reduced)<precision_graph_nodes(full)
+    let r=s.clone()
+    let tol=Fixed.from_raw(std.bigint.BigInt.one().shl(PRECISION_BITS-340u64))
+    let h=Fixed.ratio(1,65536)?
+    for j in 0u64..16u64 {
+        assert precision_step(mut full,mut s,h,tol)?
+        assert precision_step(mut reduced,mut r,h,tol)?
+        for i in 0u64..s.len(){assert s[i].sub(r[i]).abs().cmp(tol)==.Less}
+    }
+    r[8u64]=Fixed.ratio(1,1024)?
+    let failstep:Option<bool>=try precision_step(mut reduced,mut r,h,tol)
+    assert failstep is .None
+    // Nonzero intervals in invariant variables are also rejected.
+    let c=certified_workspace(reduced,24u64)?
+    let box=Vec.with_capacity<FixedInterval>(r.len())
+    for x in r {box.push(FixedInterval.point(x))}
+    let failcert:Option<bool>=try certified_step(reduced,mut c,mut box,h,tol,16u64)
+    assert failcert is .None
+}
+test "zonal J2 equatorial and polar acceleration and equal opposite reaction" {
+    let z=ZonalJ2 {source:0u64,radius:1.0,j2:0.01,pole:math.DVec3.new(0.0,0.0,1.0)}
+    for n in [math.DVec3.new(2.0,0.0,0.0),math.DVec3.new(0.0,0.0,2.0)] {
+        let b:Vec<Body>=[Body {mu:10.0,r:math.DVec3.ZERO,v:math.DVec3.ZERO},Body {mu:1.0,r:n,v:math.DVec3.ZERO}]
+        let w=evaluate_workspace(b.view_of(),force_workspace(2u64))
+        let old0=w.out[0u64];let old1=w.out[1u64]
+        assert apply_zonal_j2(b.view_of(),[z],mut w)
+        let a=w.out[1u64].sub(old1)
+        let react=w.out[0u64].sub(old0)
+        let expected=if n.x!=0.0 {math.DVec3.new(-0.009375,0.0,0.0)} else {math.DVec3.new(0.0,0.0,0.01875)}
+        assert a.sub(expected).length()<1e-14
+        assert react.scale(10.0).add(a).length()<1e-14
+    }
+}
+test "persistent EIH rejects strong fields and high speeds without accepting a trial" {
+    let unsafe:Vec<Body>=[Body {mu:0.02*C*C,r:math.DVec3.ZERO,v:math.DVec3.ZERO},Body {mu:0.0,r:math.DVec3.new(1.0,0.0,0.0),v:math.DVec3.ZERO}]
+    let p=persistent_integrator(unsafe.view_of())
+    let p=persistent_trial(move p,1e-12,1e-8,1e-8,1e-8)
+    assert !p.trial_ready && p.error>1.0
+    let p=persistent_accept(move p)
+    assert p.base[1u64].r==unsafe[1u64].r
+    let b:Vec<Body>=[Body {mu:1.0,r:math.DVec3.ZERO,v:math.DVec3.ZERO},Body {mu:0.0,r:math.DVec3.new(1.0,0.0,0.0),v:math.DVec3.new(0.2*C,0.0,0.0)}]
+    let p=persistent_trial(persistent_integrator(b.view_of()),1e-12,1e-8,1e-8,1e-8)
+    assert !p.trial_ready && p.error>1.0
+}
+
+test "EIH tangent agrees with independent centered directional difference" {
+    let b:Vec<Body>=[
+        Body {mu:1e14,r:math.DVec3.new(0.0,0.0,0.0),v:math.DVec3.new(1000.0,3000.0,-2000.0)},
+        Body {mu:2e13,r:math.DVec3.new(1e8,3e7,2e7),v:math.DVec3.new(-3000.0,2000.0,500.0)},
+        Body {mu:3e13,r:math.DVec3.new(-5e7,9e7,1e7),v:math.DVec3.new(2000.0,4000.0,-1000.0)},
+    ]
+    let dr:Vec<math.DVec3>=[math.DVec3.new(1e5,2e5,3e5),math.DVec3.new(-4e5,2e5,1e5),math.DVec3.new(3e5,-2e5,4e5)]
+    let dv:Vec<math.DVec3>=[math.DVec3.new(100.0,-200.0,300.0),math.DVec3.new(-400.0,-200.0,100.0),math.DVec3.new(300.0,200.0,-400.0)]
+    let w=evaluate_workspace(b.view_of(),force_workspace(3u64))
+    let (_,t)=eih_tangent_cached(b.view_of(),dr.view_of(),dv.view_of(),move w,tangent_workspace(3u64))
+    let h=1e-3
+    let a=b.clone();let c=b.clone()
+    for i in 0u64..3u64 {
+        a[i].r=b[i].r.add(dr[i].scale(h));a[i].v=b[i].v.add(dv[i].scale(h))
+        c[i].r=b[i].r.sub(dr[i].scale(h));c[i].v=b[i].v.sub(dv[i].scale(h))
+    }
+    let plus=rhs_cached(a.view_of());let minus=rhs_cached(c.view_of())
+    for i in 0u64..3u64 {
+        let reference=plus[i].sub(minus[i]).scale(0.5/h)
+        assert reference.sub(t.out[i]).length()<1e-9*std.f64.max(1e-6,reference.length())
+    }
+}
+test "EIH eccentric test orbit exhibits leading relativistic perihelion advance" {
+    let a=1e9
+    let ecc=0.2
+    let eps=1e-4
+    let mu=eps*C*C*a
+    let rp=a*(1.0-ecc)
+    let speed=std.f64.sqrt(mu*(1.0+ecc)/rp)
+    let period=2.0*std.f64.PI*std.f64.sqrt(a*a*a/mu)
+    let expected=6.0*std.f64.PI*eps/(1.0-ecc*ecc)
+    let b:Vec<Body>=[Body {mu,r:math.DVec3.ZERO,v:math.DVec3.ZERO},Body {mu:0.0,r:math.DVec3.new(rp,0.0,0.0),v:math.DVec3.new(0.0,speed,0.0)}]
+    let p=persistent_integrator(b.view_of())
+    let previous=b[1u64]
+    let found=false
+    let angle=0.0
+    for i in 0u64..12000u64 {
+        p=persistent_trial(move p,period/10000.0,1e-10,0.001,1e-6)
+        assert p.trial_ready && p.error<=1.0
+        p=persistent_accept(move p)
+        let now=p.base[1u64]
+        let before=previous.r.dot(previous.v)
+        let after=now.r.dot(now.v)
+        if i>5000u64 && before<0.0 && after>=0.0 {
+            let frac=-before/(after-before)
+            let pos=previous.r.add(now.r.sub(previous.r).scale(frac))
+            angle=std.f64.atan2(pos.y,pos.x);found=true;break
+        }
+        previous=now
+    }
+    assert found && angle>0.0 && (angle-expected).abs()<0.02*expected
+}
+
+test "optimized symmetric Ricci agrees with unsymmetrized tensor oracle on non-diagonal 3D metrics" {
+    let grid=AdmGrid {nx:6u64,ny:7u64,nz:8u64,dx:0.4,dy:0.3,dz:0.2}
+    let .Some(w)=adm_workspace(grid) else {assert false;return}
+    let data=Vec.with_capacity<AdmCell>(336u64)
+    for p in 0u64..336u64 {
+        let x=2.0*std.f64.PI*(p%6u64).to_f64()/6.0
+        let y=2.0*std.f64.PI*((p/6u64)%7u64).to_f64()/7.0
+        let z=2.0*std.f64.PI*(p/42u64).to_f64()/8.0
+        let a=adm_minkowski()
+        a.g[0]=1.0+0.04*std.f64.sin(x+y);a.g[4]=1.0+0.05*std.f64.cos(y+z);a.g[8]=1.0+0.04*std.f64.sin(z+x)
+        a.g[1]=0.02*std.f64.cos(x-z);a.g[3]=a.g[1]
+        a.g[2]=0.03*std.f64.sin(y-z);a.g[6]=a.g[2]
+        a.g[5]=0.01*std.f64.cos(x+y);a.g[7]=a.g[5]
+        data.push(a)
+    }
+    assert adm_ricci(mut w,data.view_of())
+    for p in 0u64..336u64 {
+        let s=adm_stencils(grid,p)
+        let gamma=w.geometry[p].gamma
+        let trace:[f64;3]=[0.0;3]
+        for l in 0u64..3u64 {for k in 0u64..3u64 {trace[l]+=gamma[9u64*k+3u64*k+l]}}
+        let raw:[f64;9]=[0.0;9]
+        for i in 0u64..3u64 {for j in 0u64..3u64 {
+            for k in 0u64..3u64 {
+                raw[3u64*i+j]+=adm_dgamma(w.geometry.view_of(),s[k],9u64*k+3u64*i+j)-adm_dgamma(w.geometry.view_of(),s[j],9u64*k+3u64*i+k)
+                raw[3u64*i+j]+=trace[k]*gamma[9u64*k+3u64*i+j]
+                for l in 0u64..3u64 {raw[3u64*i+j]-=gamma[9u64*k+3u64*j+l]*gamma[9u64*l+3u64*i+k]}
+            }
+        }}
+        let r=adm_ricci_at(w,p)
+        for i in 0u64..3u64 {for j in 0u64..3u64 {
+            assert (r[3u64*i+j]-0.5*(raw[3u64*i+j]+raw[3u64*j+i])).abs()<1e-12
+        }}
+    }
+    w.grid.dx=0.5
+    assert !adm_ricci(mut w,data.view_of())
+}

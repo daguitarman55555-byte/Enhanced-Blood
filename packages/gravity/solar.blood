@@ -1,41 +1,102 @@
 namespace gravity
 
-// JPL Horizons simultaneous geometric state vectors fetched by the existing
-// viewer/fetch_ephemeris.py on 2026-12-30. JD 2460676.5 TDB, SSB ecliptic
-// J2000, SI units. Giant planets use planetary-system barycenters.
-// GM values are those supplied by the fetch script; input is FP64.
-// This is a finite point-mass 1PN model, not a replacement for DE ephemerides.
-pub fn solar_initial_state() -> Vec<Body> {
+// JPL Horizons geometric TDB initial state, JD 2460676.5, SSB ecliptic
+// J2000, SI units. DE440 GM values from https://ssd.jpl.nasa.gov/astro_par.html.
+// Mars, giant planets, and Pluto use planetary-system barycenters.
+// Original decimal vectors and independent validation epochs are in
+// reference/horizons-validation.json. Only the ten visible bodies are exported.
+pub fn solar_model_initial_state() -> Vec<Body> {
     [
-        Body {mu:1.327124400419394e+20,r:math.DVec3.new(-857286503.946925,-734608883.5335051,26854232.65526889),v:math.DVec3.new(12.39859639798033,-6.3484666111406165,-0.20378765555535172)},
-        Body {mu:22032000000000.0,r:math.DVec3.new(-58796991895.090904,-24928204041.482388,3364042452.841429),v:math.DVec3.new(8711.982611106872,-42848.56986770977,-4299.279282370732)},
-        Body {mu:324859000000000.0,r:math.DVec3.new(66973195346.355934,83371719452.45868,-2731933993.919346),v:math.DVec3.new(-27355.48307021769,21827.430707069878,1878.804135388283)},
-        Body {mu:398600435436000.0,r:math.DVec3.new(-27587948802.87251,143923958308.4676,19210643.27326417),v:math.DVec3.new(-29776.86364628585,-5535.813340802556,-0.1943387942073826)},
-        Body {mu:4902800066000.0,r:math.DVec3.new(-27435896442.301163,143575154641.9631,-11453449.89768416),v:math.DVec3.new(-28844.240124752487,-5089.320873036412,38.14177365090332)},
-        Body {mu:42828370000000.0,r:math.DVec3.new(-78900381316.82469,227437236124.12952,6722196400.986687),v:math.DVec3.new(-21997.59485544177,-5787.405095472253,418.4257990340883)},
-        Body {mu:1.267127648e+17,r:math.DVec3.new(157123083047.53568,742984074964.4736,-6597049112.712473),v:math.DVec3.new(-12931.88826194745,3325.9265140164807,275.5597502843297)},
-        Body {mu:3.79405852e+16,r:math.DVec3.new(1414498491641.126,-264717142564.2203,-51715584024.27435),v:math.DVec3.new(1240.1950243381968,9474.715727671888,-214.1375787042961)},
-        Body {mu:5794556400000000.0,r:math.DVec3.new(1660222891812.382,2406966367520.338,-12569064689.01706),v:math.DVec3.new(-5655.919533187029,3549.239591496423,86.451718277065)},
-        Body {mu:6836527100000000.0,r:math.DVec3.new(4469116163008.264,-95607825325.41801,-101026466227.93411),v:math.DVec3.new(80.38406148448846,5466.264972816109,-114.42035062529649)},
+        Body {mu:1.3271244004127942e+20,r:math.DVec3.new(-857286503.946925,-734608883.5335051,26854232.65526889),v:math.DVec3.new(12.39859639798033,-6.348466611140617,-0.2037876555553517)},
+        Body {mu:22031868551000.0,r:math.DVec3.new(-58796991895.09091,-24928204041.48239,3364042452.841429),v:math.DVec3.new(8711.982611106872,-42848.56986770977,-4299.279282370732)},
+        Body {mu:324858592000000.0,r:math.DVec3.new(66973195346.35594,83371719452.45868,-2731933993.919346),v:math.DVec3.new(-27355.48307021769,21827.43070706988,1878.804135388283)},
+        Body {mu:398600435507000.0,r:math.DVec3.new(-27587948802.87251,143923958308.4676,19210643.27326417),v:math.DVec3.new(-29776.86364628585,-5535.813340802556,-0.1943387942073826)},
+        Body {mu:4902800118000.0,r:math.DVec3.new(-27435896442.30116,143575154641.9631,-11453449.89768416),v:math.DVec3.new(-28844.24012475249,-5089.320873036412,38.14177365090332)},
+        Body {mu:42828375816000.0,r:math.DVec3.new(-78900381316.7161,227437236124.2824,6722196400.942236),v:math.DVec3.new(-21997.59488493124,-5787.405077063617,418.4258144322015)},
+        Body {mu:1.267127641e+17,r:math.DVec3.new(157123083047.5357,742984074964.4736,-6597049112.712473),v:math.DVec3.new(-12931.88826194745,3325.926514016481,275.5597502843297)},
+        Body {mu:3.79405848418e+16,r:math.DVec3.new(1414498491641.126,-264717142564.2203,-51715584024.27436),v:math.DVec3.new(1240.195024338197,9474.71572767189,-214.1375787042961)},
+        Body {mu:5794556400000000.0,r:math.DVec3.new(1660222891812.382,2406966367520.338,-12569064689.01706),v:math.DVec3.new(-5655.919533187029,3549.239591496423,86.45171827706498)},
+        Body {mu:6836527100580000.0,r:math.DVec3.new(4469116163008.264,-95607825325.41801,-101026466227.9341),v:math.DVec3.new(80.38406148448846,5466.264972816108,-114.4203506252965)},
+        Body {mu:975500000000.0,r:math.DVec3.new(2726136375463.769,-4489868090394.567,-308117733048.1794),v:math.DVec3.new(4791.691108951055,1620.148750080659,-1559.405251417457)},
     ]
 }
-
+// Seven major main-belt perturbers with NAIF GM values and independent
+// Horizons initial vectors. They are integrated, not prescribed or fitted
+// to the validation observations. Keep the existing ten-body viewer contract.
+pub fn solar_perturbing_state() -> Vec<Body> {
+    let bodies=solar_model_initial_state()
+    let perturbers:Vec<Body>=[
+        Body {mu:62628888644.409935,r:math.DVec3.new(324813750439.9524,-296390057999.3964,-69326479194.73128),v:math.DVec3.new(11195.6532102704,12139.14566444102,-1676.178255466707),},
+        Body {mu:17288232879.171513,r:math.DVec3.new(-337539568736.2804,-27014590368.40978,41804165499.61855),v:math.DVec3.new(3257.651168544907,-19848.68530674155,193.7869357326774),},
+        Body {mu:13665878145.967422,r:math.DVec3.new(88538093773.4743,-405659172536.4553,272861603847.6468),v:math.DVec3.new(14594.2939797905,132.1865432028885,-1354.242197913134),},
+        Body {mu:5625147645.385229,r:math.DVec3.new(400936974087.1589,326497088307.9934,31216177578.7646),v:math.DVec3.new(-9097.935733743414,12067.89677185487,-410.5497162716452),},
+        Body {mu:3894483148.170564,r:math.DVec3.new(226027588552.938,307805676758.5077,-88371903751.68954),v:math.DVec3.new(-16287.09066226893,10806.86340419571,3506.973166907434),},
+        Body {mu:2830409639.3299847,r:math.DVec3.new(-427332698377.4602,240411485954.509,-117572856059.5015),v:math.DVec3.new(-8311.585814445762,-12523.30701402116,-3243.428038222502),},
+        Body {mu:2683035924.2821794,r:math.DVec3.new(475880883145.6836,-56643527872.49582,-44332255569.57191),v:math.DVec3.new(85.55409071569521,16177.35228365212,-1333.006136262531),},
+    ]
+    for p in perturbers {bodies.push(p)}
+    bodies
+}
+pub fn solar_initial_state() -> Vec<Body> {
+    let all=solar_model_initial_state()
+    let visible=Vec.with_capacity<Body>(10u64)
+    for i in 0u64..10u64 {visible.push(all[i])}
+    visible
+}
+// Fixed poles at the initial epoch in the Horizons ecliptic frame. Solar J2 is an
+// approximate 2.2e-7; Earth uses the DE430 reference quadrupole value.
+// This is not an integrated spin, tide or time-varying lunar gravity model.
+pub fn solar_zonal_model() -> Vec<ZonalJ2> {
+    // IAU 1976 mean precession of the Earth pole, evaluated once at the
+    // initial epoch; no fitted orientation or daily nutation. Transform
+    // the mean pole of date back to J2000 equatorial, then ecliptic.
+    let t=(2460676.5-2451545.0)/36525.0
+    let sec=std.f64.PI/(180.0*3600.0)
+    let zeta=((2306.2181+0.30188*t+0.017998*t*t)*t)*sec
+    let theta=((2004.3109-0.42665*t-0.041833*t*t)*t)*sec
+    let obliquity=84381.448*sec
+    let x=std.f64.sin(theta)*std.f64.cos(zeta)
+    let y=-std.f64.sin(theta)*std.f64.sin(zeta)
+    let z=std.f64.cos(theta)
+    let earth=math.DVec3.new(x,y*std.f64.cos(obliquity)+z*std.f64.sin(obliquity),-y*std.f64.sin(obliquity)+z*std.f64.cos(obliquity))
+    [
+        ZonalJ2 {source:0u64,radius:696000000.0,j2:2.2e-7,pole:math.DVec3.new(0.12235349347232782,-0.0310378702450671,0.9920011457885356)},
+        ZonalJ2 {source:3u64,radius:6378136.3,j2:0.00108262545,pole:earth},
+    ]
+}
+priv fn solar_visible_frame(b:[Body]) -> Option<str> {
+    let visible=Vec.with_capacity<Body>(10u64)
+    for i in 0u64..10u64 {visible.push(b[i])}
+    frame_json(visible.view_of())
+}
 // Output a complete, directly loadable viewer document. Bounded allocation;
 // never return a truncated JSON document after a failed integration.
-pub fn solar_trajectory(days: u64) -> Option<str> {
-    if days>3660u64 {return .None}
-    let b=solar_initial_state()
+pub fn solar_trajectory(days:u64) -> Option<str> {
+    solar_trajectory_profile(days,true,true,1e-12,3600.0,2u64)
+}
+pub fn solar_trajectory_model(days:u64,extended:bool,rtol:f64,max_h:f64) -> Option<str> {
+    solar_trajectory_profile(days,extended,true,rtol,max_h,2u64)
+}
+pub fn solar_trajectory_profile(days:u64,extended:bool,perturbers:bool,rtol:f64,max_h:f64,lanes:u64) -> Option<str> {
+    if days>3660u64 || (lanes!=1u64 && lanes!=2u64 && lanes!=4u64) {return .None}
+    let b=if perturbers {solar_perturbing_state()} else {solar_model_initial_state()}
     let initial=gravity_diagnostics(b.view_of())
     if !initial.finite {return .None}
-    let sampler=trajectory_sampler(b.view_of(),4u64,1800.0)
+    let sampler=trajectory_sampler(b.view_of(),lanes,1800.0)
+    if extended {
+        let .Some(configured)=persistent_zonal(move sampler.integrator,solar_zonal_model().view_of()) else {return .None}
+        sampler.integrator=move configured
+    }
     let out=std.text.with_capacity(1024u64*(days+1u64))
-    out.push("{\"epoch_jd_tdb\":\"2460676.5\",\"frame\":\"SSB ecliptic J2000\",\"units\":\"SI\",\"sample_seconds\":86400,\"model\":\"EIH 1PN\",\"names\":[\"Sun\",\"Mercury\",\"Venus\",\"Earth\",\"Moon\",\"Mars\",\"Jupiter\",\"Saturn\",\"Uranus\",\"Neptune\"],\"frames\":[")
-    let .Some(first)=frame_json(sampler.integrator.base.view_of()) else {return .None}
+    let model=if extended {"EIH 1PN + Sun/Earth J2 + Pluto"} else {"EIH 1PN + Pluto"}
+    if perturbers { model="${model} + 7 asteroids" }
+    out.push("{\"epoch_jd_tdb\":\"2460676.5\",\"frame\":\"SSB ecliptic J2000\",\"units\":\"SI\",\"sample_seconds\":86400,\"model\":\"${model}\",\"names\":[\"Sun\",\"Mercury\",\"Venus\",\"Earth\",\"Moon\",\"Mars\",\"Jupiter\",\"Saturn\",\"Uranus\",\"Neptune\"],\"frames\":[")
+    let .Some(first)=solar_visible_frame(sampler.integrator.base.view_of()) else {return .None}
     out.push(first)
     for k in 0u64..days {
-        sampler=sample_next(move sampler,86400.0,1.0,21600.0,1e-11,0.001,1e-6,20000u64)
+        sampler=sample_next(move sampler,86400.0,1.0,max_h,rtol,0.0001,1e-8,20000u64)
         if !sampler.complete {return .None}
-        let .Some(frame)=frame_json(sampler.integrator.base.view_of()) else {return .None}
+        let .Some(frame)=solar_visible_frame(sampler.integrator.base.view_of()) else {return .None}
         out.push(",");out.push(frame)
     }
     out.push("]}")

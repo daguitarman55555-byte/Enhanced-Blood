@@ -15,8 +15,11 @@ Open http://localhost:8000/viewer/ and load the generated
 `build/solar-system.json` using the file picker. The bundled
 `viewer/initial_state.json` contains the JPL Horizons starting state
 (JD 2460676.5 TDB) and `initial_preview.json` is an immediate single-frame
-preview. The fetch script may refresh those snapshots; update native
-`solar.blood` deliberately if changing the initial conditions.
+preview. The data script regenerates these snapshots from the pinned observation
+record. Optional `--refresh PATH` writes a separate candidate observation
+archive; update native `solar.blood` deliberately if changing initial
+conditions. The solver integrates Pluto and seven asteroids as invisible
+perturbers; the ten displayed bodies remain unchanged.
 
 Positions are in meters. Frames are one simulated day apart; playback is
 30 samples/sec, not physical real time. Planet radii are exaggerated.

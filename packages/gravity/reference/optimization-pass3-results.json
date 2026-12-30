@@ -1,0 +1,375 @@
+{
+  "baseline_revision": "874902d658c8f031b803b3a14700ff2a09c19175",
+  "compiler": "Blood 0.0.26; Clang/LLD 19.1.7",
+  "test_count": 36,
+  "timing_note": "Alternating wall-clock runs; concurrent host work. Workload-specific, not universal speed bounds. Long particle gates ran before equivalent root seed tightening.",
+  "particle_benchmarks": {
+    "precision-benchmark": {
+      "runs": {
+        "gravity-final": [
+          0.9156378389998281,
+          0.8570743520003816,
+          0.8677006650000294
+        ],
+        "gravity-pass3c": [
+          0.8583315159999074,
+          1.0090805259997069,
+          0.7118313390001276
+        ]
+      },
+      "medians": {
+        "gravity-final": 0.8677006650000294,
+        "gravity-pass3c": 0.8583315159999074
+      },
+      "results": {
+        "gravity-final": "steps=3000 error_upper=5.44178490741967e-131 exact_error_upper=39553/2^448 target_pass=true",
+        "gravity-pass3c": "steps=3000 error_upper=5.44178490741967e-131 exact_error_upper=39553/2^448 target_pass=true"
+      }
+    },
+    "precision-1pn-benchmark": {
+      "runs": {
+        "gravity-final": [
+          2.7462863410000864,
+          2.682666175000122,
+          2.246650232999855
+        ],
+        "gravity-pass3c": [
+          1.811632378000013,
+          1.6256788769997002,
+          1.7225741910001489
+        ]
+      },
+      "medians": {
+        "gravity-final": 2.682666175000122,
+        "gravity-pass3c": 1.7225741910001489
+      },
+      "results": {
+        "gravity-final": "steps=3000 error_upper=5.37148045294867e-131 exact_error_upper=39042/2^448 target_pass=true",
+        "gravity-pass3c": "steps=3000 error_upper=5.37148045294867e-131 exact_error_upper=39042/2^448 target_pass=true"
+      }
+    },
+    "certified-benchmark": {
+      "runs": {
+        "gravity-final": [
+          0.4863254400002006,
+          0.5821342030003507,
+          0.6097570130000349
+        ],
+        "gravity-pass3c": [
+          0.3671374779996768,
+          0.3082182399998601,
+          0.4101420629999666
+        ]
+      },
+      "medians": {
+        "gravity-final": 0.5821342030003507,
+        "gravity-pass3c": 0.3671374779996768
+      },
+      "results": {
+        "gravity-final": "certified=true accepted=200 width_bound=1.489503880037757e-128 exact_width=10826291/2^448 last_remainder=3.726273669065667e-131",
+        "gravity-pass3c": "certified=true accepted=200 width_bound=1.489503880037757e-128 exact_width=10826291/2^448 last_remainder=3.726273669065667e-131"
+      }
+    },
+    "certified-1pn-benchmark": {
+      "runs": {
+        "gravity-final": [
+          1.2989901419996386,
+          1.395219879999786,
+          1.5065810309997687
+        ],
+        "gravity-pass3c": [
+          0.7911880149999888,
+          0.8541558820002138,
+          0.7179950790000476
+        ]
+      },
+      "medians": {
+        "gravity-final": 1.395219879999786,
+        "gravity-pass3c": 0.7911880149999888
+      },
+      "results": {
+        "gravity-final": "certified=true accepted=200 width_bound=1.4951071863337265e-128 exact_width=10867018/2^448 last_remainder=3.7403070435393306e-131",
+        "gravity-pass3c": "certified=true accepted=200 width_bound=1.4950798074952926e-128 exact_width=10866819/2^448 last_remainder=3.7403070435393306e-131"
+      }
+    },
+    "certified-3body-benchmark": {
+      "runs": {
+        "gravity-final": [
+          3.120882934000292,
+          2.612103064999701,
+          2.44369018999987
+        ],
+        "gravity-pass3c": [
+          2.131347483999889,
+          2.0884163689997877,
+          1.8435561800001778
+        ]
+      },
+      "medians": {
+        "gravity-final": 2.612103064999701,
+        "gravity-pass3c": 2.0884163689997877
+      },
+      "results": {
+        "gravity-final": "certified=true accepted=50 max_width=2.272929702391732e-125 midpoint_error_bound=1.1364648512646571e-125 exact_midpoint_error_bound=8260266627/2^448",
+        "gravity-pass3c": "certified=true accepted=50 max_width=2.272929702391732e-125 midpoint_error_bound=1.1364648512646571e-125 exact_midpoint_error_bound=8260266627/2^448"
+      }
+    }
+  },
+  "adm_benchmark": {
+    "times": {
+      "gravity-adm-before": [
+        2.083660822999718,
+        1.8026122720002604,
+        1.9776805389997207,
+        1.717398301999765,
+        2.3617984320003416
+      ],
+      "gravity-pass3f": [
+        0.8315515900003447,
+        1.0394096889999673,
+        0.8726487109997834,
+        0.7275447950000853,
+        0.6776313099999243
+      ]
+    },
+    "results": {
+      "gravity-adm-before": "steps=100 cells=4096 max_error=1.4769435674466536e-14 hamiltonian=2.3425705819590803e-14 momentum=0.0",
+      "gravity-pass3f": "steps=100 cells=4096 max_error=1.4769435674466536e-14 hamiltonian=2.3425705819590803e-14 momentum=0.0"
+    }
+  },
+  "solar_same_model_eih_benchmark": {
+    "gravity-pass3f": [
+      0.8820305180001924,
+      0.9801450859999932,
+      1.0409745629999634,
+      1.2072540929998468,
+      0.8710477629997513
+    ],
+    "gravity-pass3g": [
+      0.7821789839999838,
+      0.8586184000000685,
+      1.6265161169999374,
+      0.979347166000025,
+      0.8280515090000335
+    ]
+  },
+  "solar_lanes_benchmark": {
+    "1": [
+      4.08831808900004,
+      3.8155404110002564,
+      4.152508408000358,
+      5.3886204219998035,
+      3.82608276999963
+    ],
+    "2": [
+      5.231744251999771,
+      3.210589074999916,
+      2.783546657000443,
+      3.415127542999926,
+      3.1447443920001206
+    ],
+    "4": [
+      4.445652298999903,
+      3.254062640000029,
+      4.258536618999642,
+      4.060557900000276,
+      2.83127759800027
+    ]
+  },
+  "full_particle_gate_outputs": {
+    "pass3-full-certified-1pn-benchmark": "certified=true accepted=100000 width_bound=3.8435132769203296e-124 exact_width=279361428701/2^448 last_remainder=4.2529379581360916e-131\n\nreal\t6m47.671s\nuser\t6m46.294s\nsys\t0m0.419s",
+    "pass3-full-certified-benchmark": "certified=true accepted=100000 width_bound=3.824070760076314e-124 exact_width=277948271287/2^448 last_remainder=4.233814045863158e-131\n\nreal\t2m49.921s\nuser\t2m49.639s\nsys\t0m0.059s",
+    "pass3-full-precision-1pn-benchmark": "steps=100000 error_upper=6.975380962143164e-129 exact_error_upper=5069977/2^448 target_pass=true\n\nreal\t1m3.536s\nuser\t1m3.462s\nsys\t0m0.028s",
+    "pass3-full-precision-benchmark": "steps=100000 error_upper=6.978001901199274e-129 exact_error_upper=5071882/2^448 target_pass=true\n\nreal\t0m41.782s\nuser\t0m41.736s\nsys\t0m0.010s",
+    "pass3-threebody-1000": "certified=true accepted=1000 max_width=4.542492837870878e-124 midpoint_error_bound=2.271246418935439e-124 exact_midpoint_error_bound=165082984970/2^448"
+  },
+  "ephemeris_discrepancies_m": {
+    "Sun": {
+      "0": {
+        "before_m": 0.0,
+        "after_m": 0.0
+      },
+      "1": {
+        "before_m": 0.001121153073845101,
+        "after_m": 0.00015944990303202986
+      },
+      "30": {
+        "before_m": 0.991655965405765,
+        "after_m": 0.14409288285349112
+      },
+      "365": {
+        "before_m": 153.89643514499954,
+        "after_m": 19.831551053674055
+      }
+    },
+    "Mercury": {
+      "0": {
+        "before_m": 8.529922399520072e-06,
+        "after_m": 0.0
+      },
+      "1": {
+        "before_m": 0.0019063033577617814,
+        "after_m": 0.0004568192056990094
+      },
+      "30": {
+        "before_m": 3.0983408879408394,
+        "after_m": 0.4284677112884508
+      },
+      "365": {
+        "before_m": 297.2292690596607,
+        "after_m": 26.343604303637804
+      }
+    },
+    "Venus": {
+      "0": {
+        "before_m": 7.62939453125e-06,
+        "after_m": 0.0
+      },
+      "1": {
+        "before_m": 0.0012008183631960338,
+        "after_m": 0.00047627224838298364
+      },
+      "30": {
+        "before_m": 0.9736979246761259,
+        "after_m": 0.42877950842250195
+      },
+      "365": {
+        "before_m": 137.3599278871053,
+        "after_m": 20.64530271709925
+      }
+    },
+    "Earth": {
+      "0": {
+        "before_m": 0.0,
+        "after_m": 0.0
+      },
+      "1": {
+        "before_m": 0.05308200932377968,
+        "after_m": 0.0008923527622535146
+      },
+      "30": {
+        "before_m": 16.830728440036516,
+        "after_m": 0.36814511179428755
+      },
+      "365": {
+        "before_m": 461.27172995784315,
+        "after_m": 45.57666624594822
+      }
+    },
+    "Moon": {
+      "0": {
+        "before_m": 3.814697265625e-06,
+        "after_m": 0.0
+      },
+      "1": {
+        "before_m": 4.237082477645637,
+        "after_m": 0.10790354854453418
+      },
+      "30": {
+        "before_m": 1362.2629712678788,
+        "after_m": 53.61941541936724
+      },
+      "365": {
+        "before_m": 17011.708033509214,
+        "after_m": 661.9349940686917
+      }
+    },
+    "Mars": {
+      "0": {
+        "before_m": 0.19273148461454123,
+        "after_m": 0.0
+      },
+      "1": {
+        "before_m": 3.262229867004445,
+        "after_m": 0.000921915042875595
+      },
+      "30": {
+        "before_m": 99.24131903841106,
+        "after_m": 0.6689518034476345
+      },
+      "365": {
+        "before_m": 3667.903132754177,
+        "after_m": 79.53717922056093
+      }
+    },
+    "Jupiter": {
+      "0": {
+        "before_m": 3.0517578125e-05,
+        "after_m": 0.0
+      },
+      "1": {
+        "before_m": 0.0007331622127181206,
+        "after_m": 0.0008553693092821128
+      },
+      "30": {
+        "before_m": 0.9498565018403556,
+        "after_m": 0.44908657727513984
+      },
+      "365": {
+        "before_m": 148.20201499866607,
+        "after_m": 68.58987849867341
+      }
+    },
+    "Saturn": {
+      "0": {
+        "before_m": 7.62939453125e-06,
+        "after_m": 0.0
+      },
+      "1": {
+        "before_m": 0.0005116247170806576,
+        "after_m": 0.0003247649635893671
+      },
+      "30": {
+        "before_m": 0.2565555920134449,
+        "after_m": 0.02824545289389999
+      },
+      "365": {
+        "before_m": 41.576376926583286,
+        "after_m": 4.093573595812283
+      }
+    },
+    "Uranus": {
+      "0": {
+        "before_m": 0.0,
+        "after_m": 0.0
+      },
+      "1": {
+        "before_m": 0.0010918900415082407,
+        "after_m": 0.0014850690436307554
+      },
+      "30": {
+        "before_m": 0.1313681836821387,
+        "after_m": 0.20914800890602997
+      },
+      "365": {
+        "before_m": 19.44363888261252,
+        "after_m": 30.412157227545478
+      }
+    },
+    "Neptune": {
+      "0": {
+        "before_m": 1.52587890625e-05,
+        "after_m": 0.0
+      },
+      "1": {
+        "before_m": 0.002937346619294605,
+        "after_m": 0.0009841623227903502
+      },
+      "30": {
+        "before_m": 0.4410462356583966,
+        "after_m": 0.4940837942395739
+      },
+      "365": {
+        "before_m": 64.07655747887176,
+        "after_m": 72.40463717751933
+      }
+    }
+  },
+  "maximum_default_refined_daily_difference_m": 0.4703460322379935,
+  "one_year_median_seconds": {
+    "previous": 0.02304970500017589,
+    "default": 0.4090830159998404,
+    "fast": 0.1497980799999823,
+    "refined": 0.7134808619998694
+  }
+}

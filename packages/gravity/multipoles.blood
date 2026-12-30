@@ -1,0 +1,38 @@
+namespace gravity
+
+// Axisymmetric degree-two exterior gravity. SI units. The pole is a fixed
+// inertial unit vector, not an integrated spin/torque model.
+// U_j/ m_j = -mu_i/r * [1-J2*(R/r)^2*P2(pole dot n)].
+// Apply equal-and-opposite translational force to the source (even when
+// the target mass is zero). No empirical tuning to the reference trajectory.
+@derive(Copy)
+pub struct ZonalJ2 {
+    pub source:u64,
+    pub radius:f64,
+    pub j2:f64,
+    pub pole:math.DVec3,
+}
+pub fn valid_zonal_j2(z:ZonalJ2,n:u64) -> bool {
+    z.source<n && z.radius.is_finite() && z.radius>0.0 && z.j2.is_finite() && z.pole.is_finite() && (z.pole.length_sq()-1.0).abs()<1e-12
+}
+pub fn apply_zonal_j2(b:[Body],zonal:[ZonalJ2],mut w:ForceWorkspace) -> bool {
+    for z in zonal {
+        let i=z.source
+        if !valid_zonal_j2(z,b.len()) || b[i].mu<=0.0 {return false}
+        let scale=1.5*z.j2*z.radius*z.radius
+        if !scale.is_finite(){return false}
+        for j in 0u64..b.len(){
+            if i==j {continue}
+            let inv=w.inv[i*w.n+j]
+            if !inv.is_finite() || inv<=0.0 || inv*z.radius>=1.0 {return false}
+            let n=b[j].r.sub(b[i].r).scale(inv)
+            let p=z.pole.dot(n)
+            let inv2=inv*inv
+            let unit=n.scale(5.0*p*p-1.0).sub(z.pole.scale(2.0*p)).scale(scale*inv2*inv2)
+            w.out[j]=w.out[j].add(unit.scale(b[i].mu))
+            w.out[i]=w.out[i].sub(unit.scale(b[j].mu))
+            if !w.out[i].is_finite() || !w.out[j].is_finite(){return false}
+        }
+    }
+    true
+}
