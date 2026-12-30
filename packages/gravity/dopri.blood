@@ -15,29 +15,33 @@ priv fn dp_copy(b: [Body]) -> Vec<Body> {
     out
 }
 
-pub fn dopri_trial(b: [Body], h: f64, rtol: f64, atol_r: f64, atol_v: f64) -> AdaptiveTrial {
-    let a1 = rhs_cached(b)
-    let s2 = dp_stage(b,b,a1.view_of(),h,1.0/5.0,dp_copy(b))
+pub struct FsalTrial {
+    pub trial: AdaptiveTrial,
+    pub endpoint: Vec<math.DVec3>,
+}
+
+pub fn dopri_fsal(b: [Body], a1: [math.DVec3], h: f64, rtol: f64, atol_r: f64, atol_v: f64) -> FsalTrial {
+    let s2 = dp_stage(b,b,a1,h,1.0/5.0,dp_copy(b))
     let a2 = rhs_cached(s2.view_of())
-    let s3 = dp_stage(b,b,a1.view_of(),h,3.0/40.0,dp_copy(b))
+    let s3 = dp_stage(b,b,a1,h,3.0/40.0,dp_copy(b))
     let s3 = dp_stage(b,s2.view_of(),a2.view_of(),h,9.0/40.0,move s3)
     let a3 = rhs_cached(s3.view_of())
-    let s4 = dp_stage(b,b,a1.view_of(),h,44.0/45.0,dp_copy(b))
+    let s4 = dp_stage(b,b,a1,h,44.0/45.0,dp_copy(b))
     let s4 = dp_stage(b,s2.view_of(),a2.view_of(),h,-56.0/15.0,move s4)
     let s4 = dp_stage(b,s3.view_of(),a3.view_of(),h,32.0/9.0,move s4)
     let a4 = rhs_cached(s4.view_of())
-    let s5 = dp_stage(b,b,a1.view_of(),h,19372.0/6561.0,dp_copy(b))
+    let s5 = dp_stage(b,b,a1,h,19372.0/6561.0,dp_copy(b))
     let s5 = dp_stage(b,s2.view_of(),a2.view_of(),h,-25360.0/2187.0,move s5)
     let s5 = dp_stage(b,s3.view_of(),a3.view_of(),h,64448.0/6561.0,move s5)
     let s5 = dp_stage(b,s4.view_of(),a4.view_of(),h,-212.0/729.0,move s5)
     let a5 = rhs_cached(s5.view_of())
-    let s6 = dp_stage(b,b,a1.view_of(),h,9017.0/3168.0,dp_copy(b))
+    let s6 = dp_stage(b,b,a1,h,9017.0/3168.0,dp_copy(b))
     let s6 = dp_stage(b,s2.view_of(),a2.view_of(),h,-355.0/33.0,move s6)
     let s6 = dp_stage(b,s3.view_of(),a3.view_of(),h,46732.0/5247.0,move s6)
     let s6 = dp_stage(b,s4.view_of(),a4.view_of(),h,49.0/176.0,move s6)
     let s6 = dp_stage(b,s5.view_of(),a5.view_of(),h,-5103.0/18656.0,move s6)
     let a6 = rhs_cached(s6.view_of())
-    let s7 = dp_stage(b,b,a1.view_of(),h,35.0/384.0,dp_copy(b))
+    let s7 = dp_stage(b,b,a1,h,35.0/384.0,dp_copy(b))
     let s7 = dp_stage(b,s3.view_of(),a3.view_of(),h,500.0/1113.0,move s7)
     let s7 = dp_stage(b,s4.view_of(),a4.view_of(),h,125.0/192.0,move s7)
     let s7 = dp_stage(b,s5.view_of(),a5.view_of(),h,-2187.0/6784.0,move s7)
@@ -51,5 +55,11 @@ pub fn dopri_trial(b: [Body], h: f64, rtol: f64, atol_r: f64, atol_v: f64) -> Ad
         let ev = dv.length()/(atol_v+rtol*std.f64.max(b[i].v.length(),s7[i].v.length()))
         if !std.f64.is_finite(er) || !std.f64.is_finite(ev) { error = std.f64.max(error,2.0) } else { error = std.f64.max(error,std.f64.max(er,ev)) }
     }
-    AdaptiveTrial { state: s7, error, accepted: error <= 1.0 }
+    FsalTrial { trial: AdaptiveTrial { state: s7, error, accepted: error <= 1.0 }, endpoint: a7 }
+}
+
+pub fn dopri_trial(b: [Body], h: f64, rtol: f64, atol_r: f64, atol_v: f64) -> AdaptiveTrial {
+    let a = rhs_cached(b)
+    let result = dopri_fsal(b,a.view_of(),h,rtol,atol_r,atol_v)
+    move result.trial
 }
