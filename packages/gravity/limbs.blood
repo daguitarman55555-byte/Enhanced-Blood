@@ -1,0 +1,63 @@
+namespace gravity
+
+// Little-endian radix 2^16. Each limb is in [0,65535].
+// Fixed-width integer foundation, not yet a floating-point format.
+pub struct UInt512 {
+    pub limbs: Vec<u64>,
+}
+
+pub fn uint512_zero() -> UInt512 {
+    UInt512 { limbs: Vec.filled<u64>(32u64,0u64) }
+}
+
+pub fn uint512_add(a: [u64], b: [u64], out: UInt512) -> (UInt512,u64) {
+    let carry = 0u64
+    for i in 0u64..32u64 {
+        let s = a[i]+b[i]+carry
+        out.limbs[i] = s%65536u64
+        carry = s/65536u64
+    }
+    (move out,carry)
+}
+
+pub fn uint512_sub(a: [u64], b: [u64], out: UInt512) -> (UInt512,u64) {
+    let borrow = 0u64
+    for i in 0u64..32u64 {
+        let rhs = b[i]+borrow
+        if a[i] >= rhs {
+            out.limbs[i] = a[i]-rhs
+            borrow = 0u64
+        } else {
+            out.limbs[i] = 65536u64+a[i]-rhs
+            borrow = 1u64
+        }
+    }
+    (move out,borrow)
+}
+
+// Exact full-width product. Caller supplies 64 output limbs.
+// Inner accumulation is bounded by 2^32-1.
+pub fn uint512_mul_full(a: [u64], b: [u64], out: Vec<u64>) -> Vec<u64> {
+    for i in 0u64..64u64 { out[i] = 0u64 }
+    for i in 0u64..32u64 {
+        let carry = 0u64
+        for j in 0u64..32u64 {
+            let k = i+j
+            let s = out[k]+a[i]*b[j]+carry
+            out[k] = s%65536u64
+            carry = s/65536u64
+        }
+        out[i+32u64] = carry
+    }
+    out
+}
+
+pub fn uint512_compare(a: [u64], b: [u64]) -> i64 {
+    let i = 32u64
+    while i > 0u64 {
+        i -= 1u64
+        if a[i] > b[i] { return 1 }
+        if a[i] < b[i] { return -1 }
+    }
+    0
+}
