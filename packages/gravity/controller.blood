@@ -21,15 +21,18 @@ pub fn advance(b: [Body], duration: f64, initial_h: f64, min_h: f64, max_h: f64,
         return AdvanceResult { state, elapsed: t, next_h: h, accepted_steps: accepted, rejected_steps: rejected, complete: false }
     }
     h = std.f64.max(min_h,std.f64.min(max_h,h))
+    let derivative = rhs_cached(state.view_of())
     for k in 0u64..budget {
         if t >= duration { break }
         let dt = std.f64.min(h,duration-t)
         if t+dt <= t { break }
-        let trial = dopri_trial(state.view_of(),dt,rtol,atol_r,atol_v)
+        let fsal = dopri_fsal(state.view_of(),derivative.view_of(),dt,rtol,atol_r,atol_v)
+        let trial = move fsal.trial
         // Conservative discrete controller avoids dependence on pow implementation.
         let factor = if trial.error > 1.0 { 0.5 } else if trial.error < 0.03125 { 2.0 } else if trial.error < 0.25 { 1.25 } else { 1.0 }
         if trial.accepted {
             state = move trial.state
+            derivative = move fsal.endpoint
             t += dt
             accepted += 1u64
         } else {
