@@ -1,0 +1,92 @@
+namespace gravity
+
+test "ADM Minkowski exact discrete fixed point and constraints" {
+    let grid=AdmGrid {nx:5u64,ny:5u64,nz:5u64,dx:0.2,dy:0.2,dz:0.2}
+    let .Some(w)=adm_workspace(grid) else {assert false;return}
+    let state=Vec.filled<AdmCell>(125u64,adm_minkowski())
+    for i in 0u64..4u64 {assert adm_step(mut w,mut state,0.01)}
+    assert w.last_hamiltonian==0.0 && w.last_momentum==0.0
+    for a in state {assert a.g[0u64]==1.0 && a.g[4u64]==1.0 && a.g[8u64]==1.0 && a.k[0u64]==0.0}
+    state[0u64].g[0u64]=0.0
+    assert !adm_step(mut w,mut state,0.01)
+    assert w.steps==4u64 && state[0u64].g[0u64]==0.0
+}
+priv fn kasner(t:f64) -> AdmCell {
+    let a=adm_minkowski()
+    let p:[f64;3]=[2.0/3.0,2.0/3.0,-1.0/3.0]
+    for i in 0u64..3u64 {
+        a.g[4u64*i]=std.f64.pow(t,2.0*p[i])
+        a.k[4u64*i]=-p[i]*a.g[4u64*i]/t
+    }
+    a
+}
+priv fn kasner_error(steps:u64) -> f64 {
+    let grid=AdmGrid {nx:5u64,ny:5u64,nz:5u64,dx:0.5,dy:0.5,dz:0.5}
+    let .Some(w)=adm_workspace(grid) else {assert false;return 1.0}
+    let state=Vec.filled<AdmCell>(125u64,kasner(1.0))
+    for i in 0u64..steps {assert adm_step(mut w,mut state,0.2/steps.to_f64())}
+    let exact=kasner(1.2)
+    let err=0.0
+    for i in 0u64..9u64 {
+        err=std.f64.max(err,std.f64.max((state[0u64].g[i]-exact.g[i]).abs(),(state[0u64].k[i]-exact.k[i]).abs()))
+    }
+    assert w.last_hamiltonian<1e-4 && w.last_momentum==0.0
+    err
+}
+test "nonlinear vacuum Kasner solution converges at fourth temporal order" {
+    let a=kasner_error(4u64)
+    let b=kasner_error(8u64)
+    let c=kasner_error(16u64)
+    assert a/b>12.0 && b/c>12.0 && c<1e-7
+}
+priv fn conformal_ricci_error(nx:u64) -> f64 {
+    let dx=2.0*std.f64.PI/nx.to_f64()
+    let grid=AdmGrid{nx,ny:5u64,nz:5u64,dx,dy:1.0,dz:1.0}
+    let .Some(w)=adm_workspace(grid) else {assert false;return 1.0}
+    let state=Vec.with_capacity<AdmCell>(nx*25u64)
+    for i in 0u64..(nx*25u64) {
+        let p=0.1*std.f64.sin((i%nx).to_f64()*dx)
+        let e=std.f64.exp(2.0*p)
+        let a=adm_minkowski()
+        a.g[0u64]=e;a.g[4u64]=e;a.g[8u64]=e
+        state.push(a)
+    }
+    assert adm_ricci(mut w,state.view_of())
+    let err=0.0
+    for i in 0u64..nx {
+        let theta=i.to_f64()*dx
+        let dp=0.1*std.f64.cos(theta)
+        let ddp=-0.1*std.f64.sin(theta)
+        let r=adm_ricci_at(w,i)
+        err=std.f64.max(err,(r[0u64]+2.0*ddp).abs())
+        err=std.f64.max(err,(r[4u64]+ddp+dp*dp).abs())
+        err=std.f64.max(err,(r[8u64]+ddp+dp*dp).abs())
+        assert r[1u64].abs()<1e-12 && r[2u64].abs()<1e-12 && r[5u64].abs()<1e-12
+    }
+    err
+}
+test "spatial nonlinear conformal Ricci converges at fourth order" {
+    let a=conformal_ricci_error(16u64)
+    let b=conformal_ricci_error(32u64)
+    assert a/b>10.0 && b<0.0001
+}
+
+priv fn scalar_frw(t:f64) -> AdmCell {
+    let a=adm_minkowski()
+    let g=std.f64.pow(t,2.0/3.0)
+    for i in 0u64..3u64 {a.g[4u64*i]=g;a.k[4u64*i]=-g/(3.0*t)}
+    let c=1.0/std.f64.sqrt(12.0*std.f64.PI)
+    a.phi=c*std.f64.ln(t);a.pi=c/t
+    a
+}
+test "fully coupled Einstein scalar FRW exact solution" {
+    let grid=AdmGrid {nx:5u64,ny:5u64,nz:5u64,dx:0.5,dy:0.5,dz:0.5}
+    let .Some(w)=adm_workspace(grid) else {assert false;return}
+    let data=Vec.filled<AdmCell>(125u64,scalar_frw(1.0))
+    for i in 0u64..20u64 {assert adm_step(mut w,mut data,0.01)}
+    let ref=scalar_frw(1.2)
+    let actual=data[0u64]
+    assert (actual.phi-ref.phi).abs()<1e-8 && (actual.pi-ref.pi).abs()<1e-8
+    assert (actual.g[0u64]-ref.g[0u64]).abs()<1e-8 && (actual.k[0u64]-ref.k[0u64]).abs()<1e-8
+    assert w.last_hamiltonian<1e-8 && w.last_momentum==0.0
+}

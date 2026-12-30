@@ -1,0 +1,93 @@
+namespace gravity
+
+// Exact Schwarzschild geodesic in isotropic Cartesian coordinates, using
+// coordinate time. r=R (isotropic radius), q=GM/(c^2 R).
+// Metric: ds^2=-A c^2 dt^2+B dX^2,
+// A=((1-q/2)/(1+q/2))^2, B=(1+q/2)^4.
+// All-order coordinate acceleration follows from the geodesic equation:
+// a=(mu/R^3){X[-(1-q/2)/(1+q/2)^7-beta^2/(1+q/2)]
+// + (X dot v)*v/c^2 [2/(1-q^2/4)+2/(1+q/2)]}.
+// Truncate consistently at 2PN by expanding the scalar coefficients
+// through c^-4. The result is in *isotropic* coordinates, not general EIH
+// 2PN. Exact mode rejects R<=GM/(2c^2) via a positive reciprocal guard.
+// Input and output have 6 components; no backreaction, spin, or multipoles.
+pub fn precision_schwarzschild_cartesian(mu:Fixed,inv_c2:Fixed,exact:bool,order:u64) -> PrecisionTaylor fails {PrecisionFault,std.DivByZero} {
+    if mu.is_neg() || mu.is_zero() || inv_c2.is_neg() || order<3u64 || order>64u64 {fail PrecisionFault.InvalidState {}}
+    let g=jet_graph(6u64)
+    let one=g.one;let zero=g.zero
+    let m=jet_const(mut g,mu)
+    let c2=jet_const(mut g,inv_c2)
+    let half=jet_const(mut g,Fixed.ratio(1,2)?)
+    let two=jet_const(mut g,Fixed.from_int(2))
+    let four=jet_const(mut g,Fixed.from_int(4))
+    let r=jposition(0u64);let v=jvelocity(0u64)
+    let rr=jdot(mut g,r,r)
+    let x=jet_op(mut g,J_INVROOT,rr,zero)
+    let x2=jmul(mut g,x,x)
+    let x3=jmul(mut g,x2,x)
+    let grav=jmul(mut g,m,x3)
+    let mr=jmul(mut g,m,x)
+    let u=jmul(mut g,mr,c2)
+    let uhalf=jmul(mut g,u,half)
+    let vv=jdot(mut g,v,v)
+    let beta2=jmul(mut g,vv,c2)
+    let radial=zero
+    let tangent=zero
+    if exact {
+        let plus=jadd(mut g,one,uhalf)
+        let minus=jsub(mut g,one,uhalf)
+        let p=jet_op(mut g,J_POSRECIP,plus,zero)
+        let p2=jmul(mut g,p,p)
+        let p4=jmul(mut g,p2,p2)
+        let p6=jmul(mut g,p4,p2)
+        let p7=jmul(mut g,p6,p)
+        let a=jmul(mut g,minus,p7)
+        let b=jmul(mut g,beta2,p)
+        let ab=jadd(mut g,a,b)
+        radial=jsub(mut g,zero,ab)
+        let pd=jmul(mut g,plus,minus)
+        let rec=jet_op(mut g,J_POSRECIP,pd,zero)
+        let sum=jadd(mut g,rec,p)
+        tangent=jmul(mut g,two,sum)
+    } else {
+        let coeff=jet_const(mut g,Fixed.ratio(35,4)?)
+        let u2=jmul(mut g,u,u)
+        let uv=jmul(mut g,uhalf,beta2)
+        let u4=jmul(mut g,four,u)
+        let cterm=jmul(mut g,coeff,u2)
+        let t0=jsub(mut g,u4,one)
+        let t1=jsub(mut g,t0,beta2)
+        let t2=jsub(mut g,t1,cterm)
+        radial=jadd(mut g,t2,uv)
+        tangent=jsub(mut g,four,u)
+    }
+    let f=jmul(mut g,grav,radial)
+    let ar=jscale(mut g,r,f)
+    let rv=jdot(mut g,r,v)
+    let tc=jmul(mut g,tangent,c2)
+    let trv=jmul(mut g,tc,rv)
+    let vt=jmul(mut g,grav,trv)
+    let at=jscale(mut g,v,vt)
+    let a=jvadd(mut g,ar,at)
+    let deriv: Vec<u64>=[v.x,v.y,v.z,a.x,a.y,a.z]
+    jet_workspace(move g,move deriv,order)
+}
+
+// Exact frequency of an exterior circular timelike orbit in isotropic
+// radius: areal radius R_areal=R(1+q/2)^2, Omega^2=mu/R_areal^3.
+// Coordinate time and normalized radius are the same as the graph.
+pub fn schwarzschild_circular_speed(mu:Fixed,inv_c2:Fixed,r:Fixed) -> FixedInterval fails {PrecisionFault,std.DivByZero} {
+    if !r.is_neg() && !r.is_zero() && !mu.is_zero() && !mu.is_neg() && !inv_c2.is_neg() {
+        let one=FixedInterval.point(Fixed.one())
+        let ri=FixedInterval.point(r)
+        let mi=FixedInterval.point(mu)
+        let q=mi.mul(FixedInterval.point(inv_c2)).div(ri)?
+        // Restrict to R_areal>3m (timelike circular orbits).
+        let plus=one.add(q.div_nat(2u64)?)
+        let areal=ri.mul(plus.square())
+        if areal.lo.cmp(mi.mul(FixedInterval.point(inv_c2)).hi.mul_int(3))==.Greater && q.hi.cmp(Fixed.from_int(2))==.Less {
+            return mi.div(areal.square().mul(areal))?.sqrt()?.mul(ri)
+        }
+    }
+    fail PrecisionFault.InvalidState {}
+}

@@ -55,6 +55,18 @@ pub fn central_step(mu: f64, b: Body, h: f64) -> Body {
 
 pub fn main() needs { std.sys.Stdio, std.sys.Env } fails { std.sys.IoError } {
     let args=std.os.args()
+    if args.len()==2u64 && (args[0]=="--certified-benchmark" || args[0]=="--certified-1pn-benchmark" || args[0]=="--certified-3body-benchmark") {
+        let output=try {
+            let steps=std.bigint.BigInt.parse(args[1])?.to_u64_checked()?
+            if args[0]=="--certified-3body-benchmark" {certified_threebody_report(steps)?} else {certified_circle_report(steps,args[0]=="--certified-1pn-benchmark")?}
+        } catch {
+            std.Malformed { .. } | std.Overflow {} => "INVALID steps",
+            std.DivByZero {} => "FAILED division",
+            PrecisionFault.InvalidInterval {} | PrecisionFault.NegativeRoot {} | PrecisionFault.InvalidState {} | PrecisionFault.Singular {} | PrecisionFault.Budget {} => "FAILED certification",
+        }
+        std.sys.Stdio.write_out("${output}\n")?
+        return
+    }
     if args.len()==2u64 && (args[0]=="--precision-benchmark" || args[0]=="--precision-1pn-benchmark") {
         let output=try {
             let steps=std.bigint.BigInt.parse(args[1])?.to_u64_checked()?

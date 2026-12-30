@@ -1,0 +1,96 @@
+namespace gravity
+
+// Relative motion of nonspinning compact point masses in harmonic COM
+// coordinates, through conservative 2PN. Blanchet & Iyer (2003), equations
+// (3.16)-(3.18), DOI 10.1088/0264-9381/20/4/309.
+// mu=G(m1+m2) in normalized units; eta=m1*m2/(m1+m2)^2 is an exact
+// dyadic model parameter (0 <= eta <= 1/4). The six state variables are
+// relative position and velocity, NOT individual barycentric coordinates.
+// Parameters and coefficients are represented by the same graph used
+// for independently outward-rounded certified integration.
+// No spurious pairwise superposition into the general N-body EIH model.
+priv fn pn_coeff(mut g:JetGraph,eta:u64,eta2:u64,a:i64,b:i64,c:i64) -> u64 fails {std.DivByZero} {
+    let aa=jet_const(mut g,Fixed.ratio(a,8)?)
+    let bb=jet_const(mut g,Fixed.ratio(b,8)?)
+    let cc=jet_const(mut g,Fixed.ratio(c,8)?)
+    let bpart=jmul(mut g,bb,eta)
+    let cpart=jmul(mut g,cc,eta2)
+    let result=jadd(mut g,bpart,cpart)
+    jadd(mut g,aa,result)
+}
+pub fn precision_binary_2pn(mu:Fixed,eta:Fixed,inv_c2:Fixed,order:u64) -> PrecisionTaylor fails {PrecisionFault,std.DivByZero} {
+    if mu.is_neg() || mu.is_zero() || eta.is_neg() || eta.cmp(Fixed.ratio(1,4)?)==.Greater || inv_c2.is_neg() || order<3u64 || order>64u64 {fail PrecisionFault.InvalidState {}}
+    let g=jet_graph(6u64)
+    let zero=g.zero;let one=g.one
+    let m=jet_const(mut g,mu)
+    let c=jet_const(mut g,inv_c2)
+    let nu=if eta.is_zero() {zero} else {jet_const(mut g,eta)}
+    let nu2=jmul(mut g,nu,nu)
+    let r=jposition(0u64);let v=jvelocity(0u64)
+    let rr=jdot(mut g,r,r)
+    let x=jet_op(mut g,J_INVROOT,rr,zero)
+    let xx=jmul(mut g,x,x)
+    let xxx=jmul(mut g,xx,x)
+    let grav=jmul(mut g,m,xxx)
+    let mx=jmul(mut g,m,x)
+    let q=jmul(mut g,mx,c)
+    let vv=jdot(mut g,v,v)
+    let b=jmul(mut g,vv,c)
+    let rv=jdot(mut g,r,v)
+    let nv=jmul(mut g,rv,x)
+    let nv2=jmul(mut g,nv,nv)
+    let d=jmul(mut g,nv2,c)
+    // a = GM/r^3 * ((A-1)r+B*(r.v)/c^2*v).
+    // Positive-sign A below is MINUS the A in the primary reference.
+    let c1=pn_coeff(mut g,nu,nu2,0,12,0)?
+    let c2=pn_coeff(mut g,nu,nu2,-8,-24,0)?
+    let c3=pn_coeff(mut g,nu,nu2,32,16,0)?
+    let a1d=jmul(mut g,c1,d)
+    let a1b=jmul(mut g,c2,b)
+    let a1q=jmul(mut g,c3,q)
+    let a1part=jadd(mut g,a1d,a1b)
+    let a1=jadd(mut g,a1part,a1q)
+    // -15/8 eta(1-3eta), checked against primary Eq. (3.17).
+    let c4=pn_coeff(mut g,nu,nu2,0,-15,45)?
+    let c5=pn_coeff(mut g,nu,nu2,0,24,-32)?
+    let c6=pn_coeff(mut g,nu,nu2,16,200,16)?
+    let c7=pn_coeff(mut g,nu,nu2,0,52,-16)?
+    let c8=pn_coeff(mut g,nu,nu2,-72,-174,0)?
+    let d2=jmul(mut g,d,d)
+    let q2=jmul(mut g,q,q)
+    let a2d=jmul(mut g,c4,d2)
+    let half3=jet_const(mut g,Fixed.ratio(3,2)?)
+    let dhalf=jmul(mut g,half3,d)
+    let db=jsub(mut g,dhalf,b)
+    let dbb=jmul(mut g,db,b)
+    let a2b=jmul(mut g,c5,dbb)
+    let qd=jmul(mut g,c6,d)
+    let qb=jmul(mut g,c7,b)
+    let qdb=jadd(mut g,qd,qb)
+    let a2q=jmul(mut g,q,qdb)
+    let a2qq=jmul(mut g,c8,q2)
+    let a2left=jadd(mut g,a2d,a2b)
+    let a2right=jadd(mut g,a2q,a2qq)
+    let a2=jadd(mut g,a2left,a2right)
+    let aa=jadd(mut g,a1,a2)
+    let radial=jsub(mut g,aa,one)
+    let e1=pn_coeff(mut g,nu,nu2,32,-16,0)?
+    let e2=pn_coeff(mut g,nu,nu2,0,-36,-24)?
+    let e3=pn_coeff(mut g,nu,nu2,0,60,16)?
+    let e4=pn_coeff(mut g,nu,nu2,-16,-164,-32)?
+    let bd=jmul(mut g,e2,d)
+    let bb=jmul(mut g,e3,b)
+    let bq=jmul(mut g,e4,q)
+    let bleft=jadd(mut g,e1,bd)
+    let bright=jadd(mut g,bb,bq)
+    let tangent=jadd(mut g,bleft,bright)
+    let radial_factor=jmul(mut g,grav,radial)
+    let ar=jscale(mut g,r,radial_factor)
+    let rv_c=jmul(mut g,rv,c)
+    let tangential_factor=jmul(mut g,tangent,rv_c)
+    let tg=jmul(mut g,grav,tangential_factor)
+    let at=jscale(mut g,v,tg)
+    let a=jvadd(mut g,ar,at)
+    let deriv:Vec<u64>=[v.x,v.y,v.z,a.x,a.y,a.z]
+    jet_workspace(move g,move deriv,order)
+}

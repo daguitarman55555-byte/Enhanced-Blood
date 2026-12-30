@@ -99,14 +99,29 @@ priv fn big_min(a: std.bigint.BigInt,b: std.bigint.BigInt) -> std.bigint.BigInt 
 priv fn big_max(a: std.bigint.BigInt,b: std.bigint.BigInt) -> std.bigint.BigInt {
     if std.Ord.cmp(a,b)==.Less { b.clone() } else { a.clone() }
 }
+// Sign-dispatched interval product avoids two unnecessary full products
+// except when both intervals straddle zero. A zero interval is exact.
 pub fn FixedInterval.mul(a: FixedInterval,b: FixedInterval) -> FixedInterval {
-    let p = a.lo.raw.mul(b.lo.raw)
-    let q = a.lo.raw.mul(b.hi.raw)
-    let r = a.hi.raw.mul(b.lo.raw)
-    let s = a.hi.raw.mul(b.hi.raw)
-    let lo = big_min(big_min(p,q),big_min(r,s))
-    let hi = big_max(big_max(p,q),big_max(r,s))
-    FixedInterval { lo:Fixed {raw:lo.shr(PRECISION_BITS)}, hi:Fixed {raw:hi.neg().shr(PRECISION_BITS).neg()} }
+    if (a.lo.is_zero() && a.hi.is_zero()) || (b.lo.is_zero() && b.hi.is_zero()) {return FixedInterval.point(Fixed.zero())}
+    let ap=!a.lo.is_neg();let an=!a.hi.raw.is_pos()
+    let bp=!b.lo.is_neg();let bn=!b.hi.raw.is_pos()
+    let lo=std.bigint.BigInt.zero()
+    let hi=std.bigint.BigInt.zero()
+    if ap {
+        if bp {lo=a.lo.raw.mul(b.lo.raw);hi=a.hi.raw.mul(b.hi.raw)}
+        else if bn {lo=a.hi.raw.mul(b.lo.raw);hi=a.lo.raw.mul(b.hi.raw)}
+        else {lo=a.hi.raw.mul(b.lo.raw);hi=a.hi.raw.mul(b.hi.raw)}
+    } else if an {
+        if bp {lo=a.lo.raw.mul(b.hi.raw);hi=a.hi.raw.mul(b.lo.raw)}
+        else if bn {lo=a.hi.raw.mul(b.hi.raw);hi=a.lo.raw.mul(b.lo.raw)}
+        else {lo=a.lo.raw.mul(b.hi.raw);hi=a.lo.raw.mul(b.lo.raw)}
+    } else if bp {lo=a.lo.raw.mul(b.hi.raw);hi=a.hi.raw.mul(b.hi.raw)}
+    else if bn {lo=a.hi.raw.mul(b.lo.raw);hi=a.lo.raw.mul(b.lo.raw)}
+    else {
+        lo=big_min(a.lo.raw.mul(b.hi.raw),a.hi.raw.mul(b.lo.raw))
+        hi=big_max(a.lo.raw.mul(b.lo.raw),a.hi.raw.mul(b.hi.raw))
+    }
+    FixedInterval {lo:Fixed {raw:lo.shr(PRECISION_BITS)},hi:Fixed {raw:hi.neg().shr(PRECISION_BITS).neg()}}
 }
 
 // Exact floor division of signed integers; BigInt itself truncates toward zero.
@@ -132,4 +147,81 @@ pub fn FixedInterval.sqrt(a: FixedInterval) -> FixedInterval fails {PrecisionFau
     let n = a.hi.raw.shl(PRECISION_BITS)
     let upper = if hi.raw.mul(hi.raw)==n { hi.raw.clone() } else { hi.raw.add(std.bigint.BigInt.one()) }
     FixedInterval {lo,hi:Fixed {raw:upper}}
+}
+
+// Directed interval helpers: the grid is exact; no float comparisons.
+pub fn FixedInterval.valid(a: FixedInterval) -> bool { a.lo.cmp(a.hi)!=.Greater }
+pub fn FixedInterval.contains(a: FixedInterval,b: FixedInterval) -> bool {
+    a.lo.cmp(b.lo)!=.Greater && a.hi.cmp(b.hi)!=.Less
+}
+pub fn FixedInterval.interior_contains(a: FixedInterval,b: FixedInterval) -> bool {
+    a.lo.cmp(b.lo)==.Less && a.hi.cmp(b.hi)==.Greater
+}
+pub fn FixedInterval.width(a: FixedInterval) -> Fixed { a.hi.sub(a.lo) }
+pub fn FixedInterval.neg(a: FixedInterval) -> FixedInterval {
+    FixedInterval {lo:a.hi.neg(),hi:a.lo.neg()}
+}
+pub fn FixedInterval.hull(a: FixedInterval,b: FixedInterval) -> FixedInterval {
+    let lo=if a.lo.cmp(b.lo)==.Greater {b.lo.clone()} else {a.lo.clone()}
+    let hi=if a.hi.cmp(b.hi)==.Less {b.hi.clone()} else {a.hi.clone()}
+    FixedInterval {lo,hi}
+}
+pub fn FixedInterval.mul_int(a: FixedInterval,n: i64) -> FixedInterval {
+    if n<0i64 {return FixedInterval {lo:a.hi.mul_int(n),hi:a.lo.mul_int(n)}}
+    FixedInterval {lo:a.lo.mul_int(n),hi:a.hi.mul_int(n)}
+}
+pub fn FixedInterval.div_nat(a: FixedInterval,n: u64) -> FixedInterval fails {std.DivByZero} {
+    let d=std.bigint.BigInt.from_u64(n)
+    FixedInterval {lo:Fixed {raw:floor_div(a.lo.raw,d)?},hi:Fixed {raw:floor_div(a.hi.raw.neg(),d)?.neg()}}
+}
+pub fn FixedInterval.square(a: FixedInterval) -> FixedInterval {
+    let p=a.lo.raw.mul(a.lo.raw)
+    let q=a.hi.raw.mul(a.hi.raw)
+    let lower=if a.lo.raw.is_neg() && !a.hi.raw.is_neg() {std.bigint.BigInt.zero()} else {big_min(p,q)}
+    let upper=big_max(p,q)
+    FixedInterval {lo:Fixed{raw:lower.shr(PRECISION_BITS)},hi:Fixed{raw:upper.neg().shr(PRECISION_BITS).neg()}}
+}
+pub fn FixedInterval.abs_upper(a: FixedInterval) -> Fixed {
+    let lo=a.lo.abs()
+    let hi=a.hi.abs()
+    if lo.cmp(hi)==.Greater {lo} else {hi}
+}
+// Expand by 1/8 of width plus four lattice units. Strict padding matters
+// even when a component is exactly constant.
+pub fn FixedInterval.inflate(a: FixedInterval) -> FixedInterval {
+    let pad=Fixed.from_raw(a.width().numerator().shr(3u64).add(std.bigint.BigInt.from_u64(4u64)))
+    FixedInterval {lo:a.lo.sub(pad),hi:a.hi.add(pad)}
+}
+
+// Accumulate unscaled BigInt products, discarding no low bits until the
+// whole convolution is complete. Each coefficient now rounds only once.
+pub fn fixed_jet_convolution(c:[Fixed],a:u64,b:u64,k:u64) -> Fixed {
+    let sum=std.bigint.BigInt.zero()
+    if a==b {
+        for j in 0u64..((k+1u64)/2u64) {
+            sum=sum.add(c[a+j].raw.mul(c[a+k-j].raw))
+        }
+        sum=sum.shl(1u64)
+        if k%2u64==0u64 {sum=sum.add(c[a+k/2u64].raw.mul(c[a+k/2u64].raw))}
+    } else {
+        for j in 0u64..(k+1u64) {sum=sum.add(c[a+j].raw.mul(c[b+k-j].raw))}
+    }
+    Fixed {raw:sum.shr(PRECISION_BITS)}
+}
+pub fn fixed_inverse_root_convolution(c:[Fixed],a:u64,b:u64,k:u64) -> Fixed {
+    let sum=std.bigint.BigInt.zero()
+    for j in 1u64..(k+1u64) {
+        sum=sum.add(c[a+j].raw.mul(c[b+k-j].raw).mul(std.bigint.BigInt.from_u64(2u64*k-j)))
+    }
+    Fixed {raw:sum.shr(PRECISION_BITS)}
+}
+
+// An exact dyadic representative of a nonempty enclosure.
+pub fn FixedInterval.midpoint(a: FixedInterval) -> Fixed {
+    Fixed {raw:a.lo.raw.add(a.hi.raw).shr(1u64)}
+}
+// Guaranteed component error of any chosen numerical approximation.
+pub fn FixedInterval.error_upper(a: FixedInterval,x:Fixed) -> Fixed {
+    let lo=a.lo.sub(x).abs();let hi=a.hi.sub(x).abs()
+    if lo.cmp(hi)==.Greater {lo} else {hi}
 }

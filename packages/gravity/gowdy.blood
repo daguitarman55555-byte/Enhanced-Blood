@@ -1,0 +1,114 @@
+namespace gravity
+
+// Unpolarized T^3 Gowdy vacuum GR in areal time t>0.
+// ds^2=e^(lambda/2)t^(-1/2)(-dt^2+dtheta^2)
+//       +t[e^P(dx+Q dy)^2+e^(-P)dy^2].
+// Both gravitational-wave degrees of freedom evolve with their full
+// nonlinear interaction. Periodic theta, two Killing symmetries.
+// See Ringstrom, Living Reviews in Relativity 13, 2 (2010), eqs (11)-(14).
+@derive(Copy)
+pub struct GowdyCell {
+    pub p:f64,pub q:f64,pub pt:f64,pub qt:f64,pub lambda:f64,
+}
+pub struct GowdySolver {
+    pub time:f64,
+    pub dx:f64,
+    pub state:Vec<GowdyCell>,
+    priv stage:Vec<GowdyCell>,
+    priv rhs:Vec<GowdyCell>,
+    priv sum:Vec<GowdyCell>,
+    pub constraint_max:f64,
+    pub steps:u64,
+}
+priv fn gowdy_zero() -> GowdyCell {GowdyCell {p:0.0,q:0.0,pt:0.0,qt:0.0,lambda:0.0}}
+priv fn gowdy_add(a:GowdyCell,b:GowdyCell,h:f64) -> GowdyCell {
+    GowdyCell {p:a.p+h*b.p,q:a.q+h*b.q,pt:a.pt+h*b.pt,qt:a.qt+h*b.qt,lambda:a.lambda+h*b.lambda}
+}
+priv fn gowdy_finite(a:GowdyCell) -> bool {a.p.is_finite() && a.q.is_finite() && a.pt.is_finite() && a.qt.is_finite() && a.lambda.is_finite()}
+pub fn gowdy_solver(data:[GowdyCell],t:f64) -> Option<GowdySolver> {
+    let n=data.len()
+    if n<5u64 || n>65536u64 || !t.is_finite() || t<=0.0 {return .None}
+    let state=Vec.with_capacity<GowdyCell>(n)
+    for a in data {if !gowdy_finite(a){return .None};state.push(a)}
+    let zero=gowdy_zero()
+    .Some(GowdySolver {time:t,dx:2.0*std.f64.PI/n.to_f64(),state,stage:Vec.filled<GowdyCell>(n,zero),rhs:Vec.filled<GowdyCell>(n,zero),sum:Vec.filled<GowdyCell>(n,zero),constraint_max:0.0,steps:0u64})
+}
+priv fn gowdy_d(a:f64,b:f64,c:f64,d:f64,dx:f64) -> f64 {
+    (8.0*(c-b)-(d-a))/(12.0*dx)
+}
+priv fn gowdy_dd(a:f64,b:f64,c:f64,d:f64,e:f64,dx:f64) -> f64 {
+    (-a+16.0*b-30.0*c+16.0*d-e)/(12.0*dx*dx)
+}
+priv fn gowdy_rhs(data:[GowdyCell],mut out:Vec<GowdyCell>,t:f64,dx:f64) -> bool {
+    if t<=0.0 || !t.is_finite(){return false}
+    let n=data.len()
+    for i in 0u64..n {
+        let a=data[(i+n-2u64)%n];let b=data[(i+n-1u64)%n];let c=data[i];let d=data[(i+1u64)%n];let e=data[(i+2u64)%n]
+        let px=gowdy_d(a.p,b.p,d.p,e.p,dx)
+        let qx=gowdy_d(a.q,b.q,d.q,e.q,dx)
+        let pxx=gowdy_dd(a.p,b.p,c.p,d.p,e.p,dx)
+        let qxx=gowdy_dd(a.q,b.q,c.q,d.q,e.q,dx)
+        let ep=std.f64.exp(2.0*c.p)
+        let rhs=GowdyCell {p:c.pt,q:c.qt,pt:pxx-c.pt/t+ep*(c.qt*c.qt-qx*qx),qt:qxx-c.qt/t-2.0*(c.pt*c.qt-px*qx),lambda:t*(c.pt*c.pt+px*px+ep*(c.qt*c.qt+qx*qx))}
+        if !gowdy_finite(rhs){return false}
+        out[i]=rhs
+    }
+    true
+}
+pub fn gowdy_constraint(data:[GowdyCell],t:f64,dx:f64) -> f64 {
+    let n=data.len()
+    let err=0.0
+    for i in 0u64..n {
+        let a=data[(i+n-2u64)%n];let b=data[(i+n-1u64)%n];let c=data[i];let d=data[(i+1u64)%n];let e=data[(i+2u64)%n]
+        let px=gowdy_d(a.p,b.p,d.p,e.p,dx)
+        let qx=gowdy_d(a.q,b.q,d.q,e.q,dx)
+        let lx=gowdy_d(a.lambda,b.lambda,d.lambda,e.lambda,dx)
+        let r=lx-2.0*t*(px*c.pt+std.f64.exp(2.0*c.p)*qx*c.qt)
+        if !r.is_finite(){return std.f64.INFINITY}
+        err=std.f64.max(err,r.abs())
+    }
+    err
+}
+pub fn gowdy_step(mut w:GowdySolver,h:f64) -> bool {
+    if !h.is_finite() || h==0.0 || h.abs()>0.4*w.dx || w.time+h<=0.0 {return false}
+    let n=w.state.len()
+    if !gowdy_rhs(w.state.view_of(),mut w.rhs,w.time,w.dx){return false}
+    for i in 0u64..n {w.sum[i]=w.rhs[i];w.stage[i]=gowdy_add(w.state[i],w.rhs[i],h*0.5)}
+    if !gowdy_rhs(w.stage.view_of(),mut w.rhs,w.time+h*0.5,w.dx){return false}
+    for i in 0u64..n {w.sum[i]=gowdy_add(w.sum[i],w.rhs[i],2.0);w.stage[i]=gowdy_add(w.state[i],w.rhs[i],h*0.5)}
+    if !gowdy_rhs(w.stage.view_of(),mut w.rhs,w.time+h*0.5,w.dx){return false}
+    for i in 0u64..n {w.sum[i]=gowdy_add(w.sum[i],w.rhs[i],2.0);w.stage[i]=gowdy_add(w.state[i],w.rhs[i],h)}
+    if !gowdy_rhs(w.stage.view_of(),mut w.rhs,w.time+h,w.dx){return false}
+    for i in 0u64..n {
+        w.stage[i]=gowdy_add(w.state[i],gowdy_add(w.sum[i],w.rhs[i],1.0),h/6.0)
+        if !gowdy_finite(w.stage[i]){return false}
+    }
+    let r=gowdy_constraint(w.stage.view_of(),w.time+h,w.dx)
+    if !r.is_finite(){return false}
+    for i in 0u64..n {w.state[i]=w.stage[i]}
+    w.time+=h;w.steps+=1u64;w.constraint_max=r
+    true
+}
+
+// Analytic unpolarized standing wave from target-space geodesic
+// P=log(cosh S), Q=tanh S, S=A J0(t) cos(theta).
+// J0/J1 are independent power series valid for t<=2 in this test.
+pub fn gowdy_reference(t:f64,theta:f64,amplitude:f64) -> GowdyCell {
+    let a=1.0;let b=t*0.5
+    let j0=a;let j1=b
+    let x=-t*t*0.25
+    for k in 1u64..40u64 {
+        a*=x/(k.to_f64()*k.to_f64())
+        b*=x/(k.to_f64()*(k+1u64).to_f64())
+        j0+=a;j1+=b
+    }
+    let s=amplitude*j0*std.f64.cos(theta)
+    let st=-amplitude*j1*std.f64.cos(theta)
+    let ex=std.f64.exp(s);let em=1.0/ex
+    let ch=0.5*(ex+em)
+    let th=(ex-em)/(ex+em)
+    let j2=2.0*j1/t-j0
+    let sn=std.f64.sin(theta)
+    let lambda=amplitude*amplitude*(0.5*t*t*(j1*j1-j0*j2)+t*j0*j1*sn*sn)
+    GowdyCell {p:std.f64.ln(ch),q:th,pt:th*st,qt:st/(ch*ch),lambda}
+}

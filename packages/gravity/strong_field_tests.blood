@@ -1,0 +1,89 @@
+namespace gravity
+
+test "all orders Schwarzschild isotropic circular reference is enclosed" {
+    let mu=Fixed.one()
+    let eps=Fixed.ratio(1,16384)?
+    let speed=schwarzschild_circular_speed(mu,eps,Fixed.one())?
+    let w=precision_schwarzschild_cartesian(mu,eps,true,24u64)?
+    let c=certified_workspace(w,24u64)?
+    let zero=FixedInterval.point(Fixed.zero())
+    let s: Vec<FixedInterval>=[FixedInterval.point(Fixed.one()),zero.clone(),zero.clone(),zero.clone(),speed.clone(),zero.clone()]
+    let dt=Fixed.ratio(1,65536)?
+    let tol=Fixed.from_raw(std.bigint.BigInt.one().shl(PRECISION_BITS-340u64))
+    for i in 0u64..4u64 {assert certified_step(w,mut c,mut s,dt,tol,32u64)?}
+    let (sn,cs)=circular_interval_oracle(speed.mul(FixedInterval.point(dt.mul_int(4))))?
+    assert s[0u64].lo.cmp(cs.hi)!=.Greater && s[0u64].hi.cmp(cs.lo)!=.Less
+    assert s[1u64].lo.cmp(sn.hi)!=.Greater && s[1u64].hi.cmp(sn.lo)!=.Less
+    assert c.last_width.cmp(tol)==.Less
+}
+priv fn pn_difference(eps:Fixed) -> f64 fails {PrecisionFault,std.DivByZero} {
+    let p=precision_schwarzschild_cartesian(Fixed.one(),eps,false,8u64)?
+    let q=precision_schwarzschild_cartesian(Fixed.one(),eps,true,8u64)?
+    let a=Vec.filled<Fixed>(6u64,Fixed.zero())
+    a[0u64]=Fixed.one();a[4u64]=Fixed.ratio(3,4)?
+    let b=a.clone()
+    let h=Fixed.from_raw(std.bigint.BigInt.one().shl(PRECISION_BITS-100u64))
+    assert precision_step(mut p,mut a,h,Fixed.one())?
+    assert precision_step(mut q,mut b,h,Fixed.one())?
+    a[3u64].sub(b[3u64]).abs().div(h)?.to_f64()
+}
+test "isotropic 2PN truncation has cubic weak-field error" {
+    let a=pn_difference(Fixed.ratio(1,128)?)?
+    let b=pn_difference(Fixed.ratio(1,256)?)?
+    assert a/b>7.5 && a/b<8.5
+}
+test "exact isotropic Schwarzschild rejects horizon and interior" {
+    let w=precision_schwarzschild_cartesian(Fixed.one(),Fixed.one(),true,8u64)?
+    let s=Vec.filled<Fixed>(6u64,Fixed.zero())
+    s[0u64]=Fixed.ratio(1,4)?
+    let result: Option<bool>=try precision_step(mut w,mut s,Fixed.ratio(1,1024)?,Fixed.one())
+    assert result is .None
+    assert w.steps==0u64
+}
+test "Levi-Civita collision regularization and exact time enclosure" {
+    let w=precision_levi_civita(Fixed.zero(),8u64)?
+    let c=certified_workspace(w,8u64)?
+    let z=FixedInterval.point(Fixed.zero())
+    let s: Vec<FixedInterval>=[FixedInterval.point(Fixed.from_int(-1)),z.clone(),FixedInterval.point(Fixed.one()),z.clone(),z.clone()]
+    let normal: Vec<Fixed>=[Fixed.from_int(-1),Fixed.zero(),Fixed.one(),Fixed.zero(),Fixed.zero()]
+    let wp=precision_levi_civita(Fixed.zero(),8u64)?
+    let tol=Fixed.from_raw(std.bigint.BigInt.one().shl(PRECISION_BITS-340u64))
+    assert certified_step(w,mut c,mut s,Fixed.one(),tol,32u64)?
+    assert precision_step(mut wp,mut normal,Fixed.one(),tol)?
+    assert normal[0u64].is_zero()
+    let physical: Option<Vec<Fixed>>=try levi_civita_physical(normal.view_of())
+    assert physical is .None
+    assert certified_step(w,mut c,mut s,Fixed.one(),tol,32u64)?
+    assert precision_step(mut wp,mut normal,Fixed.one(),tol)?
+    let out=levi_civita_physical(normal.view_of())?
+    assert out[0u64].cmp(Fixed.one())==.Equal && out[2u64].cmp(Fixed.from_int(2))==.Equal
+    let exact_t=FixedInterval.point(Fixed.from_int(2)).div_nat(3u64)?
+    assert s[4u64].contains(exact_t)
+    assert c.last_width.cmp(tol)==.Less
+}
+test "regularized pair round-trips planar state at tiny periapsis" {
+    let tiny=Fixed.from_raw(std.bigint.BigInt.one().shl(PRECISION_BITS-80u64))
+    let a=levi_civita_init(tiny,Fixed.zero(),Fixed.zero(),Fixed.from_int(2),Fixed.one())?
+    let s=levi_civita_physical(a.state.view_of())?
+    let limit=Fixed.from_raw(std.bigint.BigInt.one().shl(PRECISION_BITS-340u64))
+    assert s[0u64].sub(tiny).abs().cmp(limit)==.Less
+    assert s[3u64].sub(Fixed.from_int(2)).abs().cmp(limit)==.Less
+    assert levi_civita_energy_residual(a.state.view_of(),Fixed.one(),a.energy)?.abs().cmp(limit)==.Less
+}
+
+test "harmonic comparable-mass 2PN acceleration matches exact rational reference" {
+    let w=precision_binary_2pn(Fixed.one(),Fixed.ratio(1,4)?,Fixed.ratio(1,64)?,12u64)?
+    let c=certified_workspace(w,12u64)?
+    let state:Vec<Fixed>=[Fixed.one(),Fixed.zero(),Fixed.zero(),Fixed.ratio(1,4)?,Fixed.ratio(1,2)?,Fixed.ratio(1,8)?]
+    let h=Fixed.from_raw(std.bigint.BigInt.one().shl(PRECISION_BITS-150u64))
+    let enclosure:Vec<FixedInterval>=[]
+    for i in 0u64..6u64 {enclosure.push(FixedInterval.point(state[i]))}
+    let tol=Fixed.from_raw(std.bigint.BigInt.one().shl(PRECISION_BITS-340u64))
+    assert certified_step(w,mut c,mut enclosure,h,tol,32u64)?
+    let reference:Vec<Fixed>=[Fixed.ratio(-125931875,134217728)?,Fixed.ratio(55603,8388608)?,Fixed.ratio(55603,33554432)?]
+    let derivative_tol=Fixed.from_raw(std.bigint.BigInt.one().shl(PRECISION_BITS-140u64))
+    for i in 0u64..3u64 {
+        let dv=enclosure[i+3u64].sub(FixedInterval.point(state[i+3u64])).div(FixedInterval.point(h))?
+        assert dv.sub(FixedInterval.point(reference[i])).abs_upper().cmp(derivative_tol)==.Less
+    }
+}

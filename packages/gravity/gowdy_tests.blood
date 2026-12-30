@@ -1,0 +1,27 @@
+namespace gravity
+
+priv fn gowdy_error(n:u64) -> (f64,f64) {
+    let dt=0.2/n.to_f64()
+    let data=Vec.with_capacity<GowdyCell>(n)
+    let dx=2.0*std.f64.PI/n.to_f64()
+    for i in 0u64..n {data.push(gowdy_reference(1.0,i.to_f64()*dx,0.3))}
+    let .Some(w)=gowdy_solver(data.view_of(),1.0) else {assert false;return (1.0,1.0)}
+    for i in 0u64..n {assert gowdy_step(mut w,dt)}
+    let err=0.0
+    for i in 0u64..n {
+        let ref=gowdy_reference(1.2,i.to_f64()*dx,0.3)
+        let a=w.state[i]
+        err=std.f64.max(err,(a.p-ref.p).abs())
+        err=std.f64.max(err,(a.q-ref.q).abs())
+        err=std.f64.max(err,(a.pt-ref.pt).abs())
+        err=std.f64.max(err,(a.qt-ref.qt).abs())
+        err=std.f64.max(err,(a.lambda-ref.lambda).abs())
+    }
+    (err,w.constraint_max)
+}
+test "unpolarized nonlinear Gowdy standing wave converges at fourth order" {
+    let (a,ca)=gowdy_error(32u64)
+    let (b,cb)=gowdy_error(64u64)
+    assert a/b>12.0 && ca/cb>10.0
+    assert b<1e-6 && cb<1e-5
+}

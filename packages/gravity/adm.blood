@@ -1,0 +1,294 @@
+namespace gravity
+
+// Einstein evolution in 3+1 ADM form, geometric units G=c=1.
+// Synchronous gauge (alpha=1, beta^i=0), periodic Cartesian chart.
+// All six independent components of gamma_ij and K_ij evolve, including
+// nonlinear curvature and extrinsic curvature. This is NOT a stable
+// production BSSN/CCZ4 formulation; ADM is weakly hyperbolic in this gauge.
+// Includes optional minimally coupled massless real scalar matter.
+// No point-particle matter, black-hole excision, constraint projection or AMR.
+@derive(Copy)
+pub struct AdmCell {
+    pub g: [f64;9],
+    pub k: [f64;9],
+    pub phi:f64,
+    pub pi:f64,
+}
+@derive(Copy)
+pub struct AdmGrid {
+    pub nx: u64,
+    pub ny: u64,
+    pub nz: u64,
+    pub dx: f64,
+    pub dy: f64,
+    pub dz: f64,
+}
+@derive(Copy)
+priv struct AdmGeometry {
+    inv: [f64;9],
+    gamma: [f64;27],
+    dphi:[f64;3],
+}
+@derive(Copy)
+pub struct AdmConstraint {
+    pub hamiltonian: f64,
+    pub momentum: math.DVec3,
+}
+pub struct AdmWorkspace {
+    pub grid: AdmGrid,
+    priv geometry: Vec<AdmGeometry>,
+    priv ricci: Vec<[f64;9]>,
+    priv stage: Vec<AdmCell>,
+    priv rhs: Vec<AdmCell>,
+    priv sum: Vec<AdmCell>,
+    pub last_hamiltonian: f64,
+    pub last_momentum: f64,
+    pub steps: u64,
+}
+pub fn adm_minkowski() -> AdmCell {
+    AdmCell {g:[1.0,0.0,0.0,0.0,1.0,0.0,0.0,0.0,1.0],k:[0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0],phi:0.0,pi:0.0}
+}
+priv fn adm_zero() -> AdmCell {
+    AdmCell {g:[0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0],k:[0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0],phi:0.0,pi:0.0}
+}
+pub fn adm_workspace(grid: AdmGrid) -> Option<AdmWorkspace> {
+    if grid.nx<5u64 || grid.ny<5u64 || grid.nz<5u64 || grid.nx>256u64 || grid.ny>256u64 || grid.nz>256u64 || grid.nx*grid.ny*grid.nz>1000000u64 || !grid.dx.is_finite() || !grid.dy.is_finite() || !grid.dz.is_finite() || grid.dx<=0.0 || grid.dy<=0.0 || grid.dz<=0.0 {return .None}
+    let n=grid.nx*grid.ny*grid.nz
+    let geom=AdmGeometry {inv:[0.0;9],gamma:[0.0;27],dphi:[0.0;3]}
+    .Some(AdmWorkspace {grid,geometry:Vec.filled<AdmGeometry>(n,geom),ricci:Vec.filled<[f64;9]>(n,[0.0;9]),stage:Vec.filled<AdmCell>(n,adm_zero()),rhs:Vec.filled<AdmCell>(n,adm_zero()),sum:Vec.filled<AdmCell>(n,adm_zero()),last_hamiltonian:0.0,last_momentum:0.0,steps:0u64})
+}
+priv fn adm_index(s: AdmGrid,p: u64,axis: u64,delta: i64) -> u64 {
+    let nx=s.nx
+    let ny=s.ny
+    let x=p%nx
+    let y=(p/nx)%ny
+    let z=p/(nx*ny)
+    if axis==0u64 {return p-x+((x.to_i64()+nx.to_i64()+delta).to_u64()%nx)}
+    if axis==1u64 {return p-y*nx+((y.to_i64()+ny.to_i64()+delta).to_u64()%ny)*nx}
+    p-z*nx*ny+((z.to_i64()+s.nz.to_i64()+delta).to_u64()%s.nz)*nx*ny
+}
+priv fn adm_spacing(s: AdmGrid,a: u64) -> f64 {if a==0u64 {s.dx} else if a==1u64 {s.dy} else {s.dz}}
+@derive(Copy)
+priv struct AdmStencil {m2:u64,m1:u64,p1:u64,p2:u64,inv12h:f64}
+priv fn adm_stencil(s: AdmGrid,i: u64,a: u64) -> AdmStencil {
+    AdmStencil {m2:adm_index(s,i,a,-2),m1:adm_index(s,i,a,-1),p1:adm_index(s,i,a,1),p2:adm_index(s,i,a,2),inv12h:1.0/(12.0*adm_spacing(s,a))}
+}
+priv fn adm_stencils(s: AdmGrid,i: u64) -> [AdmStencil;3] {
+    [adm_stencil(s,i,0u64),adm_stencil(s,i,1u64),adm_stencil(s,i,2u64)]
+}
+priv fn adm_dg(data: [AdmCell],s: AdmStencil,k: u64) -> f64 {
+    (8.0*(data[s.p1].g[k]-data[s.m1].g[k])-(data[s.p2].g[k]-data[s.m2].g[k]))*s.inv12h
+}
+priv fn adm_dk(data: [AdmCell],s: AdmStencil,k: u64) -> f64 {
+    (8.0*(data[s.p1].k[k]-data[s.m1].k[k])-(data[s.p2].k[k]-data[s.m2].k[k]))*s.inv12h
+}
+priv fn adm_dgamma(data: [AdmGeometry],s: AdmStencil,k: u64) -> f64 {
+    (8.0*(data[s.p1].gamma[k]-data[s.m1].gamma[k])-(data[s.p2].gamma[k]-data[s.m2].gamma[k]))*s.inv12h
+}
+priv fn adm_dphi(data:[AdmCell],s:AdmStencil) -> f64 {
+    (8.0*(data[s.p1].phi-data[s.m1].phi)-(data[s.p2].phi-data[s.m2].phi))*s.inv12h
+}
+priv fn adm_ddphi(data:[AdmGeometry],s:AdmStencil,j:u64) -> f64 {
+    (8.0*(data[s.p1].dphi[j]-data[s.m1].dphi[j])-(data[s.p2].dphi[j]-data[s.m2].dphi[j]))*s.inv12h
+}
+priv fn adm_inverse(a: AdmCell) -> Option<[f64;9]> {
+    if !a.phi.is_finite() || !a.pi.is_finite(){return .None}
+    for i in 0u64..9u64 {if !a.g[i].is_finite() || !a.k[i].is_finite() {return .None}}
+    if a.g[1u64]!=a.g[3u64] || a.g[2u64]!=a.g[6u64] || a.g[5u64]!=a.g[7u64] || a.k[1u64]!=a.k[3u64] || a.k[2u64]!=a.k[6u64] || a.k[5u64]!=a.k[7u64] {return .None}
+    let x=a.g[0u64];let y=a.g[1u64];let z=a.g[2u64]
+    let b=a.g[4u64];let c=a.g[5u64];let d=a.g[8u64]
+    let q00=b*d-c*c;let q01=z*c-y*d;let q02=y*c-z*b
+    let q11=x*d-z*z;let q12=y*z-x*c;let q22=x*b-y*y
+    let det=x*q00+y*q01+z*q02
+    if x<=0.0 || q22<=0.0 || det<=0.0 || !det.is_finite() {return .None}
+    let inv=1.0/det
+    let result: [f64;9]=[q00*inv,q01*inv,q02*inv,q01*inv,q11*inv,q12*inv,q02*inv,q12*inv,q22*inv]
+    for v in result {if !v.is_finite(){return .None}}
+    .Some(result)
+}
+priv fn adm_prepare(mut w: AdmWorkspace,data: [AdmCell],max_dt: f64) -> bool {
+    let n=w.geometry.len()
+    if data.len()!=n {return false}
+    // Conservative coordinate light-speed guard: spectral radius of inverse
+    // metric <= maximum absolute row sum. Not a stability proof for ADM.
+    let min_dx=std.f64.min(w.grid.dx,std.f64.min(w.grid.dy,w.grid.dz))
+    for p in 0u64..n {
+        let .Some(inv)=adm_inverse(data[p]) else {return false}
+        let bound=0.0
+        for i in 0u64..3u64 {
+            let row=inv[3u64*i].abs()+inv[3u64*i+1u64].abs()+inv[3u64*i+2u64].abs()
+            bound=std.f64.max(bound,row)
+        }
+        if max_dt*std.f64.sqrt(bound)>0.25*min_dx {return false}
+        let stencil=adm_stencils(w.grid,p)
+        let dg: [f64;27]=[0.0;27]
+        for a in 0u64..3u64 {
+            for m in 0u64..9u64 {dg[9u64*a+m]=adm_dg(data,stencil[a],m)}
+        }
+        let gamma: [f64;27]=[0.0;27]
+        for u in 0u64..3u64 {
+            for i in 0u64..3u64 {
+                for j in i..3u64 {
+                    let sum=0.0
+                    for l in 0u64..3u64 {
+                        sum+=inv[3u64*u+l]*(dg[9u64*i+3u64*j+l]+dg[9u64*j+3u64*i+l]-dg[9u64*l+3u64*i+j])
+                    }
+                    gamma[9u64*u+3u64*i+j]=0.5*sum
+                    gamma[9u64*u+3u64*j+i]=0.5*sum
+                }
+            }
+        }
+        w.geometry[p]=AdmGeometry {inv,gamma,dphi:[adm_dphi(data,stencil[0u64]),adm_dphi(data,stencil[1u64]),adm_dphi(data,stencil[2u64])]}
+    }
+    true
+}
+priv fn adm_curvature(mut w: AdmWorkspace) {
+    for p in 0u64..w.geometry.len() {
+        let s=adm_stencils(w.grid,p)
+        let gam=w.geometry[p].gamma
+        let trace: [f64;3]=[0.0;3]
+        for l in 0u64..3u64 {
+            for k in 0u64..3u64 {trace[l]+=gam[9u64*k+3u64*k+l]}
+        }
+        let r: [f64;9]=[0.0;9]
+        // Compute both orders before symmetric projection; differences are
+        // a discrete Ricci antisymmetry artifact, not physical torsion.
+        for i in 0u64..3u64 {
+            for j in 0u64..3u64 {
+                let v=0.0
+                for k in 0u64..3u64 {
+                    v+=adm_dgamma(w.geometry.view_of(),s[k],9u64*k+3u64*i+j)-adm_dgamma(w.geometry.view_of(),s[j],9u64*k+3u64*i+k)
+                    v+=trace[k]*gam[9u64*k+3u64*i+j]
+                    for l in 0u64..3u64 {v-=gam[9u64*k+3u64*j+l]*gam[9u64*l+3u64*i+k]}
+                }
+                r[3u64*i+j]=v
+            }
+        }
+        for i in 0u64..3u64 {
+            for j in (i+1u64)..3u64 {
+                let avg=0.5*(r[3u64*i+j]+r[3u64*j+i])
+                r[3u64*i+j]=avg;r[3u64*j+i]=avg
+            }
+        }
+        w.ricci[p]=r
+    }
+}
+pub fn adm_ricci(mut w: AdmWorkspace,data: [AdmCell]) -> bool {
+    if !adm_prepare(mut w,data,0.0){return false}
+    adm_curvature(mut w)
+    true
+}
+pub fn adm_ricci_at(w: AdmWorkspace,index: u64) -> [f64;9] {w.ricci[index]}
+priv fn adm_mixed(g: [f64;9],a: [f64;9]) -> [f64;9] {
+    let out: [f64;9]=[0.0;9]
+    for i in 0u64..3u64 {
+        for j in 0u64..3u64 {
+            for k in 0u64..3u64 {out[3u64*i+j]+=g[3u64*i+k]*a[3u64*k+j]}
+        }
+    }
+    out
+}
+priv fn adm_trace(a: [f64;9]) -> f64 {a[0u64]+a[4u64]+a[8u64]}
+priv fn adm_cov_k(data: [AdmCell],p: u64,s: [AdmStencil;3],gam: [f64;27],a:u64,i:u64,j:u64) -> f64 {
+    let z=adm_dk(data,s[a],3u64*i+j)
+    for l in 0u64..3u64 {
+        z-=gam[9u64*l+3u64*a+i]*data[p].k[3u64*l+j]+gam[9u64*l+3u64*a+j]*data[p].k[3u64*i+l]
+    }
+    z
+}
+pub fn adm_constraint_at(w: AdmWorkspace,data: [AdmCell],p: u64) -> AdmConstraint {
+    let geo=w.geometry[p]
+    let km=adm_mixed(geo.inv,data[p].k)
+    let tr=adm_trace(km)
+    let kk=adm_trace(adm_mixed(km,km))
+    let ric=adm_trace(adm_mixed(geo.inv,w.ricci[p]))
+    let s=adm_stencils(w.grid,p)
+    let m: [f64;3]=[0.0;3]
+    for i in 0u64..3u64 {
+        for j in 0u64..3u64 {
+            for k in 0u64..3u64 {
+                m[i]+=geo.inv[3u64*j+k]*(adm_cov_k(data,p,s,geo.gamma,j,k,i)-adm_cov_k(data,p,s,geo.gamma,i,j,k))
+            }
+        }
+    }
+    // rho=(pi^2+|grad phi|_g^2)/2, j_i=-pi*partial_i phi.
+    let grad2=0.0
+    for i in 0u64..3u64 {
+        m[i]+=8.0*std.f64.PI*data[p].pi*geo.dphi[i]
+        for j in 0u64..3u64 {grad2+=geo.inv[3u64*i+j]*geo.dphi[i]*geo.dphi[j]}
+    }
+    AdmConstraint {hamiltonian:ric+tr*tr-kk-8.0*std.f64.PI*(data[p].pi*data[p].pi+grad2),momentum:math.DVec3.new(m[0u64],m[1u64],m[2u64])}
+}
+priv fn adm_evaluate(mut w: AdmWorkspace,data: [AdmCell],h: f64) -> bool {
+    if !adm_prepare(mut w,data,h) {return false}
+    adm_curvature(mut w)
+    for p in 0u64..data.len() {
+        let a=data[p]
+        let km=adm_mixed(w.geometry[p].inv,a.k)
+        let kk=adm_mixed(a.k,km)
+        let tr=adm_trace(km)
+        let dot=adm_zero()
+        let geo=w.geometry[p]
+        let st=adm_stencils(w.grid,p)
+        // Massless Klein-Gordon equation: phi_t=pi, pi_t=K*pi+D^i D_i phi.
+        let lap=0.0
+        for i in 0u64..3u64 {
+            for j in 0u64..3u64 {
+                let cov=adm_ddphi(w.geometry.view_of(),st[i],j)
+                for k in 0u64..3u64 {cov-=geo.gamma[9u64*k+3u64*i+j]*geo.dphi[k]}
+                lap+=geo.inv[3u64*i+j]*cov
+            }
+        }
+        dot.phi=a.pi;dot.pi=tr*a.pi+lap
+        if !dot.pi.is_finite(){return false}
+        for i in 0u64..3u64 {
+            for j in i..3u64 {
+                let k=3u64*i+j
+                let gdot=-2.0*a.k[k]
+                let kdot=w.ricci[p][k]+tr*a.k[k]-2.0*0.5*(kk[k]+kk[3u64*j+i])-8.0*std.f64.PI*geo.dphi[i]*geo.dphi[j]
+                if !gdot.is_finite() || !kdot.is_finite() {return false}
+                dot.g[k]=gdot;dot.g[3u64*j+i]=gdot
+                dot.k[k]=kdot;dot.k[3u64*j+i]=kdot
+            }
+        }
+        w.rhs[p]=dot
+    }
+    true
+}
+priv fn adm_add(a: AdmCell,b: AdmCell,h: f64) -> AdmCell {
+    let out=a
+    for i in 0u64..9u64 {out.g[i]+=h*b.g[i];out.k[i]+=h*b.k[i]}
+    out.phi+=h*b.phi;out.pi+=h*b.pi
+    out
+}
+// Fourth-order time integration, reusable buffers. Invalid metric or
+// CFL guard failure returns false without modifying the accepted state.
+pub fn adm_step(mut w: AdmWorkspace,mut data: Vec<AdmCell>,h: f64) -> bool {
+    if !h.is_finite() || h==0.0 || data.len()!=w.geometry.len() {return false}
+    if !adm_evaluate(mut w,data.view_of(),h.abs()) {return false}
+    for p in 0u64..data.len() {w.sum[p]=w.rhs[p];w.stage[p]=adm_add(data[p],w.rhs[p],h*0.5)}
+    // Keep stage buffers separate from the mutated geometry workspace.
+    let stage=move w.stage
+    w.stage=Vec.new<AdmCell>()
+    if !adm_evaluate(mut w,stage.view_of(),h.abs()) {w.stage=move stage;return false}
+    for p in 0u64..data.len() {w.sum[p]=adm_add(w.sum[p],w.rhs[p],2.0);stage[p]=adm_add(data[p],w.rhs[p],h*0.5)}
+    if !adm_evaluate(mut w,stage.view_of(),h.abs()) {w.stage=move stage;return false}
+    for p in 0u64..data.len() {w.sum[p]=adm_add(w.sum[p],w.rhs[p],2.0);stage[p]=adm_add(data[p],w.rhs[p],h)}
+    if !adm_evaluate(mut w,stage.view_of(),h.abs()) {w.stage=move stage;return false}
+    for p in 0u64..data.len() {
+        let sum=adm_add(w.sum[p],w.rhs[p],1.0)
+        stage[p]=adm_add(data[p],sum,h/6.0)
+    }
+    if !adm_prepare(mut w,stage.view_of(),h.abs()) {w.stage=move stage;return false}
+    adm_curvature(mut w)
+    let ham=0.0;let mom=0.0
+    for p in 0u64..data.len() {
+        let c=adm_constraint_at(w,stage.view_of(),p)
+        if !c.hamiltonian.is_finite() || !c.momentum.is_finite() {w.stage=move stage;return false}
+        ham=std.f64.max(ham,c.hamiltonian.abs());mom=std.f64.max(mom,c.momentum.length())
+    }
+    for p in 0u64..data.len(){data[p]=stage[p]}
+    w.stage=move stage
+    w.last_hamiltonian=ham;w.last_momentum=mom;w.steps+=1u64
+    true
+}

@@ -1,0 +1,50 @@
+namespace gravity
+
+test "validated 24th order Newtonian tube and endpoint encloses circular reference" {
+    let masses: Vec<Fixed>=[Fixed.one(),Fixed.zero()]
+    let w=precision_gravity(masses.view_of(),Fixed.zero(),24u64)?
+    let c=certified_workspace(w,24u64)?
+    let raw=precision_circle_state()
+    let state=Vec.with_capacity<FixedInterval>(raw.len())
+    for x in raw {state.push(FixedInterval.point(x))}
+    let h=Fixed.ratio(1,65536)?
+    let limit=Fixed.from_raw(std.bigint.BigInt.one().shl(PRECISION_BITS-340u64))
+    for k in 0u64..10u64 {
+        assert certified_step(w,mut c,mut state,h,limit,16u64)?
+        let (sn,cs)=circular_oracle(h.mul_int((k+1u64).to_i64()))?
+        assert state[6u64].contains(cs) || cs.contains(state[6u64]) || (state[6u64].lo.cmp(cs.hi)!=.Greater && state[6u64].hi.cmp(cs.lo)!=.Less)
+        assert state[7u64].lo.cmp(sn.hi)!=.Greater && state[7u64].hi.cmp(sn.lo)!=.Less
+    }
+    assert c.accepted==10u64 && c.last_width.cmp(limit)==.Less
+}
+test "validated tube refuses initial coincident bodies" {
+    let masses: Vec<Fixed>=[Fixed.one(),Fixed.one()]
+    let w=precision_gravity(masses.view_of(),Fixed.zero(),12u64)?
+    let c=certified_workspace(w,12u64)?
+    let state=Vec.filled<FixedInterval>(12u64,FixedInterval.point(Fixed.zero()))
+    let result: Option<bool>=try certified_step(w,mut c,mut state,Fixed.ratio(1,1024)?,Fixed.one(),8u64)
+    assert result is .None
+    assert state[0u64].lo.is_zero() && c.accepted==0u64
+}
+
+test "all interval product sign branches enclose exact endpoint products" {
+    for a in -2i64..3i64 {
+        for b in a..3i64 {
+            for c in -2i64..3i64 {
+                for d in c..3i64 {
+                    let x=fixed_interval(Fixed.from_int(a),Fixed.from_int(b))?
+                    let y=fixed_interval(Fixed.from_int(c),Fixed.from_int(d))?
+                    let product=x.mul(y)
+                    assert product.contains(FixedInterval.point(Fixed.from_int(a*c)))
+                    assert product.contains(FixedInterval.point(Fixed.from_int(a*d)))
+                    assert product.contains(FixedInterval.point(Fixed.from_int(b*c)))
+                    assert product.contains(FixedInterval.point(Fixed.from_int(b*d)))
+                }
+            }
+        }
+    }
+}
+test "certified genuinely interacting three body PN trajectory" {
+    let report=certified_threebody_report(8u64)?
+    assert report.starts_with("certified=true accepted=8 ")
+}

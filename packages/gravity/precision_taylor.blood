@@ -10,6 +10,7 @@ priv const J_ADD: u64 = 2u64
 priv const J_SUB: u64 = 3u64
 priv const J_MUL: u64 = 4u64
 priv const J_INVROOT: u64 = 5u64
+priv const J_POSRECIP: u64 = 6u64
 
 priv struct JetNode {
     op: u64,
@@ -53,11 +54,14 @@ priv fn jet_op(mut g: JetGraph,op: u64,a: u64,b: u64) -> u64 {
         if a==g.one { return b }
         if b==g.one { return a }
     }
-    if g.nodes[a].op==J_CONST && g.nodes[b].op==J_CONST && op!=J_INVROOT {
+    if g.nodes[a].op==J_CONST && g.nodes[b].op==J_CONST && (op==J_ADD || op==J_SUB || op==J_MUL) {
         let p = if op==J_ADD {g.nodes[a].value.add(g.nodes[b].value)} else if op==J_SUB {g.nodes[a].value.sub(g.nodes[b].value)} else {g.nodes[a].value.mul(g.nodes[b].value)}
-        if p.is_zero() { return g.zero }
-        if p.cmp(Fixed.one())==.Equal { return g.one }
-        return jet_const(mut g,p)
+        let exact = op!=J_MUL || p.numerator().shl(PRECISION_BITS)==g.nodes[a].value.numerator().mul(g.nodes[b].value.numerator())
+        if exact {
+            if p.is_zero() { return g.zero }
+            if p.cmp(Fixed.one())==.Equal { return g.one }
+            return jet_const(mut g,p)
+        }
     }
     let i = g.nodes.len()
     g.nodes.push(JetNode {op,a,b,value:Fixed.zero()})
@@ -233,20 +237,7 @@ priv fn jet_product(w: PrecisionTaylor,a: u64,b: u64,k: u64,s: u64) -> Fixed {
     if w.graph.nodes[b].op==J_CONST {
         return w.coef[a*s+k].mul(w.coef[b*s])
     }
-    let sum=Fixed.zero()
-    if a==b {
-        // Symmetric convolution; double exact after rounding each product.
-        for j in 0u64..((k+1u64)/2u64) {
-            sum=sum.add(w.coef[a*s+j].mul(w.coef[a*s+k-j]))
-        }
-        sum=sum.mul_int(2)
-        if k%2u64==0u64 { sum=sum.add(w.coef[a*s+k/2u64].mul(w.coef[a*s+k/2u64])) }
-    } else {
-        for j in 0u64..(k+1u64) {
-            sum=sum.add(w.coef[a*s+j].mul(w.coef[b*s+k-j]))
-        }
-    }
-    sum
+    fixed_jet_convolution(w.coef.view_of(),a*s,b*s,k)
 }
 priv fn jet_inverse_root(mut w: PrecisionTaylor,i: u64,a: u64,k: u64,s: u64) -> Fixed fails {PrecisionFault,std.DivByZero} {
     if k==0u64 {
@@ -257,12 +248,20 @@ priv fn jet_inverse_root(mut w: PrecisionTaylor,i: u64,a: u64,k: u64,s: u64) -> 
         w.invq[i]=Fixed.one().div(q)?
         return Fixed.one().div(root)?
     }
-    let sum=Fixed.zero()
-    for j in 1u64..(k+1u64) {
-        let prod=w.coef[a*s+j].mul(w.coef[i*s+k-j])
-        sum=sum.add(prod.mul_int((2u64*k-j).to_i64()))
-    }
+    let sum=fixed_inverse_root_convolution(w.coef.view_of(),a*s,i*s,k)
     sum.mul(w.invq[i]).div_int(2u64*k)?.neg()
+}
+
+// Positive reciprocal jet y=1/x; used by exterior isotropic Schwarzschild.
+priv fn jet_positive_reciprocal(mut w: PrecisionTaylor,i:u64,a:u64,k:u64,s:u64) -> Fixed fails {PrecisionFault,std.DivByZero} {
+    if k==0u64 {
+        let x=w.coef[a*s]
+        if x.is_zero() || x.is_neg() {fail PrecisionFault.Singular {}}
+        return Fixed.one().div(x)?
+    }
+    let sum=Fixed.zero()
+    for j in 1u64..(k+1u64) {sum=sum.add(w.coef[a*s+j].mul(w.coef[i*s+k-j]))}
+    sum.mul(w.coef[i*s]).neg()
 }
 
 // Trial and accept are transactional: rejected trials leave state unchanged.
@@ -286,6 +285,7 @@ pub fn precision_step(mut w: PrecisionTaylor,mut state: Vec<Fixed>,h: Fixed,tol:
             } else if op==J_ADD {w.coef[a*s+k].add(w.coef[b*s+k])}
             else if op==J_SUB {w.coef[a*s+k].sub(w.coef[b*s+k])}
             else if op==J_MUL {jet_product(w,a,b,k,s)}
+            else if op==J_POSRECIP {jet_positive_reciprocal(mut w,i,a,k,s)?}
             else {jet_inverse_root(mut w,i,a,k,s)?}
             w.coef[i*s+k]=move value
         }

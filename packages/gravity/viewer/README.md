@@ -22,7 +22,8 @@ Positions are in meters. Frames are one simulated day apart; playback is
 30 samples/sec, not physical real time. Planet radii are exaggerated.
 Orbit controls: drag, scroll, right-drag. The viewer only displays native
 solver trajectories; the WebGL renderer does not compute gravity.
-Internet is required for Three.js and textures. The Solar System Scope
-texture site returned a verification page during this validation; the
-downloader rejected it rather than saving an invalid image. Viewer geometry
-still renders if textures are missing. See texture attribution for licensing.
+Internet is required for the Three.js CDN. Eleven realistic Solar System Scope
+textures are bundled locally; the verified manifest pins their bytes and the
+fetch script restores a missing or modified file from Wikimedia Commons.
+Saturn ring UVs follow radial distance, with the bundled transparent ring map.
+See `../textures/ATTRIBUTION.md` and the manifest for CC BY 4.0 attribution.

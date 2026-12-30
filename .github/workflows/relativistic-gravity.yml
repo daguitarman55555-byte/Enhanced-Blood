@@ -15,7 +15,7 @@ concurrency:
 jobs:
   native-gravity:
     runs-on: ubuntu-24.04
-    timeout-minutes: 25
+    timeout-minutes: 40
     env:
       BLOOD_JOBS: '1'
     steps:
@@ -59,3 +59,29 @@ jobs:
           grep -q 'steps=100000 .*target_pass=true' build/1pn-precision.txt
           ./build/gravity --solar-system 365 > build/solar-system.json
           python3 -c 'import json,math; d=json.load(open("build/solar-system.json")); assert len(d["frames"])==366 and len(d["names"])==10; assert all(len(f)==10 and all(len(p)==3 and all(math.isfinite(x) for x in p) for p in f) for f in d["frames"])'
+      - name: Validate certified trajectories and bundled textures
+        shell: bash
+        run: |
+          set -euo pipefail
+          for mode in certified-benchmark certified-1pn-benchmark certified-3body-benchmark; do
+            ./build/gravity --"$mode" 1000 | tee "build/$mode.txt"
+            grep -q 'certified=true accepted=1000 ' "build/$mode.txt"
+          done
+          python3 - <<'PYTHON'
+          import hashlib, json, pathlib
+          base = pathlib.Path("packages/gravity/textures")
+          manifest = json.loads((base / "manifest.json").read_text())
+          assert len(manifest) == 11
+          for item in manifest:
+              assert hashlib.sha256((base / item["file"]).read_bytes()).hexdigest() == item["sha256"], item["file"]
+          PYTHON
+          node --input-type=module --check < packages/gravity/viewer/viewer.js
+      - name: Full 100,000-step interval certificate gates
+        if: github.event_name == 'workflow_dispatch'
+        shell: bash
+        run: |
+          set -euo pipefail
+          for mode in certified-benchmark certified-1pn-benchmark; do
+            ./build/gravity --"$mode" 100000 | tee "build/$mode-full.txt"
+            grep -q 'certified=true accepted=100000 ' "build/$mode-full.txt"
+          done

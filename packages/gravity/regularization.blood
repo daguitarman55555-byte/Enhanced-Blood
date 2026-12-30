@@ -1,0 +1,68 @@
+namespace gravity
+
+// Planar Levi-Civita regularization of an isolated Newtonian binary.
+// Complex z=x+iy=(u+iw)^2; fictitious time ds=dt/|u|^2.
+// For exact conserved specific energy E, U''=(E/2)U,
+// t'=|U|^2. The augmented polynomial ODE remains finite at U=0.
+// This does NOT model physical contact, relativistic close binaries,
+// external perturbations, or automatic N-body subsystem switching.
+pub fn precision_levi_civita(energy:Fixed,order:u64) -> PrecisionTaylor fails {PrecisionFault,std.DivByZero} {
+    if order<3u64 || order>64u64 {fail PrecisionFault.InvalidState {}}
+    let g=jet_graph(5u64)
+    let e=jet_const(mut g,energy)
+    let half=jet_const(mut g,Fixed.ratio(1,2)?)
+    let coef=jmul(mut g,e,half)
+    let ax=jmul(mut g,0u64,coef)
+    let ay=jmul(mut g,1u64,coef)
+    let x2=jmul(mut g,0u64,0u64)
+    let y2=jmul(mut g,1u64,1u64)
+    let dt=jadd(mut g,x2,y2)
+    let deriv: Vec<u64>=[2u64,3u64,ax,ay,dt]
+    jet_workspace(move g,move deriv,order)
+}
+pub struct LeviCivitaPair {
+    pub energy:Fixed,
+    pub state:Vec<Fixed>,
+}
+// Stable complex square-root chart, choosing u>=0 where possible.
+// Inputs are normalized physical relative coordinates (x,y), relative
+// velocity and gravitational parameter mu=G*(m1+m2). Energy is represented
+// on the dyadic grid; the initialization rounds at that grid.
+pub fn levi_civita_init(x:Fixed,y:Fixed,vx:Fixed,vy:Fixed,mu:Fixed) -> LeviCivitaPair fails {PrecisionFault,std.DivByZero} {
+    if mu.is_neg() || mu.is_zero(){fail PrecisionFault.InvalidState {}}
+    let r=x.mul(x).add(y.mul(y)).sqrt()?
+    if r.is_zero(){fail PrecisionFault.Singular {}}
+    let ux=Fixed.zero();let uy=Fixed.zero()
+    if !x.is_neg() {
+        ux=r.add(x).div_int(2u64)?.sqrt()?
+        uy=y.div(ux.mul_int(2))?
+    } else {
+        uy=r.sub(x).div_int(2u64)?.sqrt()?
+        if y.is_neg(){uy=uy.neg()}
+        ux=y.div(uy.mul_int(2))?
+    }
+    let wx=ux.mul(vx).add(uy.mul(vy)).div_int(2u64)?
+    let wy=ux.mul(vy).sub(uy.mul(vx)).div_int(2u64)?
+    let energy=vx.mul(vx).add(vy.mul(vy)).div_int(2u64)?.sub(mu.div(r)?)
+    let state: Vec<Fixed>=[ux,uy,wx,wy,Fixed.zero()]
+    LeviCivitaPair {energy,state}
+}
+// Recover physical relative x,y,vx,vy,t. At ideal point collision the
+// physical velocity is singular; no fabricated infinite/finite value.
+pub fn levi_civita_physical(s:[Fixed]) -> Vec<Fixed> fails {PrecisionFault,std.DivByZero} {
+    if s.len()!=5u64 {fail PrecisionFault.InvalidState {}}
+    let ux=s[0u64];let uy=s[1u64];let wx=s[2u64];let wy=s[3u64]
+    let xx=ux.mul(ux);let yy=uy.mul(uy)
+    let r=xx.add(yy)
+    if r.is_zero(){fail PrecisionFault.Singular {}}
+    let x=xx.sub(yy)
+    let y=ux.mul(uy).mul_int(2)
+    let vx=ux.mul(wx).sub(uy.mul(wy)).mul_int(2).div(r)?
+    let vy=ux.mul(wy).add(uy.mul(wx)).mul_int(2).div(r)?
+    [x,y,vx,vy,s[4u64].clone()]
+}
+pub fn levi_civita_energy_residual(s:[Fixed],mu:Fixed,energy:Fixed) -> Fixed fails {PrecisionFault} {
+    if s.len()!=5u64 {fail PrecisionFault.InvalidState {}}
+    let r=s[0u64].mul(s[0u64]).add(s[1u64].mul(s[1u64]))
+    s[2u64].mul(s[2u64]).add(s[3u64].mul(s[3u64])).mul_int(2).sub(energy.mul(r)).sub(mu)
+}
