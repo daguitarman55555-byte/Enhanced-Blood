@@ -13,9 +13,9 @@ concurrency:
   cancel-in-progress: true
 
 jobs:
-  selfhost-stage-one:
+  selfhost-two-stage:
     runs-on: ubuntu-24.04
-    timeout-minutes: 25
+    timeout-minutes: 35
     env:
       BLOOD_JOBS: '1'
     steps:
@@ -44,7 +44,7 @@ jobs:
           test -n "$bin"
           printf '%s\n' "$(dirname "$bin")" /usr/lib/llvm-19/bin >> "$GITHUB_PATH"
           printf 'BLOOD_CACHE_DIR=%s\n' "$RUNNER_TEMP/blood-cache" >> "$GITHUB_ENV"
-      - name: Verify bootstrap and prepare the patched std store
+      - name: Verify bootstrap and prepare source
         shell: bash
         run: |
           set -euo pipefail
@@ -53,8 +53,7 @@ jobs:
           free -h
           nproc
           bash scripts/apply-patches.sh
-          mkdir -p "$RUNNER_TEMP/patched-std" "$RUNNER_TEMP/stage1"
-          (cd upstream && blood build --std-store "$RUNNER_TEMP/patched-std")
+          mkdir -p "$RUNNER_TEMP/stage1" "$RUNNER_TEMP/stage2"
       - name: Bounded self-host stage-one build
         shell: bash
         run: |
@@ -63,12 +62,40 @@ jobs:
           /usr/bin/time -v timeout 1000 blood build --dev --opt 0 --lto off blood.drive.main -o "$RUNNER_TEMP/stage1/blood"
           test -x "$RUNNER_TEMP/stage1/blood"
           "$RUNNER_TEMP/stage1/blood" --version
-      - name: Run the exact test suite with the stage-one compiler
+          sha256sum "$RUNNER_TEMP/stage1/blood"
+      - name: Seal stage-one store and validate the stage-one compiler
         shell: bash
         run: |
           set -euo pipefail
           export PATH="$RUNNER_TEMP/stage1:$PATH"
-          export BLOOD_STD_STORE="$RUNNER_TEMP/patched-std"
           export BLOOD_CACHE_DIR="$RUNNER_TEMP/stage1-cache"
+          unset BLOOD_STD_STORE
+          mkdir -p "$RUNNER_TEMP/stage1-std"
+          (cd upstream && timeout 300 blood build --std-store "$RUNNER_TEMP/stage1-std")
+          export BLOOD_STD_STORE="$RUNNER_TEMP/stage1-std"
+          blood --version
+          timeout 240 bash scripts/test.sh
+      - name: Build stage two using stage one
+        shell: bash
+        run: |
+          set -euo pipefail
+          export PATH="$RUNNER_TEMP/stage1:$PATH"
+          export BLOOD_CACHE_DIR="$RUNNER_TEMP/stage1-cache"
+          unset BLOOD_STD_STORE
+          cd upstream
+          /usr/bin/time -v timeout 1000 blood build --dev --opt 0 --lto off blood.drive.main -o "$RUNNER_TEMP/stage2/blood"
+          "$RUNNER_TEMP/stage2/blood" --version
+          sha256sum "$RUNNER_TEMP/stage1/blood" "$RUNNER_TEMP/stage2/blood"
+          if cmp -s "$RUNNER_TEMP/stage1/blood" "$RUNNER_TEMP/stage2/blood"; then echo STAGE_BINARIES_IDENTICAL; else echo STAGE_BINARIES_DIFFER; fi
+      - name: Seal stage-two store and validate the stage-two compiler
+        shell: bash
+        run: |
+          set -euo pipefail
+          export PATH="$RUNNER_TEMP/stage2:$PATH"
+          export BLOOD_CACHE_DIR="$RUNNER_TEMP/stage2-cache"
+          unset BLOOD_STD_STORE
+          mkdir -p "$RUNNER_TEMP/stage2-std"
+          (cd upstream && timeout 300 blood build --std-store "$RUNNER_TEMP/stage2-std")
+          export BLOOD_STD_STORE="$RUNNER_TEMP/stage2-std"
           blood --version
           timeout 240 bash scripts/test.sh
