@@ -1,0 +1,29 @@
+namespace gravity
+
+// Geometrized units G=c=1; Boyer-Lindquist coordinates.
+// E, Lz and Q are conserved specific quantities; kappa=1 timelike, 0 null.
+// This evaluates first integrals, not a turning-point-safe integrator.
+pub struct KerrRates {
+    pub radial_potential: f64,
+    pub polar_potential: f64,
+    pub dt: f64,
+    pub dphi: f64,
+    pub valid: bool,
+}
+
+pub fn kerr_rates(m: f64, a: f64, r: f64, sin_theta: f64, cos_theta: f64, e: f64, lz: f64, q: f64, kappa: f64) -> KerrRates {
+    let s2 = sin_theta*sin_theta
+    let c2 = cos_theta*cos_theta
+    let sigma = r*r+a*a*c2
+    let delta = r*r-2.0*m*r+a*a
+    let p = e*(r*r+a*a)-a*lz
+    let radial = p*p-delta*(kappa*r*r+(lz-a*e)*(lz-a*e)+q)
+    if sigma <= 0.0 || delta <= 0.0 || s2 <= 0.0 || m <= 0.0 || a*a > m*m || r <= m+std.f64.sqrt(m*m-a*a) {
+        return KerrRates { radial_potential:radial,polar_potential:0.0,dt:0.0,dphi:0.0,valid:false }
+    }
+    let polar = q-c2*(a*a*(kappa-e*e)+lz*lz/s2)
+    let dt = ((r*r+a*a)*p/delta+a*(lz-a*e*s2))/sigma
+    let dphi = (a*p/delta+lz/s2-a*e)/sigma
+    let valid = radial >= 0.0 && polar >= 0.0 && std.f64.is_finite(radial) && std.f64.is_finite(polar) && std.f64.is_finite(dt) && std.f64.is_finite(dphi)
+    KerrRates { radial_potential:radial,polar_potential:polar,dt,dphi,valid }
+}
