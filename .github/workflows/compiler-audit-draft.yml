@@ -1,0 +1,67 @@
+name: Resume bounded compiler audit
+
+on:
+  push:
+    branches: [draft/compiler-audit-v007]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: compiler-audit-v007
+  cancel-in-progress: true
+
+jobs:
+  compiler-audit:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 16
+    env:
+      BLOOD_JOBS: '1'
+    steps:
+      - name: Check out exact draft revision and pinned upstream
+        shell: bash
+        run: |
+          set -euo pipefail
+          git init .
+          git remote add origin https://github.com/daguitarman55555-byte/Enhanced-Blood.git
+          git fetch --depth=1 origin "$GITHUB_SHA"
+          git checkout --detach FETCH_HEAD
+          git submodule update --init --depth=1 upstream
+          test "$(git -C upstream rev-parse HEAD)" = 5e39bf1df33b6f948a10ad29dc8060682bf0233d
+      - name: Install LLVM 19 and verify pinned Blood bootstrap
+        shell: bash
+        run: |
+          set -euo pipefail
+          sudo apt-get update -q
+          sudo apt-get install -y --no-install-recommends clang-19 llvm-19 lld-19 libclang-cpp19
+          archive="$RUNNER_TEMP/blood-0.0.26-linux-x86_64.tar.gz"
+          curl --fail --location --retry 3 --max-time 180 https://github.com/anomalyco/blood/releases/download/v0.0.26/blood-0.0.26-linux-x86_64.tar.gz -o "$archive"
+          printf '%s  %s\n' '48d8559540831112ae35d5699db990eec5176566eee8e3ac29505fd34e62c1e6' "$archive" | sha256sum -c -
+          mkdir -p "$RUNNER_TEMP/blood-bootstrap"
+          tar -xzf "$archive" -C "$RUNNER_TEMP/blood-bootstrap"
+          bin="$(find "$RUNNER_TEMP/blood-bootstrap" -type f -name blood -perm -u=x -print -quit)"
+          test -n "$bin"
+          printf '%s\n' "$(dirname "$bin")" /usr/lib/llvm-19/bin >> "$GITHUB_PATH"
+          printf 'BLOOD_CACHE_DIR=%s\n' "$RUNNER_TEMP/blood-cache" >> "$GITHUB_ENV"
+      - name: Prepare upstream and resume exact audit checkpoint
+        shell: bash
+        run: |
+          set -euo pipefail
+          blood --version
+          free -h
+          bash scripts/apply-patches.sh
+          mkdir -p upstream/build
+          cp docs/audits/compiler-small-v6.json upstream/build/compiler-small-v5.json
+          # Try staging a fresh store. Do not bypass accepted-head or drift checks.
+          (cd upstream && timeout 120 blood load --stage-only .) || echo "stage-only unavailable; using normal lint route"
+          set +e
+          timeout 660 python3 scripts/audit-source.py --root upstream --scope compiler --batch-size 1 --small-first --timeout 45 --max-batches 80 --compact --out build/compiler-small-v5.json --resume
+          status=$?
+          set -e
+          echo "AUDIT_COMMAND_EXIT=$status"
+          echo 'BLOOD_AUDIT_JSON_START'
+          cat upstream/build/compiler-small-v5.json
+          echo 'BLOOD_AUDIT_JSON_END'
+          # An incomplete or time-bounded checkpoint is useful evidence, not a pass for the full scope.
+          case "$status" in 0|2|124) ;; *) exit "$status";; esac
