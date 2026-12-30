@@ -87,6 +87,29 @@ priv fn dispatch(args: [str], json: bool) -> str fails { EvalError, std.Malforme
         let value = evaluate(args[0])?
         return rational_result(value, json)
     }
+    if args.len()==2u64 && args[0]=="symbolic-integrate" {
+        let f=symbolic(args[1])?
+        let w=integrate_symbolic_rational(f)?
+        if !verify_rational_integral(f,w)? { fail EvalError.Certificate {} }
+        let n=format_values(f.numerator.view_of(),json)
+        let d=format_values(f.denominator.view_of(),json)
+        let p=format_values(w.polynomial.view_of(),json)
+        let u=format_values(w.rational_numerator.view_of(),json)
+        let v=format_values(w.rational_denominator.view_of(),json)
+        let s=format_values(w.squarefree_denominator.view_of(),json)
+        let r=format_values(w.simple_numerator.view_of(),json)
+        let c=format_values(w.residue_polynomial.view_of(),json)
+        let exclusions=std.text.with_capacity(64u64)
+        exclusions.push("[")
+        for i in 0u64..w.excluded.len() {
+            if i!=0u64 { exclusions.push(",") }
+            exclusions.push(format_values(w.excluded[i].view_of(),json))
+        }
+        exclusions.push("]")
+        return if json {
+            "{\"status\":\"EXACT\",\"kind\":\"rational_antiderivative\",\"numerator\":${n},\"denominator\":${d},\"polynomial\":${p},\"rational_numerator\":${u},\"rational_denominator\":${v},\"squarefree_denominator\":${s},\"simple_numerator\":${r},\"residue_polynomial\":${c},\"excluded_polynomials\":${exclusions}}"
+        } else { "EXACT polynomial=${p} rational=${u}/${v} root_sum_polynomial=${s} residue_polynomial=${c} excluded_polynomials=${exclusions}" }
+    }
     if args.len()==2u64 && args[0]=="symbolic-solve" {
         let f=symbolic(args[1])?
         let allowed=symbolic_zero_polynomial(f)?
@@ -249,7 +272,7 @@ priv fn dispatch(args: [str], json: bool) -> str fails { EvalError, std.Malforme
         }
     }
     if json { return status("INVALID", "usage", true) }
-    "USAGE exact 'expression' | poly-diff order c0 c1 ... | poly-integrate order c0 c1 ... | poly-at x c0 c1 ... | poly-div countA a0 ... b0 ... | poly-gcd countA a0 ... b0 ... | rational-simplify countA a0 ... b0 ... | quadratic a b c | real-roots c0 c1 ... | symbolic expression | symbolic-solve expression | symbolic-diff order expression | symbolic-at x expression | linear rows cols augmented-row-major"
+    "USAGE exact 'expression' | poly-diff order c0 c1 ... | poly-integrate order c0 c1 ... | poly-at x c0 c1 ... | poly-div countA a0 ... b0 ... | poly-gcd countA a0 ... b0 ... | rational-simplify countA a0 ... b0 ... | quadratic a b c | real-roots c0 c1 ... | symbolic expression | symbolic-integrate expression | symbolic-solve expression | symbolic-diff order expression | symbolic-at x expression | linear rows cols augmented-row-major"
 }
 
 pub fn main() needs { std.sys.Stdio, std.sys.Env } fails { std.sys.IoError } {

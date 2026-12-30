@@ -1,0 +1,35 @@
+namespace exact
+
+test "Hermite rational reduction and residue certificate" {
+    let f=symbolic("1/(1+x^2)^2")?
+    let w=integrate_symbolic_rational(f)?
+    assert verify_rational_integral(f,w)?
+    assert w.rational_numerator.len()==2u64 && w.rational_numerator[0].is_zero()
+    assert w.rational_numerator[1]==evaluate("1/2")?
+    assert w.rational_denominator.len()==3u64 && w.rational_denominator[0].is_one() && w.rational_denominator[2].is_one()
+    assert w.simple_numerator.len()==1u64 && w.simple_numerator[0]==evaluate("1/2")?
+    // Corrupt the residue certificate without changing the rational term.
+    w.residue_polynomial[0]=rational.Rational.one()
+    assert !verify_rational_integral(f,w)?
+}
+
+test "Hermite integration preserves canceled holes" {
+    let f=symbolic("(x^2-1)/(x-1)")?
+    let w=integrate_symbolic_rational(f)?
+    assert verify_rational_integral(f,w)?
+    assert w.polynomial.len()==3u64 && w.polynomial[1].is_one() && w.polynomial[2]==evaluate("1/2")?
+    assert w.excluded.len()==1u64
+    let _=w.excluded.pop()?
+    assert !verify_rational_integral(f,w)?
+}
+
+test "Hermite simple logarithm and constant zero" {
+    let f=symbolic("1/x")?
+    let w=integrate_symbolic_rational(f)?
+    assert verify_rational_integral(f,w)?
+    assert w.residue_polynomial.len()==1u64 && w.residue_polynomial[0].is_one()
+    let z=symbolic("0")?
+    let zw=integrate_symbolic_rational(z)?
+    assert verify_rational_integral(z,zw)?
+    assert poly_zero(zw.polynomial.view_of())
+}
