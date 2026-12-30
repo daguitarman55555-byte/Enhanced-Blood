@@ -2,7 +2,7 @@
 
 Experimental extension of the Blood language for rigorous scientific computing and AI-assisted programming. The complete upstream source is pinned as a Git submodule; enhancements are maintained as reviewable patches until their test and release gates pass.
 
-## Current scope (0.0.4, development)
+## Current scope (0.0.6, development)
 
 - Blood 0.0.26 baseline, upstream commit `5e39bf1df33b6f948a10ad29dc8060682bf0233d`.
 - Native Blood exact rational expression evaluator; uses upstream `rational` and `std.bigint` rather than floating point.
@@ -111,3 +111,5 @@ See the audit document for full upstream batch options and execution limits.
 The first command emits Bézout and divisibility witnesses; the second simplifies while preserving excluded denominator roots; the third represents both exact roots of x²-2. These commands extend the existing rational expression grammar rather than changing it.
 
 Exact algebraic real roots: `./build/exact --json real-roots -2 0 0 1` returns a certified defining polynomial and rational isolating interval (not a decimal approximation). See [exact API](docs/EXACT_API.md).
+
+Symbolic rational functions: `./build/exact --json symbolic "(x^2-1)/(x-1)"`, `symbolic-diff 2 "1/(1+x^2)"`, and `symbolic-solve "(x-1)^2/(x-1)*(x+2)"` (safely excludes x=1, returns -2 as an exact isolated root). To inventory all tracked Blood sources and generate lexical hotspot candidates, run `python3 scripts/source-inventory.py`. This is not semantic lint.

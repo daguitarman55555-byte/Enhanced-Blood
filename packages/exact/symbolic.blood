@@ -1,0 +1,260 @@
+namespace exact
+
+/// Q(x), represented by a reduced polynomial pair and the original domain.
+/// Each polynomial in excluded must be nonzero at x. Nonzero constants are omitted.
+pub struct Symbolic {
+    pub numerator: Vec<rational.Rational>,
+    pub denominator: Vec<rational.Rational>,
+    pub excluded: Vec<Vec<rational.Rational>>,
+}
+
+priv fn sym_constant(move c: rational.Rational) -> Symbolic {
+    Symbolic {numerator:Vec.filled<rational.Rational>(1u64,move c),denominator:Vec.filled<rational.Rational>(1u64,rational.Rational.one()),excluded:Vec.with_capacity<Vec<rational.Rational>>(0u64)}
+}
+
+priv fn sym_product(a: [rational.Rational],b: [rational.Rational]) -> Vec<rational.Rational> fails { EvalError } {
+    let v=poly_mul(a,b)?
+    if v.len()>257u64 { fail EvalError.Limit {} }
+    v
+}
+
+priv fn sym_exclude(mut target: Vec<Vec<rational.Rational>>,p: [rational.Rational]) fails { EvalError,std.DivByZero } {
+    let q=poly_copy(p,257u64)?
+    if poly_zero(q.view_of()) { fail std.DivByZero {} }
+    if q.len()==1u64 { return }
+    // Normalize the domain polynomial and deduplicate exact repeated restrictions.
+    let lead=q[q.len()-1u64].clone()
+    for i in 0u64..q.len() { q[i]=bounded(move q[i].div(lead)?)? }
+    for e in target.view_of() { if poly_equal(e.view_of(),q.view_of()) { return } }
+    if target.len()>=128u64 { fail EvalError.Limit {} }
+    target.push(move q)
+}
+
+priv fn sym_full_domain(a: Symbolic,b: Symbolic) -> Vec<Vec<rational.Rational>> fails { EvalError } {
+    let out=a.excluded.clone()
+    for e in b.excluded.view_of() {
+        let present=for prior in out.view_of() {
+            if poly_equal(prior.view_of(),e.view_of()) { break true }
+        } else { false }
+        if !present {
+            if out.len()>=128u64 { fail EvalError.Limit {} }
+            out.push(e.clone())
+        }
+    }
+    out
+}
+
+priv fn sym_reduce(move n: Vec<rational.Rational>,move d: Vec<rational.Rational>,move excluded: Vec<Vec<rational.Rational>>) -> Symbolic fails { EvalError,std.DivByZero } {
+    // All callers preserve domain by construction: +,-,* and positive powers
+    // inherit the operand exclusions, while division/negative powers add the
+    // zero set of the inverted numerator before this function gets called.
+    // Quotient differentiation inherits the original domain. Adding every
+    // derived denominator (e.g. q, q^2, q^4) would be redundant.
+    if d.len()==1u64 {
+        let lead=d[0]
+        if lead.is_zero() { fail std.DivByZero {} }
+        if !lead.is_one() {
+            for i in 0u64..n.len() { n[i]=bounded(move n[i].div(lead)?)? }
+        }
+        trim_poly(mut n)
+        return Symbolic {numerator:move n,denominator:Vec.filled<rational.Rational>(1u64,rational.Rational.one()),excluded:move excluded}
+    }
+    let w=simplify_rational_function(n.view_of(),d.view_of())?
+    if !verify_rational_function(n.view_of(),d.view_of(),w)? { fail EvalError.Certificate {} }
+    Symbolic {numerator:move w.numerator,denominator:move w.denominator,excluded:move excluded}
+}
+
+priv fn sym_pow(p: [rational.Rational],power: u64) -> Vec<rational.Rational> fails { EvalError } {
+    let out=Vec.filled<rational.Rational>(1u64,rational.Rational.one())
+    if power==0u64 { return out }
+    if (p.len()-1u64)*power>256u64 { fail EvalError.Limit {} }
+    let base=poly_copy(p,257u64)?
+    let exp=power
+    while exp>0u64 {
+        if exp%2u64==1u64 { out=sym_product(out.view_of(),base.view_of())? }
+        exp=exp/2u64
+        if exp>0u64 { base=sym_product(base.view_of(),base.view_of())? }
+    }
+    out
+}
+
+priv fn sym_binary(a: Symbolic,b: Symbolic,op: u8) -> Symbolic fails { EvalError,std.DivByZero,std.Overflow } {
+    let excluded=sym_full_domain(a,b)?
+    if op==94u8 {
+        if b.numerator.len()!=1u64 || b.denominator.len()!=1u64 { fail EvalError.Unsupported {} }
+        let exponent=bounded(move b.numerator[0].div(b.denominator[0])?)?
+        if !exponent.is_int() { fail EvalError.NonIntegerExponent {} }
+        let (bits,_)=exponent.bit_lengths()
+        if bits>11u64 { fail EvalError.Limit {} }
+        let (e,_)=exponent.to_ratio_i64()?
+        if e < -1024i64 || e>1024i64 { fail EvalError.Limit {} }
+        let power=if e<0i64 { (-e).to_u64() } else { e.to_u64() }
+        if e<0i64 { sym_exclude(mut excluded,a.numerator.view_of())? }
+        let n=sym_pow(a.numerator.view_of(),power)?
+        let d=sym_pow(a.denominator.view_of(),power)?
+        return if e<0i64 { sym_reduce(move d,move n,move excluded)? } else { sym_reduce(move n,move d,move excluded)? }
+    }
+    if op==47u8 {
+        sym_exclude(mut excluded,b.numerator.view_of())?
+        return sym_reduce(move sym_product(a.numerator.view_of(),b.denominator.view_of())?,move sym_product(a.denominator.view_of(),b.numerator.view_of())?,move excluded)?
+    }
+    if op==42u8 {
+        return sym_reduce(move sym_product(a.numerator.view_of(),b.numerator.view_of())?,move sym_product(a.denominator.view_of(),b.denominator.view_of())?,move excluded)?
+    }
+    // Common denominator fast path avoids squaring a shared denominator.
+    if poly_equal(a.denominator.view_of(),b.denominator.view_of()) {
+        let n=poly_combine(a.numerator.view_of(),b.numerator.view_of(),op==45u8)?
+        return sym_reduce(move n,move b.denominator.clone(),move excluded)?
+    }
+    let x=sym_product(a.numerator.view_of(),b.denominator.view_of())?
+    let y=sym_product(b.numerator.view_of(),a.denominator.view_of())?
+    let n=poly_combine(x.view_of(),y.view_of(),op==45u8)?
+    let d=sym_product(a.denominator.view_of(),b.denominator.view_of())?
+    sym_reduce(move n,move d,move excluded)?
+}
+
+/// Pratt grammar mirrors the scalar evaluator, with one free variable x.
+priv fn sym_expression(src: [u8],mut p: Parser,min_bp: u64,depth: u64,syntax_only: bool) -> Symbolic fails { EvalError,std.Malformed,std.DivByZero,std.Overflow } {
+    if depth>64u64 { fail EvalError.Limit {} }
+    let c=peek(src,mut p)
+    let left=if c==40u8 {
+        p.at+=1u64
+        let inner=sym_expression(src,mut p,0u64,depth+1u64,syntax_only)?
+        if peek(src,mut p)!=41u8 { fail EvalError.Syntax {at:p.at} }
+        p.at+=1u64
+        move inner
+    } else if c==43u8 || c==45u8 {
+        p.at+=1u64
+        let inner=sym_expression(src,mut p,5u64,depth+1u64,syntax_only)?
+        if c==45u8 && !syntax_only {
+            for i in 0u64..inner.numerator.len() { inner.numerator[i]=inner.numerator[i].neg() }
+        }
+        move inner
+    } else if c==120u8 {
+        p.at+=1u64
+        let x=sym_constant(rational.Rational.zero())
+        x.numerator.push(rational.Rational.one())
+        move x
+    } else {
+        sym_constant(number(src,mut p,syntax_only)?)
+    }
+    while true {
+        let op=peek(src,mut p)
+        let (lb,rb)=if op==43u8 || op==45u8 { (1u64,2u64) }
+            else if op==42u8 || op==47u8 { (3u64,4u64) }
+            else if op==94u8 { (6u64,5u64) }
+            else { break }
+        if lb<min_bp { break }
+        p.at+=1u64
+        let right=sym_expression(src,mut p,rb,depth+1u64,syntax_only)?
+        if syntax_only { continue }
+        left=sym_binary(left,right,op)?
+    }
+    left
+}
+
+priv fn symbolic_mode(input: str,syntax_only: bool) -> Symbolic fails { EvalError,std.Malformed,std.DivByZero,std.Overflow } {
+    let src:[u8]=input
+    if src.len()>1024u64 { fail EvalError.Limit {} }
+    let p=Parser {at:0u64}
+    let result=sym_expression(src,mut p,0u64,0u64,syntax_only)?
+    let _c=peek(src,mut p)
+    if p.at!=src.len() { fail EvalError.Syntax {at:p.at} }
+    result
+}
+
+pub fn symbolic(input: str) -> Symbolic fails { EvalError,std.Malformed,std.DivByZero,std.Overflow } {
+    symbolic_mode(input,false) catch {
+        EvalError.Unsupported {} => { let _v=symbolic_mode(input,true)?; fail EvalError.Unsupported {} },
+        EvalError.NonIntegerExponent {} => { let _v=symbolic_mode(input,true)?; fail EvalError.NonIntegerExponent {} },
+        std.DivByZero {} => { let _v=symbolic_mode(input,true)?; fail std.DivByZero {} },
+        std.Overflow {} => { let _v=symbolic_mode(input,true)?; fail std.Overflow {} },
+        EvalError.Limit {} => { fail EvalError.Limit {} },
+        EvalError.Certificate {} => { fail EvalError.Certificate {} },
+        EvalError.Syntax {at} => { fail EvalError.Syntax {at} },
+        std.Malformed {at} => { fail std.Malformed {at} },
+    }
+}
+
+pub fn symbolic_at(f: Symbolic,x: rational.Rational) -> rational.Rational fails { EvalError,std.DivByZero } {
+    for p in f.excluded.view_of() { if polynomial_at(p.view_of(),x)?.is_zero() { fail std.DivByZero {} } }
+    bounded(move polynomial_at(f.numerator.view_of(),x)?.div(polynomial_at(f.denominator.view_of(),x)?)?)?
+}
+
+priv fn symbolic_derivative_repeated(move f: Symbolic,order: u64) -> Symbolic fails { EvalError,std.DivByZero } {
+    if order>64u64 { fail EvalError.Limit {} }
+    for _ in 0u64..order {
+        let dp=differentiate(f.numerator.view_of(),1u64)?
+        if f.denominator.len()==1u64 {
+            trim_poly(mut dp)
+            f.numerator=move dp
+            continue
+        }
+        let dq=differentiate(f.denominator.view_of(),1u64)?
+        let a=sym_product(dp.view_of(),f.denominator.view_of())?
+        let b=sym_product(f.numerator.view_of(),dq.view_of())?
+        let n=poly_combine(a.view_of(),b.view_of(),true)?
+        let d=sym_product(f.denominator.view_of(),f.denominator.view_of())?
+        f=sym_reduce(move n,move d,move f.excluded)?
+    }
+    f
+}
+
+/// Compute m derivatives with one final rational reduction, using
+/// N_(k+1) = D*N_k'-(k+1)*D'*N_k and denominator D^(k+2).
+/// This avoids repeated extended GCD work. Fall back to stepwise reduction
+/// if the unreduced recurrence exceeds the intermediate-size budget.
+priv fn symbolic_derivative_recurrence(f: Symbolic,order: u64) -> Symbolic fails { EvalError,std.DivByZero } {
+    if order==0u64 { return f.clone() }
+    if f.denominator.len()==1u64 {
+        let n=differentiate(f.numerator.view_of(),order)?
+        trim_poly(mut n)
+        return Symbolic {numerator:move n,denominator:f.denominator.clone(),excluded:f.excluded.clone()}
+    }
+    if (f.denominator.len()-1u64)*(order+1u64)>256u64 { fail EvalError.Limit {} }
+    let dd=differentiate(f.denominator.view_of(),1u64)?
+    let n=f.numerator.clone()
+    for k in 0u64..order {
+        let dn=differentiate(n.view_of(),1u64)?
+        let a=sym_product(dn.view_of(),f.denominator.view_of())?
+        let b=sym_product(n.view_of(),dd.view_of())?
+        for i in 0u64..b.len() { b[i]=bounded(move b[i].mul_i64((k+1u64).to_i64()))? }
+        n=poly_combine(a.view_of(),b.view_of(),true)?
+        if poly_zero(n.view_of()) {
+            return Symbolic {numerator:move n,denominator:Vec.filled<rational.Rational>(1u64,rational.Rational.one()),excluded:f.excluded.clone()}
+        }
+    }
+    let d=sym_pow(f.denominator.view_of(),order+1u64)?
+    sym_reduce(move n,move d,move f.excluded.clone())?
+}
+
+pub fn symbolic_derivative(move f: Symbolic,order: u64) -> Symbolic fails { EvalError,std.DivByZero } {
+    if order>64u64 { fail EvalError.Limit {} }
+    symbolic_derivative_recurrence(f,order) catch {
+        EvalError.Limit {} => symbolic_derivative_repeated(move f,order)?,
+        EvalError.Syntax {at} => { fail EvalError.Syntax {at} },
+        EvalError.NonIntegerExponent {} => { fail EvalError.NonIntegerExponent {} },
+        EvalError.Unsupported {} => { fail EvalError.Unsupported {} },
+        EvalError.Certificate {} => { fail EvalError.Certificate {} },
+        std.DivByZero {} => { fail std.DivByZero {} },
+    }
+}
+
+/// Square-free numerator with every original-domain exclusion removed.
+/// Each GCD is certified before using its cofactor; over Q[x] this removes
+/// exactly the common roots, without numerical comparison of root intervals.
+pub fn symbolic_zero_polynomial(f: Symbolic) -> Vec<rational.Rational> fails { EvalError,std.DivByZero } {
+    if f.numerator.len()>65u64 { fail EvalError.Limit {} }
+    if poly_zero(f.numerator.view_of()) { return poly_copy(f.numerator.view_of(),65u64)? }
+    let dp=differentiate(f.numerator.view_of(),1u64)?
+    let g=polynomial_gcd(f.numerator.view_of(),dp.view_of())?
+    if !verify_polynomial_gcd(f.numerator.view_of(),dp.view_of(),g)? { fail EvalError.Certificate {} }
+    let allowed=move g.cofactor_a
+    for e in f.excluded.view_of() {
+        if allowed.len()==1u64 { break }
+        let w=polynomial_gcd(allowed.view_of(),e.view_of())?
+        if !verify_polynomial_gcd(allowed.view_of(),e.view_of(),w)? { fail EvalError.Certificate {} }
+        allowed=move w.cofactor_a
+    }
+    allowed
+}

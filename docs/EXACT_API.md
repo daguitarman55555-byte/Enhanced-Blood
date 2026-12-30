@@ -78,3 +78,22 @@ The solution set over C is center ± sqrt(radicand), with principal complex squa
 For nonzero polynomials of degree at most 64 (up to 65 supplied coefficients), returns a defining square-free polynomial and sorted, disjoint rational half-open isolating intervals (lo, hi], each containing exactly one distinct real root. This is an exact algebraic number representation, not an approximation to the root. Repeated roots are represented once; multiplicities and nonreal roots of higher-degree polynomials are not yet returned. The zero polynomial returns ALL_REAL; nonzero constants and polynomials with no real roots return an empty interval array. Isolation is bounded by 4096 worklist steps and the existing 8192-bit arithmetic budget.
 
 The certificate contains a GCD/Bézout witness for the input and its derivative, the square-free cofactor, a Sturm signed remainder chain, the strict global root bound, and intervals. The native verifier checks these identities, verifies that each interval contains exactly one root, and checks total count against global Sturm variations. Independent Fraction tests verify the identities and known root sets, including rational roots, irrational roots, repeated roots, close roots and nonreal factors.
+
+## Symbolic rational expressions and calculus (v0.0.6)
+
+```sh
+./build/exact --json symbolic '(x^2-1)/(x-1)'
+./build/exact --json symbolic-diff 2 '1/(1+x^2)'
+./build/exact --json symbolic-at 3 '(x^2-1)/(x-1)'
+./build/exact --json symbolic-solve '(x-1)^2/(x-1)*(x+2)'
+```
+
+Grammar: one free variable x; ASCII exact integer/finite decimal literals; explicit multiplication, parentheses, unary signs, + - * / and right-associated integer powers. Exponents must simplify to a constant integer; noninteger or variable exponents are UNSUPPORTED, not approximated. Other function syntax, implicit multiplication and equality signs are not implemented. For an equation A=B supply (A)-(B) to symbolic-solve.
+
+The output numerator/monic denominator are ascending rational coefficient lists. excluded_polynomials is a conjunction of nonzero constraints, each in the same ascending order. Neither cancellation nor taking a zeroth power extends the original expression domain. For instance, (1/x)^0 is 1 only for x != 0. symbolic-at enforces all domain constraints. Undefined expressions with identically zero divisors return UNDEFINED.
+
+symbolic-diff returns an exact derivative of order 0..64 on the original domain. For a reduced rational function N/D, the optimized recurrence N_(k+1)=D*N_k'-(k+1)*D'*N_k yields N_k/D^(k+1), followed by one certified rational reduction. If unreduced intermediate bounds are exceeded, stepwise reduction is attempted. Polynomial derivatives use direct falling factorial scaling.
+
+symbolic-solve returns all distinct real zeros on the original domain, with the same Sturm root certificates as real-roots. It first computes the square-free numerator and removes common factors with each domain-exclusion polynomial using verified GCD witnesses. A zero numerator returns ALL_DOMAIN; no allowed real roots returns PROVEN_UNSAT. Returned allowed_polynomial and exclusions permit an independent client to recompute filtering. The serialized root_certificate is for the allowed polynomial, not a complete trace of the input expression parser. It does not yet give multiplicities or higher-degree complex roots.
+
+Bounds: source <=1024 bytes, depth <=64, integer exponent magnitude <=1024, up to 257 polynomial coefficients, 128 unique domain restrictions, 8192-bit numerator/denominator/intermediate limit. Real root isolation uses <=65 coefficients. The domain may be represented by redundant restrictions but no allowed points are intentionally lost; exceeding budgets returns RESOURCE_LIMIT. No transcendental functions, arbitrary symbolic integrals, multivariate expressions or universal solver yet.

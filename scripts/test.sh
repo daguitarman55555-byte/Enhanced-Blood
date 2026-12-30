@@ -13,5 +13,7 @@ python3 tests/audit_boundaries.py "$PWD/build/exact"
 python3 tests/poly_certificates.py "$PWD/build/exact"
 python3 tests/quadratic_certificates.py "$PWD/build/exact"
 python3 tests/real_root_certificates.py "$PWD/build/exact"
+python3 tests/symbolic_oracle.py "$PWD/build/exact"
 python3 tests/code_map_contract.py
 python3 tests/audit_resume_contract.py
+python3 tests/source_inventory_contract.py

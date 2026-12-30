@@ -1,0 +1,34 @@
+namespace exact
+
+test "symbolic rational cancellation retains holes" {
+    let f=symbolic("(x^2-1)/(x-1)")?
+    assert f.numerator.len()==2u64 && f.numerator[0].is_one() && f.numerator[1].is_one()
+    assert f.denominator.len()==1u64 && f.denominator[0].is_one()
+    assert symbolic_at(f,rational.Rational.from_i64(3))?==rational.Rational.from_i64(4)
+    let rejected=try { let _=symbolic_at(f,rational.Rational.one())?; false } catch { std.DivByZero {}=>true, EvalError.Limit {}=>false, EvalError.Syntax {..}=>false, EvalError.Unsupported {}=>false, EvalError.NonIntegerExponent {}=>false, EvalError.Certificate {}=>false }
+    assert rejected
+}
+test "symbolic powers and exact derivative" {
+    let f=symbolic("1/(1+x^2)")?
+    let df=symbolic_derivative(move f,2u64)?
+    assert symbolic_at(df,rational.Rational.zero())?==rational.Rational.from_i64(-2)
+    assert symbolic_at(df,rational.Rational.one())?==evaluate("1/2")?
+    let g=symbolic("-x^2 + 2^-3")?
+    assert symbolic_at(g,rational.Rational.from_i64(2))?==evaluate("-31/8")?
+}
+test "symbolic inverse and exponent zero exclude original holes" {
+    let f=symbolic("(1/(1/x))^0")?
+    assert f.numerator.len()==1u64 && f.numerator[0].is_one()
+    assert f.excluded.len()>0u64
+    assert polynomial_at(f.excluded[0].view_of(),rational.Rational.zero())?.is_zero()
+}
+
+test "symbolic solve filters removable holes from zero set" {
+    let f=symbolic("(x-1)^2/(x-1)*(x+2)")?
+    let p=symbolic_zero_polynomial(f)?
+    let w=isolate_real_roots(p.view_of())?
+    assert w.intervals.len()==1u64
+    assert verify_real_roots(p.view_of(),w)?
+    assert polynomial_at(p.view_of(),rational.Rational.from_i64(-2))?.is_zero()
+    assert !polynomial_at(p.view_of(),rational.Rational.one())?.is_zero()
+}

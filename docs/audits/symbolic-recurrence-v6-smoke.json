@@ -1,0 +1,106 @@
+{
+  "runs_per_build": 5,
+  "measurement": "paired CLI end to end, median wall clock",
+  "rows": [
+    {
+      "order": 12,
+      "expression": "1/(x^2+1)",
+      "baseline_median_ns": 3280023,
+      "candidate_median_ns": 2081396,
+      "speedup": 1.5758764790554032,
+      "baseline_exclusions": 1,
+      "candidate_exclusions": 1,
+      "raw_ns": [
+        [
+          2882920,
+          3139781,
+          3489712,
+          3663473,
+          3280023
+        ],
+        [
+          1904297,
+          4195254,
+          2081396,
+          1911397,
+          5626916
+        ]
+      ]
+    },
+    {
+      "order": 16,
+      "expression": "(x+1)/(x^2+1)",
+      "baseline_median_ns": 123183191,
+      "candidate_median_ns": 27330705,
+      "speedup": 4.5071355093108645,
+      "baseline_exclusions": 1,
+      "candidate_exclusions": 1,
+      "raw_ns": [
+        [
+          123183191,
+          123386084,
+          119265671,
+          124546703,
+          118508156
+        ],
+        [
+          27330705,
+          24611730,
+          82981676,
+          22747976,
+          61050439
+        ]
+      ]
+    },
+    {
+      "order": 16,
+      "expression": "1/(x^3+2)",
+      "baseline_median_ns": 50158437,
+      "candidate_median_ns": 8589503,
+      "speedup": 5.839503985271325,
+      "baseline_exclusions": 1,
+      "candidate_exclusions": 1,
+      "raw_ns": [
+        [
+          50158437,
+          22431888,
+          70429578,
+          52953118,
+          21594010
+        ],
+        [
+          4381354,
+          6594726,
+          10107643,
+          12294552,
+          8589503
+        ]
+      ]
+    },
+    {
+      "order": 7,
+      "expression": "(x^3-3*x+1)/(x^3+x+2)",
+      "baseline_median_ns": 115370811,
+      "candidate_median_ns": 38686368,
+      "speedup": 2.98220838410057,
+      "baseline_exclusions": 1,
+      "candidate_exclusions": 1,
+      "raw_ns": [
+        [
+          91951637,
+          123811035,
+          168915196,
+          115370811,
+          74766031
+        ],
+        [
+          38686368,
+          37869813,
+          76919900,
+          27899848,
+          61473638
+        ]
+      ]
+    }
+  ]
+}

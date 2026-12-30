@@ -60,3 +60,12 @@ This is a scoped engineering milestone, not a claim of completion or a measured 
 - [x] Smaller-first lint scheduling; nine more compiler files checked.
 - [ ] Rebuild patched store including 0004; re-audit and benchmark.
 - [ ] Complete compiler audit and self-host gates; general symbolic algebra, complex algebraic roots and multiplicity remain open.
+
+## v0.0.6 continuation
+
+- [x] Rebuilt the patched standard-library sysroot including patch 0004; full exact integration suite passed.
+- [x] Native symbolic rational grammar, domain-preserving simplification and exact differentiation/evaluation/equation solving.
+- [x] Repeated derivative recurrence with fallback; independently validated and benchmarked against stepwise reduction.
+- [x] Complete tracked Blood source inventory and lexical candidate report, with historical lint coverage distinguished from semantic proof.
+- [ ] Complete compiler-wide native lint and upstream package triage.
+- [ ] Self-hosted compiler and stage-two verification; general symbolic calculus and algebraic/complex arithmetic.

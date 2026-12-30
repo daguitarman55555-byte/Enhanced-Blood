@@ -5,6 +5,8 @@ pub enum EvalError {
     Syntax { at: u64 },
     Limit {},
     NonIntegerExponent {},
+    Unsupported {},
+    Certificate {},
 }
 
 @derive(Copy)
@@ -129,6 +131,8 @@ pub fn evaluate(input: str) -> rational.Rational fails { EvalError, std.Malforme
     evaluate_mode(input, false) catch {
         EvalError.Syntax { at } => { fail EvalError.Syntax { at } },
         EvalError.Limit {} => { fail EvalError.Limit {} },
+        EvalError.Unsupported {} => { fail EvalError.Unsupported {} },
+        EvalError.Certificate {} => { fail EvalError.Certificate {} },
         EvalError.NonIntegerExponent {} => {
             let _valid = evaluate_mode(input, true)?
             fail EvalError.NonIntegerExponent {}
