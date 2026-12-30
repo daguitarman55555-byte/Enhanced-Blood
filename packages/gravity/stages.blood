@@ -1,0 +1,39 @@
+namespace gravity
+
+pub struct StageWorkspace {
+    pub stages: Vec<Body>,
+    pub derivatives: Vec<math.DVec3>,
+    pub force: ForceWorkspace,
+    pub n: u64,
+}
+
+pub fn stage_workspace(n: u64) -> StageWorkspace {
+    StageWorkspace { stages: Vec.with_capacity<Body>(7u64*n), derivatives: Vec.filled<math.DVec3>(7u64*n,math.DVec3.ZERO), force: force_workspace(n), n }
+}
+
+// Initialize once with the initial state. Subsequent trials overwrite slots.
+pub fn initialize_stages(b: [Body], w: StageWorkspace) -> StageWorkspace {
+    if w.stages.len() == 0u64 {
+        for k in 0u64..7u64 {
+            for p in b { w.stages.push(p) }
+        }
+    }
+    w
+}
+
+// Reset a stage from the accepted base state without allocating.
+pub fn reset_stage(b: [Body], k: u64, w: StageWorkspace) -> StageWorkspace {
+    for i in 0u64..w.n { w.stages[k*w.n+i] = b[i] }
+    w
+}
+
+// Accumulate one Butcher-tableau term into a distinct stage.
+pub fn accumulate_stage(dst: u64, src: u64, factor: f64, w: StageWorkspace) -> StageWorkspace {
+    for i in 0u64..w.n {
+        let d = dst*w.n+i
+        let j = src*w.n+i
+        let p = w.stages[d]
+        w.stages[d] = Body { mu: p.mu, r: p.r.add(w.stages[j].v.scale(factor)), v: p.v.add(w.derivatives[j].scale(factor)) }
+    }
+    w
+}
