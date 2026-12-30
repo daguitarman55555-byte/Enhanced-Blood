@@ -1,0 +1,16 @@
+namespace gravity
+
+// Caller supplies trusted JSON-escaped body names in header separately.
+// Coordinates in SI meters. Nonfinite coordinates are rejected.
+pub fn frame_json(b: [Body]) -> Option<str> {
+    let out = std.text.with_capacity(64u64*b.len()+2u64)
+    out.push("[")
+    for i in 0u64..b.len() {
+        let r = b[i].r
+        if !r.is_finite() { return .None }
+        if i != 0u64 { out.push(",") }
+        out.push("[${r.x},${r.y},${r.z}]")
+    }
+    out.push("]")
+    .Some(out.to_str())
+}
