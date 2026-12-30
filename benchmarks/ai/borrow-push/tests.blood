@@ -1,0 +1,7 @@
+namespace task
+
+test "appends in place" {
+    let v: Vec<u64> = [1, 2]
+    append_twice(mut v, 7)
+    assert v.len() == 4 && v[2] == 7 && v[3] == 7
+}

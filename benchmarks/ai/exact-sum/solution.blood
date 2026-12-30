@@ -1,0 +1,7 @@
+namespace task
+
+pub fn balanced(parts: Vec<i64>, total: i64) -> bool {
+    let sum = std.bigint.BigInt.zero()
+    for p in parts { sum = sum.add(std.bigint.BigInt.from_i64(p)) }
+    sum == std.bigint.BigInt.from_i64(total)
+}

@@ -1,0 +1,7 @@
+namespace task
+
+test "midpoint at the edges" {
+    let top: u64 = 18446744073709551615
+    assert midpoint(top, top) == top && midpoint(top, 0) == top / 2
+    assert midpoint(3, 4) == 3 && midpoint(4, 3) == 3 && midpoint(0, 0) == 0
+}

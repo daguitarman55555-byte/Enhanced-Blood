@@ -1,0 +1,128 @@
+namespace exact
+
+/// `p = leading * product factors[i]^(i+1)`, every factor monic. Unused exponents hold `[1]`.
+/// `coprime` witnesses `gcd(R, R') = 1` for `R = product factors[i]`, which proves both that each
+/// factor is square-free and that the factors are pairwise coprime.
+pub struct SquareFree {
+    pub leading: rational.Rational,
+    pub factors: Vec<Vec<rational.Rational>>,
+    pub radical: Vec<rational.Rational>,
+    pub coprime: PolyGcd,
+}
+
+priv fn one_poly() -> Vec<rational.Rational> { Vec.filled<rational.Rational>(1u64, rational.Rational.one()) }
+
+/// Yun's square-free factorization over Q of a nonzero polynomial (degree <= 64).
+pub fn square_free(coeffs: [rational.Rational]) -> SquareFree fails { EvalError, std.DivByZero } {
+    let p = poly_copy(coeffs, 65u64)?
+    if poly_zero(p.view_of()) { fail std.DivByZero {} }
+    let leading = p[p.len() - 1u64].clone()
+    let factors = Vec.new<Vec<rational.Rational>>()
+    let radical = one_poly()
+    let dp = differentiate(p.view_of(), 1u64)?
+    let first = polynomial_gcd(p.view_of(), dp.view_of())?
+    let b = move first.cofactor_a
+    let c = move first.cofactor_b
+    while b.len() > 1u64 {
+        let db = differentiate(b.view_of(), 1u64)?
+        let d = poly_combine(c.view_of(), db.view_of(), true)?
+        let g = polynomial_gcd(b.view_of(), d.view_of())?
+        radical = poly_mul(radical.view_of(), g.gcd.view_of())?
+        factors.push(move g.gcd)
+        b = move g.cofactor_a
+        c = move g.cofactor_b
+    }
+    let dr = differentiate(radical.view_of(), 1u64)?
+    let coprime = polynomial_gcd(radical.view_of(), dr.view_of())?
+    SquareFree { leading: move leading, factors: move factors, radical: move radical, coprime: move coprime }
+}
+
+pub fn verify_square_free(coeffs: [rational.Rational], w: SquareFree) -> bool fails { EvalError } {
+    let p = poly_copy(coeffs, 65u64)?
+    if poly_zero(p.view_of()) || w.leading.is_zero() || w.factors.len() > 64u64 { return false }
+    // Horner over exponents: product f_i^i = f_1 f_2 ... f_m * (f_2 ... f_m) * ... * f_m.
+    let total = Vec.filled<rational.Rational>(1u64, w.leading.clone())
+    let tail = one_poly()
+    let i = w.factors.len()
+    while i > 0u64 {
+        i -= 1u64
+        let f = poly_copy(w.factors[i].view_of(), 65u64)?
+        if !f[f.len() - 1u64].is_one() { return false }
+        tail = poly_mul(tail.view_of(), f.view_of())?
+        total = poly_mul(total.view_of(), tail.view_of())?
+        if total.len() > 65u64 { return false }
+    }
+    if !poly_equal(p.view_of(), total.view_of()) || !poly_equal(tail.view_of(), w.radical.view_of()) { return false }
+    let dr = differentiate(tail.view_of(), 1u64)?
+    verify_polynomial_gcd(tail.view_of(), dr.view_of(), w.coprime)? && w.coprime.gcd.len() == 1u64 && w.coprime.gcd[0].is_one()
+}
+
+/// Whether square-free `f` has a root in `(lo, hi]`, given that it has at most one there.
+priv fn has_root_in(f: [rational.Rational], iv: RealRootInterval) -> bool fails { EvalError, std.DivByZero } {
+    let ip = integer_poly(f)?
+    let right = sign_at(ip.view_of(), iv.hi.num(), iv.hi.den())?
+    if right == 0i64 { return true }
+    let left = sign_at(ip.view_of(), iv.lo.num(), iv.lo.den())?
+    if left == 0i64 {
+        // `lo` is a different, simple root; the sign just above it is the derivative's.
+        let d = differentiate(f, 1u64)?
+        left = sign_at(integer_poly(d.view_of())?.view_of(), iv.lo.num(), iv.lo.den())?
+    }
+    left != right
+}
+
+/// Multiplicity of the root isolated by each interval.
+pub fn root_multiplicities(w: SquareFree, intervals: [RealRootInterval]) -> Vec<u64> fails { EvalError, std.DivByZero } {
+    let out = Vec.with_capacity<u64>(intervals.len())
+    for iv in intervals {
+        let found = 0u64
+        for i in 0u64..w.factors.len() {
+            if w.factors[i].len() > 1u64 && has_root_in(w.factors[i].view_of(), iv)? {
+                if found != 0u64 { fail EvalError.Limit {} }
+                found = i + 1u64
+            }
+        }
+        if found == 0u64 { fail EvalError.Limit {} }
+        out.push(found)
+    }
+    out
+}
+
+/// Maximal pieces of the real solution set. `from`/`to` are root indices; `.None` is unbounded.
+/// Isolated solutions have `from == to` and are closed.
+@derive(Copy)
+pub struct SolutionPiece {
+    pub from: Option<u64>,
+    pub to: Option<u64>,
+}
+
+/// Solves `p(x) > 0` (`want = 1`) or `p(x) < 0` (`want = -1`), or the non-strict forms. The sign to
+/// the right of every root is the leading sign, and it flips exactly at roots of odd multiplicity.
+/// Every finite endpoint is included when `or_equal`, excluded otherwise.
+pub fn solve_inequality(leading_sign: i64, multiplicities: [u64], want: i64, or_equal: bool) -> Vec<SolutionPiece> {
+    let n = multiplicities.len()
+    // signs[i] is the sign between root i-1 and root i.
+    let signs = Vec.filled<i64>(n + 1u64, leading_sign)
+    let i = n
+    while i > 0u64 {
+        i -= 1u64
+        signs[i] = if multiplicities[i] % 2u64 == 1u64 { -signs[i + 1u64] } else { signs[i + 1u64] }
+    }
+    let out = Vec.new<SolutionPiece>()
+    let open = signs[0] == want
+    let from: Option<u64> = .None
+    for r in 0u64..n {
+        let next = signs[r + 1u64] == want
+        if or_equal {
+            if open && !next { out.push(SolutionPiece { from, to: .Some(r) }); open = false }
+            else if !open && next { from = .Some(r); open = true }
+            else if !open && !next { out.push(SolutionPiece { from: .Some(r), to: .Some(r) }) }
+        } else {
+            if open { out.push(SolutionPiece { from, to: .Some(r) }) }
+            from = .Some(r)
+            open = next
+        }
+    }
+    if open { out.push(SolutionPiece { from, to: .None }) }
+    out
+}

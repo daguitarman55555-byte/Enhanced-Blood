@@ -1,0 +1,117 @@
+namespace exact
+
+priv fn q(n: i64) -> rational.Rational { rational.Rational.from_i64(n) }
+
+priv fn poly(values: [i64]) -> Vec<rational.Rational> {
+    let out = Vec.with_capacity<rational.Rational>(values.len())
+    for v in values { out.push(q(v)) }
+    out
+}
+
+test "dense and clustered degree 64 inputs isolate and verify" {
+    let p = Vec.new<rational.Rational>()
+    for i in 0u64..65u64 { p.push(q((i * i * 7u64 + 3u64 * i + 1u64).to_i64() % 19i64 - 9i64)) }
+    let w = isolate_real_roots(p.view_of())?
+    assert verify_real_roots(p.view_of(), w)?
+}
+
+test "real root verifier rejects a rescaled sign, a loose bound and a dropped interval" {
+    let p = poly([-2, 0, 1])
+    let w = isolate_real_roots(p.view_of())?
+    assert verify_real_roots(p.view_of(), w)?
+    let flipped = isolate_real_roots(p.view_of())?
+    let last = flipped.chain.len() - 1u64
+    flipped.chain[last][0] = flipped.chain[last][0].neg()
+    assert !verify_real_roots(p.view_of(), flipped)?
+    let tight = isolate_real_roots(p.view_of())?
+    tight.bound = q(1)
+    assert !verify_real_roots(p.view_of(), tight)?
+    let short = isolate_real_roots(p.view_of())?
+    short.intervals.truncate(1u64)
+    assert !verify_real_roots(p.view_of(), short)?
+}
+
+test "a quadratic certificate may not omit rational roots" {
+    let bad = QuadraticSolution.Pair { center: q(0), radicand: q(4), rational_roots: [] }
+    assert !verify_quadratic(q(1), q(0), q(-4), bad)?
+    let good = QuadraticSolution.Pair { center: q(0), radicand: q(2), rational_roots: [] }
+    assert verify_quadratic(q(1), q(0), q(-2), good)?
+}
+
+test "square-free factorization separates multiplicities and rejects merged factors" {
+    // (x - 1)^2 (x + 2)
+    let p = poly([2, -3, 0, 1])
+    let w = square_free(p.view_of())?
+    assert w.factors.len() == 2u64 && poly_equal(w.factors[0].view_of(), poly([2, 1]).view_of()) && poly_equal(w.factors[1].view_of(), poly([-1, 1]).view_of())
+    assert verify_square_free(p.view_of(), w)?
+    let bad = square_free(p.view_of())?
+    bad.factors = [p.clone()]
+    bad.radical = p.clone()
+    assert !verify_square_free(p.view_of(), bad)?
+}
+
+test "an even root touches zero without changing an inequality's sign" {
+    // (x - 1)^2 (x + 2) >= 0 holds exactly on [-2, inf); > 0 leaves out both roots.
+    let closed = solve_inequality(1i64, [1u64, 2u64], 1i64, true)
+    assert closed.len() == 1u64 && closed[0].from is .Some(a) && a == 0u64 && closed[0].to is .None
+    let open = solve_inequality(1i64, [1u64, 2u64], 1i64, false)
+    assert open.len() == 2u64
+    let touch = solve_inequality(1i64, [2u64], -1i64, true)
+    assert touch.len() == 1u64 && touch[0].from is .Some(b) && b == 0u64 && touch[0].to is .Some(c) && c == 0u64
+}
+
+test "factorization finds factors that only recombine and proves Swinnerton-Dyer irreducible" {
+    let sd = poly([1, 0, -10, 0, 1])
+    let w = factor_polynomial(sd.view_of())?
+    assert w.factors.len() == 1u64
+    let p = poly_mul(sd.view_of(), poly([-3, 5]).view_of())?
+    let v = factor_polynomial(p.view_of())?
+    assert v.factors.len() == 2u64 && verify_factorization(p.view_of(), v)?
+    v.content = q(2)
+    assert !verify_factorization(p.view_of(), v)?
+}
+
+test "complex isolation accounts for the full degree" {
+    // x^5 - x - 1 has one real root and two conjugate pairs.
+    let p = poly([-1, -1, 0, 0, 0, 1])
+    let (_, boxes) = isolate_complex_roots(p.view_of())?
+    assert boxes.len() == 5u64
+    assert roots_in_box(p.view_of(), q(-2), q(3), q(-3), q(2))? is .Some(n) && n == 5u64
+    // i lies on this boundary.
+    assert roots_in_box(poly([1, 0, 1]).view_of(), q(-1), q(1), q(-2), q(1))? is .None
+}
+
+test "matrix verifier rejects a wrong characteristic polynomial" {
+    let m = poly([2, 1, 0, 0, 2, 0, 0, 0, 3])
+    let w = matrix_facts(m.view_of(), 3u64)?
+    assert w.determinant == q(12) && verify_matrix_facts(m.view_of(), 3u64, w)?
+    w.charpoly[1] = w.charpoly[1].add_i64(1)
+    assert !verify_matrix_facts(m.view_of(), 3u64, w)?
+}
+
+test "canonical expressions share ids and keep the domain of cancelled parts" {
+    let a = SymArena.new()
+    let x = a.parse("(x + y)*(2*x + 2*y)")?
+    let y = a.parse("2*(y + x)^2")?
+    assert x == y && a.conditions.len() == 0u64
+    let r = a.parse("x/x")?
+    assert a.value(r) is .Some(v) && v.is_one() && a.conditions.len() == 1u64
+    let gap = a.parse("sin(z)^4 - (1 - cos(z)^2)^2")?
+    assert a.vanishes(gap)? is .Some(same) && same
+}
+
+test "enclosures straddle the exact value and refuse to separate a hidden zero" {
+    let a = SymArena.new()
+    let e = a.parse("sqrt(2)")?
+    let (lo, hi) = a.enclose(e, 30u64)?
+    let scale = std.bigint.BigInt.from_u64(10).pow(62u32).shl(1u64)
+    assert lo.mul(lo) < scale && scale < hi.mul(hi)
+    let b = SymArena.new()
+    let hidden = b.parse("1/(sqrt(2)*sqrt(3) - sqrt(6))")?
+    let refused = false
+    let _r = b.enclose(hidden, 5u64) catch {
+        EvalError.Limit {} => { refused = true; (std.bigint.BigInt.zero(), std.bigint.BigInt.zero()) },
+        _ => ?,
+    }
+    assert refused
+}

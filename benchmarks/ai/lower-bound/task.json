@@ -1,0 +1,1 @@
+{"id":"lower-bound","prompt":"`lower_bound` must return the first index whose element is >= x in a sorted vector, or the length.","wall_s":30}

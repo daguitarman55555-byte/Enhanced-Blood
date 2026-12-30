@@ -6,12 +6,24 @@ mkdir -p build
 blood check exact.main
 blood test packages/exact
 blood build exact.main -o "$PWD/build/exact"
-python3 tests/differential.py "$PWD/build/exact"
-python3 tests/algebra_differential.py "$PWD/build/exact"
-python3 tests/json_contract.py "$PWD/build/exact"
-python3 tests/audit_boundaries.py "$PWD/build/exact"
-python3 tests/poly_certificates.py "$PWD/build/exact"
-python3 tests/quadratic_certificates.py "$PWD/build/exact"
-python3 tests/real_root_certificates.py "$PWD/build/exact"
-python3 tests/code_map_contract.py
-python3 tests/audit_resume_contract.py
+(cd upstream; blood test pkg/blas/blas_tests.blood pkg/blas/fast_tests.blood std/sync std/bigint_tests.blood pkg/rational)
+bash scripts/build-probe.sh upstream tests/bigint_probe.blood bigprobe "$PWD/build/bigint-probe"
+
+# The suites only read the built programs, so they run side by side.
+exe="$PWD/build/exact"; logs="$(mktemp -d)"; trap 'rm -rf "$logs"' EXIT
+pids=(); names=()
+start() { local name="$1"; shift; "$@" > "$logs/$name" 2>&1 & pids+=("$!"); names+=("$name"); }
+for suite in differential algebra_differential json_contract audit_boundaries poly_certificates quadratic_certificates \
+    real_root_certificates square_free_inequality symbolic_oracle algebra_v6; do
+    start "$suite" python3 "tests/$suite.py" "$exe"
+done
+start bigint python3 tests/bigint_large_differential.py "$PWD/build/bigint-probe"
+start batch python3 tests/batch_cases.py "$exe" "$PWD/build/cases.json"
+start code_map python3 tests/code_map_contract.py
+start audit_resume python3 tests/audit_resume_contract.py
+start ai_tools python3 tests/ai_tools_contract.py
+failed=0
+for i in "${!pids[@]}"; do
+    if wait "${pids[$i]}"; then tail -n 1 "$logs/${names[$i]}"; else failed=1; echo "FAILED: ${names[$i]}"; cat "$logs/${names[$i]}"; fi
+done
+exit "$failed"

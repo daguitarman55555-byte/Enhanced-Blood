@@ -1,0 +1,103 @@
+namespace exact
+
+/// `charpoly` is `det(x I - A)` in ascending order.
+pub struct MatrixFacts {
+    pub determinant: rational.Rational,
+    pub trace: rational.Rational,
+    pub charpoly: Vec<rational.Rational>,
+    /// Row-major inverse, empty when the determinant is zero.
+    pub inverse: Vec<rational.Rational>,
+}
+
+priv fn mat_mul(a: [rational.Rational], b: [rational.Rational], n: u64) -> Vec<rational.Rational> fails { EvalError } {
+    let out = Vec.filled<rational.Rational>(n * n, rational.Rational.zero())
+    for i in 0u64..n {
+        for k in 0u64..n {
+            if a[i * n + k].is_zero() { continue }
+            for j in 0u64..n {
+                if b[k * n + j].is_zero() { continue }
+                let t = a[i * n + k].mul(b[k * n + j])
+                out[i * n + j] = bounded(move out[i * n + j].add(t))?
+            }
+        }
+    }
+    out
+}
+
+/// Determinant by elimination with row exchanges.
+priv fn determinant(input: [rational.Rational], n: u64) -> rational.Rational fails { EvalError, std.DivByZero } {
+    let m = input.to_vec()
+    let det = rational.Rational.one()
+    for c in 0u64..n {
+        let p = c
+        while p < n && m[p * n + c].is_zero() { p += 1u64 }
+        if p == n { return rational.Rational.zero() }
+        if p != c {
+            for j in c..n { m.swap(p * n + j, c * n + j) }
+            det = det.neg()
+        }
+        det = bounded(move det.mul(m[c * n + c]))?
+        for r in (c + 1u64)..n {
+            if m[r * n + c].is_zero() { continue }
+            let f = m[r * n + c].div(m[c * n + c])?
+            for j in (c + 1u64)..n {
+                if m[c * n + j].is_zero() { continue }
+                let t = f.mul(m[c * n + j])
+                m[r * n + j] = bounded(move m[r * n + j].sub(t))?
+            }
+        }
+    }
+    det
+}
+
+/// Faddeev-LeVerrier: characteristic polynomial, determinant and adjugate together, for `n <= 16`.
+pub fn matrix_facts(a: [rational.Rational], n: u64) -> MatrixFacts fails { EvalError, std.DivByZero } {
+    if n == 0u64 || n > 16u64 || a.len() != n * n { fail EvalError.Limit {} }
+    let poly = Vec.filled<rational.Rational>(n + 1u64, rational.Rational.zero())
+    poly[n] = rational.Rational.one()
+    let m = Vec.filled<rational.Rational>(n * n, rational.Rational.zero())
+    for i in 0u64..n { m[i * n + i] = rational.Rational.one() }
+    let trace = rational.Rational.zero()
+    for k in 1u64..(n + 1u64) {
+        let am = mat_mul(a, m.view_of(), n)?
+        let t = rational.Rational.zero()
+        for i in 0u64..n { t = bounded(move t.add(am[i * n + i]))? }
+        if k == 1u64 { trace = t.clone() }
+        let c = t.div_i64(k.to_i64())?.neg()
+        poly[n - k] = c.clone()
+        if k == n { break }
+        m = move am
+        for i in 0u64..n { m[i * n + i] = bounded(move m[i * n + i].add(c))? }
+    }
+    // A * m = -poly[0] * I at the last step.
+    let det = if n % 2u64 == 0u64 { poly[0].clone() } else { poly[0].neg() }
+    let inverse = Vec.new<rational.Rational>()
+    if !det.is_zero() {
+        let k = poly[0].neg().recip()?
+        for v in m { inverse.push(bounded(move v.mul(k))?) }
+    }
+    MatrixFacts { determinant: move det, trace: move trace, charpoly: move poly, inverse: move inverse }
+}
+
+/// A monic polynomial of degree `n` is fixed by `n` values, so comparing `charpoly(k)` with an
+/// independently eliminated `det(k I - A)` at `k = 0..n-1` proves it. The inverse is multiplied out.
+pub fn verify_matrix_facts(a: [rational.Rational], n: u64, w: MatrixFacts) -> bool fails { EvalError, std.DivByZero } {
+    if n == 0u64 || n > 16u64 || a.len() != n * n || w.charpoly.len() != n + 1u64 || !w.charpoly[n].is_one() { return false }
+    for k in 0u64..n {
+        let shifted = Vec.with_capacity<rational.Rational>(n * n)
+        for v in a { shifted.push(v.neg()) }
+        for i in 0u64..n { shifted[i * n + i] = shifted[i * n + i].add_i64(k.to_i64()) }
+        let d = determinant(shifted.view_of(), n)?
+        if d != polynomial_at(w.charpoly.view_of(), rational.Rational.from_u64(k))? { return false }
+    }
+    if w.determinant != determinant(a, n)? || w.trace != w.charpoly[n - 1u64].neg() { return false }
+    if w.determinant.is_zero() { return w.inverse.len() == 0u64 }
+    if w.inverse.len() != n * n { return false }
+    let product = mat_mul(a, w.inverse.view_of(), n)?
+    for i in 0u64..n {
+        for j in 0u64..n {
+            if if i == j { !product[i * n + j].is_one() } else { !product[i * n + j].is_zero() } { return false }
+        }
+    }
+    true
+}

@@ -1,0 +1,6 @@
+namespace task
+
+test "percent range" {
+    assert parse_percent("0")? == 0 && parse_percent("100")? == 100 && parse_percent("007")? == 7
+    for bad in ["", "101", "1000", "-1", "5x", " 5"] { assert (parse_percent(bad) ?? 999) == 999 }
+}

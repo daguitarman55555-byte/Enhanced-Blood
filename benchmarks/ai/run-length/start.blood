@@ -1,0 +1,15 @@
+namespace task
+
+pub fn encode(s: str) -> str {
+    let b: [u8] = s
+    let out = ""
+    let run: u64 = 1
+    for i in 1..b.len() {
+        if b[i] == b[i - 1] { run += 1 } else {
+            out.push(s[(i - 1)..i])
+            out.push("$run")
+            run = 1
+        }
+    }
+    out
+}

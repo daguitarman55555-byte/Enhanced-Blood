@@ -18,7 +18,7 @@ test "reject invalid expressions" {
         let _value = evaluate(input) catch {
             EvalError.Syntax { .. } => { rejected = true; rational.Rational.zero() },
             std.Malformed { .. } => { rejected = true; rational.Rational.zero() },
-            EvalError.Limit {} => rational.Rational.zero(),
+            EvalError.FreeVariable {} | EvalError.Undecided {} | EvalError.Domain {} | EvalError.UnknownName { .. } | EvalError.NotCount {} | EvalError.Limit {} => rational.Rational.zero(),
             EvalError.NonIntegerExponent {} => rational.Rational.zero(),
             std.DivByZero {} => rational.Rational.zero(),
             std.Overflow {} => rational.Rational.zero(),

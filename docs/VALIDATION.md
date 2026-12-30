@@ -1,3 +1,55 @@
+# Milestone 0.0.6 validation
+
+Run date: 2026-12-29. Ubuntu 24.04 under WSL 2, AMD Ryzen 9 9900X3D, 31 GB, Clang 18.1.3, Blood 0.0.26.
+
+## From a clean checkout
+
+`bash scripts/test-enhanced-toolchain.sh` builds a new std store from the patched source (390 files) and runs, with that store:
+
+- 24 of 24 native tests of `packages/exact`; 357 of 357 native tests of the changed upstream parts (`blas`, `sync`, `bigint`, `rational`).
+- 515 rational, 900 polynomial and linear, 10 JSON, 23 boundary, 552 division/GCD/fraction, 229 quadratic and 211 real-root checks.
+- 150 square-free factorizations and 600 inequalities; 200 factorizations, 126 complex-root isolations, 224 matrices, 200 limits; about 6,800 symbolic values, 19 antiderivatives and 375 enclosures. The oracles are Python `fractions`, `decimal` and integers, written apart from the Blood code.
+- 1,782 large-integer results against Python; 14 further seeds outside the script also passed.
+- `--batch` against single runs: 3,972 commands, same bytes.
+- Code map, incremental index (six edits, equal to a fresh build), bounded execution, eight benchmark tasks, audit checkpoint.
+
+## Self-hosted compiler
+
+All five patches, `BLOOD_OBJ_CACHE=0`, a new database per stage:
+
+| Stage | Built by | Time | Peak memory |
+| --- | --- | --: | --: |
+| 1 | released 0.0.26 | 65.0 s | 8.56 GiB |
+| 2 | stage 1 | 68.3 s | 8.29 GiB |
+| 3 | stage 2 | 68.7 s | 8.30 GiB |
+
+All three files have SHA-256 `0474252fee01e1fc6173225a0782970197b3e35bb686b08aaab7654aefc54b78`. Reproduced on one machine only.
+
+```sh
+cd upstream
+export BLOOD_OBJ_CACHE=0
+blood build blood.drive.main --db /tmp/db1 -o ../build/s1
+../build/s1 build blood.drive.main --db /tmp/db2 -o ../build/s2
+../build/s2 build blood.drive.main --db /tmp/db3 -o ../build/s3
+sha256sum ../build/s1 ../build/s2 ../build/s3
+```
+
+Stage 3 then linted, checked and tested the tree; see [the audit](AUDIT_006.md) for the failures it shares with pristine upstream.
+
+## WebAssembly
+
+`exact` built for `wasm32-wasi` answers the 3,972 recorded commands with the same bytes as the native build (Node 26 on Windows):
+
+```sh
+blood build exact.main --target wasm32-wasi -o "$PWD/build/exact.wasm"
+python3 tests/batch_cases.py build/exact build/cases.json
+node --no-warnings tests/wasm_parity.mjs build/exact.wasm build/cases.json
+```
+
+## Not validated
+
+Windows, macOS and ARM64 builds; LLVM 23 code judges; UI and GPU tests; the GitHub workflow, which has never run.
+
 # Milestone 0.0.1 validation
 
 Run date: 2026-12-29. Linux x86-64, Intel Xeon Platinum 8573C environment. Bootstrap: Blood 0.0.26 (`#9278c48e`, store vintage `#33f2e756`). Official Linux archive SHA-256: `48d8559540831112ae35d5699db990eec5176566eee8e3ac29505fd34e62c1e6`.

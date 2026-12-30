@@ -1,0 +1,13 @@
+namespace task
+
+pub struct Row {
+    pub name: str
+    pub score: u64
+}
+
+pub fn order(mut rows: Vec<Row>) {
+    rows.sort_by { a, b =>
+        let c = std.Ord.cmp(b.score, a.score)
+        if c == Ordering.Equal { std.Ord.cmp(a.name, b.name) } else { c }
+    }
+}

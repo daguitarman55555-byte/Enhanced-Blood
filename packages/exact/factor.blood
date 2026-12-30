@@ -1,0 +1,350 @@
+namespace exact
+
+/// `p = content * product factors[i]^multiplicities[i]`; every factor is a primitive integer
+/// polynomial with positive leading coefficient that is irreducible over Q.
+pub struct Factorization {
+    pub content: rational.Rational,
+    pub factors: Vec<Vec<rational.Rational>>,
+    pub multiplicities: Vec<u64>,
+}
+
+// Word primes for the degree-pattern test, and exponents of Mersenne primes for the full lift.
+priv const SMALL_PRIMES: [u64; 12] = [2147483647, 2147483629, 2147483587, 2147483579, 2147483563, 2147483549, 2147483543, 2147483497, 2147483489, 2147483477, 2147483423, 2147483399]
+priv const MERSENNE: [u64; 6] = [127, 521, 607, 1279, 2203, 4423]
+priv const FACTOR_DEGREE: u64 = 32
+priv const RECOMBINE_LIMIT: u64 = 65_536
+
+/// Arithmetic of polynomials over Z/p, ascending, trimmed, `[]` is zero.
+priv struct ModField { p: std.bigint.BigInt }
+
+priv fn ModField.reduce(f: ModField, x: std.bigint.BigInt) -> std.bigint.BigInt fails { std.DivByZero } {
+    let r = x.rem(f.p)?
+    if r.is_neg() { r.add(f.p) } else { r }
+}
+
+/// Inverse of a unit by the extended Euclidean algorithm.
+priv fn ModField.inverse(f: ModField, x: std.bigint.BigInt) -> std.bigint.BigInt fails { std.DivByZero } {
+    let r0 = f.p.clone()
+    let r1 = x.clone()
+    let t0 = std.bigint.BigInt.zero()
+    let t1 = std.bigint.BigInt.one()
+    while !r1.is_zero() {
+        let (q, r) = r0.div_rem(r1)?
+        let t = t0.sub(q.mul(t1))
+        r0 = move r1
+        r1 = move r
+        t0 = move t1
+        t1 = move t
+    }
+    f.reduce(t0)?
+}
+
+priv fn mod_trim(mut a: Vec<std.bigint.BigInt>) {
+    let n = a.len()
+    while n > 0u64 && a[n - 1u64].is_zero() { n -= 1u64 }
+    a.truncate(n)
+}
+
+priv fn ModField.poly(f: ModField, a: [std.bigint.BigInt]) -> Vec<std.bigint.BigInt> fails { std.DivByZero } {
+    let out = Vec.with_capacity<std.bigint.BigInt>(a.len())
+    for c in a { out.push(f.reduce(c)?) }
+    mod_trim(mut out)
+    out
+}
+
+/// `(quotient, remainder)` by a nonzero `b`.
+priv fn ModField.div_rem(f: ModField, a: [std.bigint.BigInt], b: [std.bigint.BigInt]) -> (Vec<std.bigint.BigInt>, Vec<std.bigint.BigInt>) fails { std.DivByZero } {
+    if a.len() < b.len() { return ([], f.poly(a)?) }
+    let r = a.to_vec()
+    let top = b[b.len() - 1u64]
+    let inv = if top == std.bigint.BigInt.one() { top.clone() } else { f.inverse(top)? }
+    let q = Vec.filled<std.bigint.BigInt>(a.len() - b.len() + 1u64, std.bigint.BigInt.zero())
+    let i = q.len()
+    while i > 0u64 {
+        i -= 1u64
+        // Coefficients of r stay unreduced until they become a pivot.
+        let k = f.reduce(f.reduce(r[i + b.len() - 1u64])?.mul(inv))?
+        if k.is_zero() { continue }
+        for j in 0u64..(b.len() - 1u64) { r[i + j] = r[i + j].sub(k.mul(b[j])) }
+        q[i] = move k
+    }
+    r.truncate(b.len() - 1u64)
+    let rem = f.poly(r.view_of())?
+    mod_trim(mut q)
+    (move q, move rem)
+}
+
+priv fn ModField.mul(f: ModField, a: [std.bigint.BigInt], b: [std.bigint.BigInt], m: [std.bigint.BigInt]) -> Vec<std.bigint.BigInt> fails { std.DivByZero } {
+    if a.len() == 0u64 || b.len() == 0u64 { return [] }
+    let out = Vec.filled<std.bigint.BigInt>(a.len() + b.len() - 1u64, std.bigint.BigInt.zero())
+    for i in 0u64..a.len() {
+        for j in 0u64..b.len() { out[i + j] = out[i + j].add(a[i].mul(b[j])) }
+    }
+    f.div_rem(out.view_of(), m)?.1
+}
+
+priv fn ModField.sub(f: ModField, a: [std.bigint.BigInt], b: [std.bigint.BigInt]) -> Vec<std.bigint.BigInt> fails { std.DivByZero } {
+    let out = a.to_vec()
+    while out.len() < b.len() { out.push(std.bigint.BigInt.zero()) }
+    for i in 0u64..b.len() { out[i] = out[i].sub(b[i]) }
+    f.poly(out.view_of())?
+}
+
+/// Monic gcd.
+priv fn ModField.gcd(f: ModField, a: [std.bigint.BigInt], b: [std.bigint.BigInt]) -> Vec<std.bigint.BigInt> fails { std.DivByZero } {
+    let x = a.to_vec()
+    let y = b.to_vec()
+    while y.len() > 0u64 {
+        let r = f.div_rem(x.view_of(), y.view_of())?.1
+        x = move y
+        y = move r
+    }
+    f.monic(x.view_of())?
+}
+
+priv fn ModField.monic(f: ModField, a: [std.bigint.BigInt]) -> Vec<std.bigint.BigInt> fails { std.DivByZero } {
+    if a.len() == 0u64 { return [] }
+    let inv = f.inverse(a[a.len() - 1u64])?
+    let out = Vec.with_capacity<std.bigint.BigInt>(a.len())
+    for c in a { out.push(f.reduce(c.mul(inv))?) }
+    out
+}
+
+priv fn ModField.pow(f: ModField, a: [std.bigint.BigInt], e: std.bigint.BigInt, m: [std.bigint.BigInt]) -> Vec<std.bigint.BigInt> fails { std.DivByZero } {
+    let acc = Vec.filled<std.bigint.BigInt>(1u64, std.bigint.BigInt.one())
+    let i = e.bit_len()
+    while i > 0u64 {
+        i -= 1u64
+        acc = f.mul(acc.view_of(), acc.view_of(), m)?
+        if !e.shr(i).bit_and(std.bigint.BigInt.one()).is_zero() { acc = f.mul(acc.view_of(), a, m)? }
+    }
+    acc
+}
+
+/// `a(b) mod m`
+priv fn ModField.compose(f: ModField, a: [std.bigint.BigInt], b: [std.bigint.BigInt], m: [std.bigint.BigInt]) -> Vec<std.bigint.BigInt> fails { std.DivByZero } {
+    let acc = Vec.new<std.bigint.BigInt>()
+    let i = a.len()
+    while i > 0u64 {
+        i -= 1u64
+        acc = f.mul(acc.view_of(), b, m)?
+        if acc.len() == 0u64 { acc.push(a[i].clone()) } else { acc[0] = f.reduce(acc[0].add(a[i]))? }
+        mod_trim(mut acc)
+    }
+    acc
+}
+
+priv fn mod_derivative(a: [std.bigint.BigInt]) -> Vec<std.bigint.BigInt> {
+    let out = Vec.new<std.bigint.BigInt>()
+    for i in 1u64..a.len() { out.push(a[i].mul(std.bigint.BigInt.from_u64(i))) }
+    out
+}
+
+/// Distinct-degree factorization of a monic square-free `g`: `parts[d]` is the product of its
+/// irreducible factors of degree `d`. Also returns `x^p mod g`.
+priv fn ModField.distinct(f: ModField, g: [std.bigint.BigInt]) -> (Vec<Vec<std.bigint.BigInt>>, Vec<std.bigint.BigInt>) fails { std.DivByZero } {
+    let one = Vec.filled<std.bigint.BigInt>(1u64, std.bigint.BigInt.one())
+    let parts = Vec.filled<Vec<std.bigint.BigInt>>(g.len(), one)
+    let x = [std.bigint.BigInt.zero(), std.bigint.BigInt.one()]
+    let rest = g.to_vec()
+    let frob = f.pow(f.div_rem(x, g)?.1.view_of(), f.p, g)?
+    let h = frob.clone()
+    let d = 1u64
+    while rest.len() > 2u64 * d {
+        let part = f.gcd(rest.view_of(), f.sub(h.view_of(), x)?.view_of())?
+        if part.len() > 1u64 {
+            rest = f.div_rem(rest.view_of(), part.view_of())?.0
+            parts[d] = move part
+        }
+        d += 1u64
+        if rest.len() > 2u64 * d { h = f.compose(h.view_of(), frob.view_of(), g)? }
+    }
+    if rest.len() > 1u64 { parts[rest.len() - 1u64] = move rest }
+    (move parts, move frob)
+}
+
+/// Cantor-Zassenhaus with the deterministic trial elements `x + a`.
+priv fn ModField.equal(f: ModField, g: [std.bigint.BigInt], d: u64, frob: [std.bigint.BigInt], first: u64, mut out: Vec<Vec<std.bigint.BigInt>>) fails { EvalError, std.DivByZero } {
+    if g.len() == d + 1u64 { out.push(g.to_vec()); return }
+    let half = f.p.shr(1u64)
+    let phi = f.div_rem(frob, g)?.1
+    for a in first..(first + 200u64) {
+        let t = [std.bigint.BigInt.from_u64(a), std.bigint.BigInt.one()]
+        // For d > 1 a linear element spans enough characters, and the norm keeps the exponent short.
+        let norm = f.div_rem(t, g)?.1
+        let y = norm.clone()
+        for _i in 1u64..d {
+            y = f.compose(y.view_of(), phi.view_of(), g)?
+            norm = f.mul(norm.view_of(), y.view_of(), g)?
+        }
+        let s = f.pow(norm.view_of(), half, g)?
+        let one = [std.bigint.BigInt.one()]
+        let part = f.gcd(g, f.sub(s.view_of(), one)?.view_of())?
+        if part.len() > 1u64 && part.len() < g.len() {
+            let other = f.div_rem(g, part.view_of())?.0
+            f.equal(part.view_of(), d, frob, a + 1u64, mut out)?
+            f.equal(other.view_of(), d, frob, a + 1u64, mut out)?
+            return
+        }
+    }
+    fail EvalError.Limit {}
+}
+
+/// Bit `k` is set when some product of factors modulo `p` has degree `k`.
+priv fn ModField.degree_set(f: ModField, p: [std.bigint.BigInt]) -> u64 fails { std.DivByZero } {
+    let g = f.poly(p)?
+    let n = p.len() - 1u64
+    let every = (1u64 << (n + 1u64)) - 1u64
+    if g.len() != p.len() { return every }
+    let dg = f.poly(mod_derivative(g.view_of()).view_of())?
+    if f.gcd(g.view_of(), dg.view_of())?.len() != 1u64 { return every }
+    let (parts, _) = f.distinct(f.monic(g.view_of())?.view_of())?
+    let set = 1u64
+    for d in 1u64..parts.len() {
+        for _k in 0u64..((parts[d].len() - 1u64) / d) { set = set | (set << d) }
+    }
+    set & every
+}
+
+priv fn integer_content(p: [std.bigint.BigInt]) -> std.bigint.BigInt fails { std.DivByZero } {
+    let g = std.bigint.BigInt.zero()
+    for c in p { g = integer_gcd(g, c)? }
+    if p[p.len() - 1u64].is_neg() { g.neg() } else { g }
+}
+
+/// Exact quotient of integer polynomials, or `.None`.
+priv fn integer_quotient(a: [std.bigint.BigInt], b: [std.bigint.BigInt]) -> Option<Vec<std.bigint.BigInt>> fails { std.DivByZero } {
+    let r = a.to_vec()
+    let q = Vec.filled<std.bigint.BigInt>(a.len() - b.len() + 1u64, std.bigint.BigInt.zero())
+    let i = q.len()
+    while i > 0u64 {
+        i -= 1u64
+        let (k, left) = r[i + b.len() - 1u64].div_rem(b[b.len() - 1u64])?
+        if !left.is_zero() { return .None }
+        for j in 0u64..b.len() { r[i + j] = r[i + j].sub(k.mul(b[j])) }
+        q[i] = move k
+    }
+    for c in r { if !c.is_zero() { return .None } }
+    .Some(q)
+}
+
+/// Irreducible factors over Z of a primitive square-free `input` with positive leading coefficient.
+///
+/// Every integer factor `g` satisfies `max|g_i| <= 2^n |input|_2`. The Mersenne prime `p` exceeds
+/// twice that bound times the leading coefficient, so each true factor is the symmetric residue of
+/// `lc * product` of modular factors, and trying all subsets by increasing size is exhaustive.
+priv fn factor_square_free(input: [std.bigint.BigInt]) -> Vec<Vec<std.bigint.BigInt>> fails { EvalError, std.DivByZero } {
+    let out = Vec.new<Vec<std.bigint.BigInt>>()
+    let n = input.len() - 1u64
+    if n > FACTOR_DEGREE { fail EvalError.Limit {} }
+    if n <= 1u64 { out.push(input.to_vec()); return out }
+    let irreducible = 1u64 | (1u64 << n)
+    let set = (1u64 << (n + 1u64)) - 1u64
+    for p in SMALL_PRIMES {
+        set = set & ModField { p: std.bigint.BigInt.from_u64(p) }.degree_set(input)?
+        // No proper factor degree is possible modulo every tried prime.
+        if set == irreducible { out.push(input.to_vec()); return out }
+    }
+    let size = 0u64
+    for c in input { if c.bit_len() > size { size = c.bit_len() } }
+    let need = input[n].bit_len() + n + size + n / 2u64 + 4u64
+    let field = Option<ModField>.None
+    for e in MERSENNE {
+        if e <= need { continue }
+        let f = ModField { p: std.bigint.BigInt.one().shl(e).sub(std.bigint.BigInt.one()) }
+        let g = f.poly(input)?
+        if f.gcd(g.view_of(), f.poly(mod_derivative(g.view_of()).view_of())?.view_of())?.len() == 1u64 { field = .Some(f); break }
+    }
+    let .Some(f) = field else { fail EvalError.Limit {} }
+    let g = f.monic(f.poly(input)?.view_of())?
+    let (parts, frob) = f.distinct(g.view_of())?
+    let pieces = Vec.new<Vec<std.bigint.BigInt>>()
+    for d in 1u64..parts.len() { if parts[d].len() > 1u64 { f.equal(parts[d].view_of(), d, frob.view_of(), 0u64, mut pieces)? } }
+    let half = f.p.shr(1u64)
+    let rest = input.to_vec()
+    let tried = 0u64
+    let size_of = 1u64
+    while 2u64 * size_of <= pieces.len() {
+        let pick = Vec.with_capacity<u64>(size_of)
+        for i in 0u64..size_of { pick.push(i) }
+        let hit = false
+        while true {
+            tried += 1u64
+            if tried > RECOMBINE_LIMIT { fail EvalError.Limit {} }
+            let product = Vec.filled<std.bigint.BigInt>(1u64, rest[rest.len() - 1u64].clone())
+            let far = Vec.filled<std.bigint.BigInt>(n + 2u64, std.bigint.BigInt.zero())
+            far[n + 1u64] = std.bigint.BigInt.one()
+            for i in pick { product = f.mul(product.view_of(), pieces[i].view_of(), far.view_of())? }
+            for i in 0u64..product.len() { if product[i] > half { product[i] = product[i].sub(f.p) } }
+            let c = integer_content(product.view_of())?
+            for i in 0u64..product.len() { product[i] = product[i].div(c)? }
+            if integer_quotient(rest.view_of(), product.view_of())? is .Some(q) {
+                out.push(move product)
+                rest = q.clone()
+                hit = true
+                break
+            }
+            // Next combination in lexicographic order.
+            let k = size_of
+            while k > 0u64 && pick[k - 1u64] == pieces.len() - size_of + k - 1u64 { k -= 1u64 }
+            if k == 0u64 { break }
+            pick[k - 1u64] = pick[k - 1u64] + 1u64
+            for j in k..size_of { pick[j] = pick[j - 1u64] + 1u64 }
+        }
+        if hit {
+            let left = Vec.new<Vec<std.bigint.BigInt>>()
+            for i in 0u64..pieces.len() {
+                let used = false
+                for j in pick { if i == j { used = true } }
+                if !used { left.push(pieces[i].clone()) }
+            }
+            pieces = move left
+        } else { size_of += 1u64 }
+    }
+    if rest.len() > 1u64 { out.push(move rest) }
+    out
+}
+
+/// Factorization over Q of a nonzero polynomial of degree at most 32, sorted by multiplicity, then
+/// degree, then coefficients.
+pub fn factor_polynomial(coeffs: [rational.Rational]) -> Factorization fails { EvalError, std.DivByZero } {
+    let p = poly_copy(coeffs, FACTOR_DEGREE + 1u64)?
+    let sf = square_free(p.view_of())?
+    let out = Factorization { content: sf.leading.clone(), factors: [], multiplicities: [] }
+    for i in 0u64..sf.factors.len() {
+        if sf.factors[i].len() == 1u64 { continue }
+        let found = factor_square_free(integer_poly(sf.factors[i].view_of())?.view_of())?
+        found.sort_by { a, b => compare_integer_polys(a.view_of(), b.view_of()) }
+        for g in found {
+            let q = Vec.with_capacity<rational.Rational>(g.len())
+            for c in g { q.push(rational.Rational.from_bigint(c)) }
+            for _k in 0u64..(i + 1u64) { out.content = bounded(move out.content.div(q[q.len() - 1u64])?)? }
+            out.factors.push(move q)
+            out.multiplicities.push(i + 1u64)
+        }
+    }
+    out
+}
+
+priv fn compare_integer_polys(a: [std.bigint.BigInt], b: [std.bigint.BigInt]) -> Ordering {
+    if a.len() != b.len() { return std.Ord.cmp(a.len(), b.len()) }
+    let i = a.len()
+    while i > 0u64 {
+        i -= 1u64
+        if a[i] < b[i] { return Ordering.Less }
+        if a[i] > b[i] { return Ordering.Greater }
+    }
+    Ordering.Equal
+}
+
+/// Multiplies the factorization out. Irreducibility rests on the exhaustive search above and is
+/// not covered by this check.
+pub fn verify_factorization(coeffs: [rational.Rational], w: Factorization) -> bool fails { EvalError } {
+    let total = Vec.filled<rational.Rational>(1u64, w.content.clone())
+    if w.factors.len() != w.multiplicities.len() { return false }
+    for i in 0u64..w.factors.len() {
+        if w.factors[i].len() < 2u64 { return false }
+        for _k in 0u64..w.multiplicities[i] { total = poly_mul(total.view_of(), w.factors[i].view_of())? }
+    }
+    poly_equal(total.view_of(), coeffs)
+}

@@ -30,4 +30,8 @@ assert r["status"]=="PROVEN_UNSAT" and r["witness"][-1]=="1/3"
 assert run("1/0+1e2")["status"]=="INVALID"
 assert run("2^(1/2)+)")["status"]=="INVALID"
 assert run("2^(-1)")["value"]=="1/2"
-print("PASS: 14 maximum-size and status boundary checks")
+assert run("poly-diff","1/2",1)["status"]==run("poly-diff",-1,1)["status"]=="INVALID"
+assert run("(-1)^5001")["value"]=="-1" and run("1^(2^70)")["value"]=="1" and run("(-1)^(-4)")["value"]=="1"
+assert run("0^5000")["value"]=="0" and run("0^(-1)")["status"]=="UNDEFINED" and run("0^0")["value"]=="1"
+assert run("2^1025")["status"]=="RESOURCE_LIMIT"
+print("PASS: 23 maximum-size and status boundary checks")

@@ -1,0 +1,10 @@
+namespace task
+
+pub struct Row {
+    pub name: str
+    pub score: u64
+}
+
+pub fn order(mut rows: Vec<Row>) {
+    rows.sort_by { a, b => a.score.cmp(b.score) }
+}

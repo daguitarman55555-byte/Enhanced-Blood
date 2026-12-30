@@ -1,0 +1,6 @@
+namespace task
+
+pub fn append_twice(v: Vec<u64>, x: u64) {
+    v.push(x)
+    v.push(x)
+}

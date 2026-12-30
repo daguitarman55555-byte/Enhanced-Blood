@@ -1,0 +1,5 @@
+namespace task
+
+test "keeps the last run" {
+    assert encode("aaab") == "a3b1" && encode("") == "" && encode("z") == "z1" && encode("aabbaa") == "a2b2a2"
+}

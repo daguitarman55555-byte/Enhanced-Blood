@@ -1,0 +1,8 @@
+namespace task
+
+test "first of equals" {
+    let v: Vec<i64> = [-3, 1, 1, 1, 9]
+    assert lower_bound(v, 1) == 1 && lower_bound(v, 2) == 4 && lower_bound(v, 10) == 5 && lower_bound(v, -9) == 0
+    let empty: Vec<i64> = []
+    assert lower_bound(empty, 0) == 0
+}

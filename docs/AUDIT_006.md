@@ -1,0 +1,78 @@
+# v0.0.6 - independent audit
+
+Start: `4193fdbe193ed3b5c27a8056d0fc626feb9c8ff9`. Upstream pin: Blood 0.0.26,
+`5e39bf1df33b6f948a10ad29dc8060682bf0233d`. Host: Ubuntu 24.04 under WSL 2, x86-64, Clang 18.1.3.
+
+## Coverage, stated plainly
+
+The workspace holds about 4.8 million lines in 7,200 files. Nobody has read them all. The ledger
+(`docs/audits/ledger.json`, `python3 scripts/audit-ledger.py summary`) records for each file what was
+done to exactly its current content:
+
+- **Read line by line:** `packages/exact`, all scripts, tools, tests and patches of this repository except
+  the code-map viewer page, the large-integer sources, `blas.Ref`, and the latch.
+- **Lint and type check completed, no human reading:** all of `std`, `compiler`, `pkg`, `apps`, `tools`, `bench`.
+- **Run by tests:** `std`, `pkg`, `compiler`.
+
+A clean lint or a passing test is not an audit of the algorithm inside. The compiler front end, IR,
+optimizer and back end were **not** read.
+
+## Previous claims, checked again
+
+| Claim | Result |
+| --- | --- |
+| Patches 0001-0004 apply to the pin | confirmed |
+| 14 native and 2,431 external exact checks | confirmed |
+| Power-of-two speedups 8.8x, 47.9x, 481x | confirmed: 9.7x, 55.5x, 420x here |
+| Patched std store builds and passes | confirmed, now with 0004 and 0005 |
+| Compiler-wide lint | was incomplete; now complete: 0 errors, 336 warnings, 18,938 advice |
+| Self-hosted build | had never finished; now three stages, byte-identical |
+
+## Defects found
+
+| Defect | Resolution |
+| --- | --- |
+| The quadratic verifier accepted an answer with its rational roots left out | Fixed; tampering test added |
+| Real-root isolation gave up (`RESOURCE_LIMIT`) on ordinary inputs, such as random degree 32 | Primitive remainder chains and integer sign tests; up to 39x faster |
+| `0` and `+-1` refused exponents above the limit although the answer is trivial | Fixed |
+| `linear` with a wrong number of entries reported a resource limit | Reports `INVALID` |
+| `scripts/apply-patches.sh` and `benchmark-pow.sh` silently moved an existing upstream checkout off local commits | They no longer touch an existing checkout. This happened during the audit; the commit was recovered |
+| `scripts/apply-patches.sh` failed when run twice once two patches touched the same lines | Rewritten; tested on fresh, partial, complete and foreign-edit checkouts |
+| The README said the compiler rebuild was unvalidated and called the scope 0.0.4 | Rewritten |
+| Upstream: `Latch.wait` and `Semaphore.acquire` ignore cancellation, so `with_timeout` hangs | Added `Latch.wait_cancel`, `Semaphore.acquire_cancel`. The old calls keep their meaning, so upstream's four skipped tests stay skipped |
+| Upstream: large-integer division, conversion to text and parsing took quadratic time | Recursive division, number-theoretic transform, divide and conquer |
+| Upstream: matrix products were a scalar triple loop | `blas.Fast`, `blas.FastPar` |
+| During development: modular remainder left a short dividend unreduced, so some reducible polynomials were called irreducible | Found by the independent oracle before any release; fixed |
+
+## Test failures that remain, and why
+
+The failing sets on the patched and the pristine tree were compared by name.
+
+| Suite | Run | Failed | Pristine upstream |
+| --- | --: | --: | --- |
+| `std` | 5,585 | 6 | the same causes; see below |
+| `pkg` | 13,884 (191 refused) | 95, all in `ui` | the same 95 |
+| `compiler` | 19,094 | 662 cases, 648 names | the same 648 |
+
+- `compiler`: most of these judge generated code with Clang 23, which is not installed here. These
+  tests give **no evidence either way** until they run with `BLOOD_CC` naming an LLVM 23 Clang.
+  The compiler sources are unmodified. This suite ran with patches 0001-0004, not 0005.
+- `ui`: needs a display and GPU libraries. The 191 refusals need development headers (OpenSSL, OpenBLAS,
+  libsecp256k1, blst, ngtcp2).
+- `std`: three need libc headers, two `CStr` tests time out under the WSL crash handler, and
+  `term_wake_open ... (b994)` is flaky. Repeated alone it failed 4 of 40 times on pristine upstream and 0 of
+  40 patched; under load 6 of 25 and 5 of 25. It compares process-wide descriptor counts while
+  other threads run.
+
+**One unresolved intermittent failure.** In one clean-checkout run
+`std.sync.Channel<u64>: cancelled parked sender decrements full_wake_pending and relays room to sibling`
+failed (`channel_tests.blood:3565`, `0 != 2`: the sibling was not registered as parked). `std/sync/channel.blood`
+and its tests are unmodified. It did not recur on the patched tree in 30 runs of the same command, 25 runs of the suite
+and 120 single runs, half of them under load, nor on pristine upstream in 25 and 120. The test waits a bounded number of rounds for
+another task, so slow scheduling is a plausible cause, but it is not proven, and a patch effect is not excluded.
+
+## Not investigated further
+
+- 13 `silent_catch`/`empty_catch_swallow` and similar warnings outside tests were looked at only where noted:
+  the gRPC case closes the connection on a connection error, which is intended.
+- 82 non-test `needless_clone` advice items in the compiler. None can be fixed automatically and none was profiled as hot.

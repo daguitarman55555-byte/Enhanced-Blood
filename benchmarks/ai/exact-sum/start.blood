@@ -1,0 +1,7 @@
+namespace task
+
+pub fn balanced(parts: Vec<i64>, total: i64) -> bool {
+    let sum: f64 = 0.0
+    for p in parts { sum += p.to_f64() / 1000.0 }
+    sum == total.to_f64() / 1000.0
+}

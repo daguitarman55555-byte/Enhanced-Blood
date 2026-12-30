@@ -26,10 +26,10 @@ priv fn format_pivots(values: [u64]) -> str {
 
 priv fn small_nat(s: str) -> u64 fails { EvalError, std.Malformed, std.DivByZero, std.Overflow } {
     let x = evaluate(s)?
-    let (nb, db) = x.bit_lengths()
-    if db != 1u64 || nb > 10u64 { fail EvalError.Limit {} }
+    if !x.is_int() || x.is_neg() { fail EvalError.NotCount {} }
+    let (nb, _) = x.bit_lengths()
+    if nb > 10u64 { fail EvalError.Limit {} }
     let (n, _) = x.to_ratio_i64()?
-    if n < 0i64 { fail EvalError.Limit {} }
     n.to_u64()
 }
 
@@ -72,26 +72,21 @@ priv fn dispatch(args: [str], json: bool) -> str fails { EvalError, std.Malforme
         let ca=format_values(w.gcd.cofactor_a.view_of(),json)
         let cb=format_values(w.gcd.cofactor_b.view_of(),json)
         let bound=w.bound.to_str()
-        let intervals=std.text.with_capacity(128u64)
-        intervals.push("[")
-        for i in 0u64..w.intervals.len() {
-            if i!=0u64 { intervals.push(",") }
-            let lo=w.intervals[i].lo.to_str()
-            let hi=w.intervals[i].hi.to_str()
-            if json { intervals.push("[\"${lo}\",\"${hi}\"]") } else { intervals.push("(${lo},${hi}]") }
-        }
-        intervals.push("]")
-        let chain=std.text.with_capacity(128u64)
-        chain.push("[")
-        for i in 0u64..w.chain.len() {
-            if i!=0u64 { chain.push(",") }
-            chain.push(format_values(w.chain[i].view_of(),json))
-        }
-        chain.push("]")
+        let intervals=format_intervals(w.intervals.view_of(),json)
+        let chain=format_polys(w.chain.view_of(),json)
+        let factors=square_free(coeffs.view_of())?
+        if !verify_square_free(coeffs.view_of(),factors)? { return status("INTERNAL_ERROR","certificate verification failed",json) }
+        let mults=format_pivots(root_multiplicities(factors,w.intervals.view_of())?.view_of())
         return if json {
-            "{\"status\":\"EXACT\",\"kind\":\"real_roots\",\"solution\":\"ISOLATED\",\"squarefree\":${sf},\"bound\":\"${bound}\",\"intervals\":${intervals},\"sturm_chain\":${chain},\"gcd\":${g},\"bezout_a\":${sa},\"bezout_b\":${sb},\"cofactor_a\":${ca},\"cofactor_b\":${cb}}"
-        } else { "EXACT squarefree=${sf} intervals=${intervals}" }
+            "{\"status\":\"EXACT\",\"kind\":\"real_roots\",\"solution\":\"ISOLATED\",\"squarefree\":${sf},\"bound\":\"${bound}\",\"intervals\":${intervals},\"multiplicities\":${mults},\"sturm_chain\":${chain},\"gcd\":${g},\"bezout_a\":${sa},\"bezout_b\":${sb},\"cofactor_a\":${ca},\"cofactor_b\":${cb}}"
+        } else { "EXACT squarefree=${sf} intervals=${intervals} multiplicities=${mults}" }
     }
+    if args.len() >= 2u64 {
+        if symbolic_command(args, json)? is .Some(text) { return text.clone() }
+        if algebra_command(args, json)? is .Some(text) { return text.clone() }
+    }
+    if args.len() >= 2u64 && args[0] == "square-free" { return square_free_command(args, json)? }
+    if args.len() >= 3u64 && args[0] == "inequality" { return inequality_command(args, json)? }
     if args.len() >= 3u64 {
         let cmd = args[0]
         if cmd == "poly-diff" || cmd == "poly-integrate" || cmd == "poly-at" {
@@ -178,6 +173,10 @@ priv fn dispatch(args: [str], json: bool) -> str fails { EvalError, std.Malforme
         if cmd == "linear" {
             let rows = small_nat(args[1])?
             let cols = small_nat(args[2])?
+            if rows == 0u64 || cols == 0u64 || rows > 16u64 || cols > 16u64 { fail EvalError.Limit {} }
+            if args.len() != 3u64 + rows * (cols + 1u64) {
+                return status("INVALID", "expected rows*(cols+1) entries", json)
+            }
             let matrix = parse_values(args, 3u64, 272u64)?
             let result = solve_linear(matrix.view_of(), rows, cols)?
             if !verify_linear(matrix.view_of(), rows, cols, result)? {
@@ -204,23 +203,63 @@ priv fn dispatch(args: [str], json: bool) -> str fails { EvalError, std.Malforme
         }
     }
     if json { return status("INVALID", "usage", true) }
-    "USAGE exact 'expression' | poly-diff order c0 c1 ... | poly-integrate order c0 c1 ... | poly-at x c0 c1 ... | poly-div countA a0 ... b0 ... | poly-gcd countA a0 ... b0 ... | rational-simplify countA a0 ... b0 ... | quadratic a b c | real-roots c0 c1 ... | linear rows cols augmented-row-major"
+    "USAGE exact 'expression' | poly-diff order c0 c1 ... | poly-integrate order c0 c1 ... | poly-at x c0 c1 ... | poly-div countA a0 ... b0 ... | poly-gcd countA a0 ... b0 ... | rational-simplify countA a0 ... b0 ... | quadratic a b c | real-roots c0 c1 ... | square-free c0 c1 ... | inequality lt|le|gt|ge c0 c1 ... | linear rows cols augmented-row-major | factor c0 c1 ... | complex-roots c0 c1 ... | matrix n a11 a12 ... | rational-limit point|inf|-inf countA a0 ... b0 ... | simplify E | expand E | equal E F | diff x[,y] E [order] | gradient x,y E | hessian x,y E | jacobian x,y F G ... | divergence x,y F G | curl x,y,z F G H | integrate x E | substitute x VALUE E | series x CENTER ORDER E | enclose DIGITS E | --batch (tab-separated commands on stdin, one per line)"
 }
 
-pub fn main() needs { std.sys.Stdio, std.sys.Env } fails { std.sys.IoError } {
-    let all_args = std.os.args()
-    let args: [str] = all_args
+/// Answers one command given as its words, with the words after `--json` as a JSON object.
+priv fn answer(args: [str]) -> str {
     let json = args.len() > 0u64 && args[0] == "--json"
     let start = if json { 1u64 } else { 0u64 }
-    let output = try {
+    try {
         dispatch(args[start..args.len()], json)?
     } catch {
         EvalError.Syntax { at } => if json { "{\"status\":\"INVALID\",\"message\":\"syntax\",\"byte_offset\":${at}}" } else { "INVALID syntax at byte ${at}" },
         EvalError.Limit {} => status("RESOURCE_LIMIT", "", json),
+        EvalError.NotCount {} => status("INVALID", "expected a nonnegative integer", json),
+        EvalError.FreeVariable {} => status("UNSUPPORTED", "expression has a free variable", json),
+        EvalError.Undecided {} => status("RESOURCE_LIMIT", "", json),
+        EvalError.Domain {} => status("UNDEFINED", "outside the real domain", json),
+        EvalError.UnknownName { at } => if json { "{\"status\":\"UNSUPPORTED\",\"message\":\"unknown function\",\"byte_offset\":${at}}" } else { "UNSUPPORTED unknown function at byte ${at}" },
         EvalError.NonIntegerExponent {} => status("UNSUPPORTED", "non-integer exponent", json),
         std.Malformed { .. } => status("INVALID", "numeric literal", json),
         std.DivByZero {} => status("UNDEFINED", "division by zero", json),
         std.Overflow {} => status("RESOURCE_LIMIT", "", json),
     }
-    std.sys.Stdio.write_out("${output}\n")?
+}
+
+/// Longest batch line; a longer one ends the batch, since its end cannot be told from its middle.
+priv const MAX_BATCH_LINE: u64 = 1048576u64
+
+/// One command per input line, words separated by tabs, answered in order with one line each, so a
+/// caller can keep one process for many questions. Each command keeps its own limits.
+priv fn batch() needs { std.sys.Stdio } fails { std.sys.IoError } {
+    let pending = std.bytes.Bytes.new()
+    loop {
+        let got = std.sys.Stdio.read_in(mut pending)?
+        // The last line may lack its newline.
+        if got == 0u64 && pending.len() > 0u64 { pending.push_str("\n") }
+        let from = 0u64
+        let out = std.text.with_capacity(256u64)
+        while std.bytes.find_byte_opt(pending.view_of()[from..], 10u8) is .Some(length) {
+            match try std.bytes.to_str(pending.view_of()[from..from + length]) {
+                .Ok(line) => out.push(answer(line.split("\t"))),
+                .Err(_) => out.push("INVALID text encoding"),
+            }
+            out.push("\n")
+            from += length + 1u64
+        }
+        if out != "" { std.sys.Stdio.write_out(out)? }
+        if got == 0u64 { return }
+        let rest = std.bytes.Bytes.new()
+        rest.push_bytes(pending.view_of()[from..])
+        pending = move rest
+        if pending.len() > MAX_BATCH_LINE { std.sys.Stdio.write_out("RESOURCE_LIMIT line length\n")?; return }
+    }
+}
+
+pub fn main() needs { std.sys.Stdio, std.sys.Env } fails { std.sys.IoError } {
+    let args = std.os.args()
+    // WASI programs get no arguments from this toolchain, so they always read a batch.
+    if std.os.target() is .Wasm || (args.len() == 1u64 && args[0] == "--batch") { return batch()? }
+    std.sys.Stdio.write_out("${answer(args)}\n")?
 }

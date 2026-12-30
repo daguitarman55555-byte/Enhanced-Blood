@@ -1,0 +1,2080 @@
+diff --git a/docs/guide/concurrency.md b/docs/guide/concurrency.md
+index 2a9977262..07c7e39c6 100644
+--- a/docs/guide/concurrency.md
++++ b/docs/guide/concurrency.md
+@@ -11,7 +11,7 @@ On WebAssembly, tasks run in turn. A `Channel.recv` that needs a later task neve
+ - `fork { expr }` -> linear `Task<T,E>`; `Task.is_finished(t) -> bool` (non-blocking; `false` if trapped, don't spin), `Task.join(move t) -> Result<T,E>`, `Task.join_ok(move t) -> T` (tasks that can't fail), `Task.cancel(move t)` (scope joins).
+ - `all { a(), b() }`: failure cancels and joins siblings, then propagates. `race` cancels siblings on first result and joins all. `race_ok` waits for first success, else returns first error.
+ - `with_timeout(d) { ... }` cancels, joins, fails `std.tasks.Timeout` (`d <= 0` immediately); blocked work needs concurrent `Tasks`.
+-- `scope_token()->CancelToken` (`is_cancelled`,`cancel`); `CancelSource` (`new`,`token`,`share`,`cancel`,`close`). Cancelling wakes `sleep`, `CancelToken.wait`, `WaitFlag.wait_cancel`, `Channel.recv`/`send` and, except on VM fibers, `wait_any`. Calls that wait for the other side of a `std.sys.Net` or `std.sys.Unix` socket normally stop too, except in a `defer` or `errdefer`: they fail with a `std.sys.IoError` whose `kind` is `.Other { code: std.os.ECANCELED }`. It doesn't wake `Semaphore.acquire` or `Latch.wait` (use `_timeout`), or `Barrier.wait` (no timeout).
++- `scope_token()->CancelToken` (`is_cancelled`,`cancel`); `CancelSource` (`new`,`token`,`share`,`cancel`,`close`). Cancelling wakes `sleep`, `CancelToken.wait`, `WaitFlag.wait_cancel`, `Latch.wait_cancel`, `Semaphore.acquire_cancel`, `Channel.recv`/`send` and, except on VM fibers, `wait_any`. Calls that wait for the other side of a `std.sys.Net` or `std.sys.Unix` socket normally stop too, except in a `defer` or `errdefer`: they fail with a `std.sys.IoError` whose `kind` is `.Other { code: std.os.ECANCELED }`. It doesn't wake `Semaphore.acquire` or `Latch.wait` (use `_cancel` or `_timeout`), or `Barrier.wait` (no timeout).
+ 
+ ## Parallel CPU work
+ `std.tasks.Tasks.width()` gives `PoolTasks` parallelism.
+diff --git a/pkg/blas/README.md b/pkg/blas/README.md
+index 6bc1aa154..559880573 100644
+--- a/pkg/blas/README.md
++++ b/pkg/blas/README.md
+@@ -1,8 +1,20 @@
+ # blas
+ 
+ Pure-Blood Basic Linear Algebra Subprograms (BLAS) Level 1, 2, and 3 service contract (`blas.Blas`),
+-shared overflow-safe validation and scaling helpers, and a pure-Blood reference provider (`blas.Ref`)
+-under `namespace blas`.
++shared overflow-safe validation and scaling helpers, a pure-Blood reference provider (`blas.Ref`)
++and two fast pure-Blood providers (`blas.Fast`, `blas.FastPar`) under `namespace blas`.
++
++| Provider | Use it for | Needs |
++| --- | --- | --- |
++| `blas.Ref` | the definition the others are tested against; never allocates | nothing |
++| `blas.Fast` | any product on one thread | nothing |
++| `blas.FastPar` | products of about 128 x 128 and up | `std.tasks.Tasks` |
++| `blas.cblas.Live` | a system OpenBLAS or Accelerate | FFI |
++
++`Fast` and `FastPar` return the same bits as each other on every worker count and register width,
++since each entry of `C` always gets the same fused operations in the same order. They need hardware
++fused multiply-add for speed; without it (baseline x86-64, WebAssembly) results stay correct but each
++fused step is a library call, so prefer `Ref` there.
+ 
+ - **Not cryptography:** `pkg/blas` is dense floating-point linear algebra, distinct from `pkg/bls`
+   (BLS12-381 signatures).
+@@ -72,7 +84,7 @@ are fallible via `fails { blas.Error }`:
+   operation's element type (`f32` or `f64`), except `snrm2` (which accumulates its scaled sum of
+   squares in `f64`) and `dnrm2` (which accumulates three power-of-two-scaled Neumaier-compensated
+   buckets with a cold exact 192-bit fixed-point overflow-boundary re-sum and zero heap allocation). Optimized
+-  providers such as `blas.cblas.Live` may reassociate floating-point sums and use fused
++  providers (`blas.Fast`, `blas.FastPar`, `blas.cblas.Live`) reassociate floating-point sums and use fused
+   multiply-add, so results agree within standard floating-point rounding tolerances rather than
+   bit-for-bit.
+ 
+diff --git a/pkg/blas/fast.blood b/pkg/blas/fast.blood
+new file mode 100644
+index 000000000..92b2842b8
+--- /dev/null
++++ b/pkg/blas/fast.blood
+@@ -0,0 +1,666 @@
++/// Packed, cache-blocked, vectorized `Blas` providers: `blas.Fast` (one thread) and
++/// `blas.FastPar` (the same arithmetic split across `Tasks`).
++///
++/// `gemm` follows the Goto/BLIS scheme. `op(B)` is packed into panels of `NR` columns and `op(A)`
++/// into slivers of `MR` rows, so the innermost loop reads both strictly in order whatever the
++/// transposes and leading dimensions, and one `MR x NR` tile of `C` stays in registers. A CPU with
++/// AVX-512 runs tiles twice as tall and twice as wide.
++///
++/// Every entry of `C` gets the same operations in the same order in every tile: one fused chain
++/// over each block of [[KC]] inner indices, then one fused `alpha` step. So the tile size, the
++/// place of an entry in its tile and the number of workers never change a bit of the result. It
++/// does differ from `blas.Ref` within the usual rounding bounds, since `Ref` rounds each product.
++/// Each call allocates its packing buffers; a small product takes the allocation-free loops of
++/// `blas.Ref`.
++namespace blas
++
++/// Inner-dimension block: a `KC x NR` panel of `B` takes at most 32 KiB of L1 cache.
++priv const KC: u64 = 256
++/// Rows of `op(A)` packed at once, a multiple of both sliver heights; an `MC x KC` block stays in L2.
++priv const MC: u64 = 120
++/// Columns of `op(B)` packed at once, a multiple of every panel width.
++priv const NC: u64 = 3072
++/// Products with fewer scalar multiplications than this run the plain loops: packing costs more.
++priv const SMALL_MULS: u64 = 1000
++/// Products with fewer scalar multiplications than this stay on the calling thread.
++priv const PAR_MULS: u64 = 2_097_152
++
++/// `true` when `m * n * k` is below `limit`, without overflow for any validated shape.
++priv fn fewer_muls(m: u64, n: u64, k: u64, limit: u64) -> bool {
++    m < limit && n < limit && k < limit && (m * n) < limit && (m * n) * k < limit
++}
++
++/// Register tile for this CPU: rows `mr`, and columns by element type.
++@derive(Copy)
++priv struct Tile { wide: bool, mr: u64, nr_f32: u64, nr_f64: u64 }
++
++/// The widest tile this CPU has, unless an `m x n` result is too small to fill one.
++priv fn best_tile(m: u64, n: u64, nr: u64) -> Tile { sized_tile(m >= 12 && n >= nr && std.cpu.has_avx512_v4()) }
++
++priv fn sized_tile(wide: bool) -> Tile {
++    if wide { Tile { wide: true, mr: 12, nr_f32: 32, nr_f64: 16 } } else { Tile { wide: false, mr: 6, nr_f32: 16, nr_f64: 8 } }
++}
++
++/// `(start, length)` of the blocks of at most `step` that cover `0..n`.
++priv fn spans(n: u64, step: u64) -> Vec<(u64, u64)> requires step > 0 {
++    let out: Vec<(u64, u64)> = []
++    let at: u64 = 0
++    while at < n {
++        let len = std.num.min(step, n - at)
++        out.push((at, len))
++        at += len
++    }
++    out
++}
++
++/// `C += alpha * A * B` for one 6 x 16 tile: `a` holds `kc` columns of 6 entries and `b` holds
++/// `kc` rows of 16. Uses 15 of the 16 vector registers of AVX2.
++priv fn tile_f32(kc: u64, alpha: f32, a: [f32], b: [f32], mut c: [f32], ldc: u64)
++    requires a.len() == kc * 6 && b.len() == kc * 16 && ldc >= 16 && c.len() >= 5 * ldc + 16
++{
++    let x0 = std.simd.f32x8.splat(0.0)
++    let y0 = std.simd.f32x8.splat(0.0)
++    let x1 = std.simd.f32x8.splat(0.0)
++    let y1 = std.simd.f32x8.splat(0.0)
++    let x2 = std.simd.f32x8.splat(0.0)
++    let y2 = std.simd.f32x8.splat(0.0)
++    let x3 = std.simd.f32x8.splat(0.0)
++    let y3 = std.simd.f32x8.splat(0.0)
++    let x4 = std.simd.f32x8.splat(0.0)
++    let y4 = std.simd.f32x8.splat(0.0)
++    let x5 = std.simd.f32x8.splat(0.0)
++    let y5 = std.simd.f32x8.splat(0.0)
++    for p in 0..kc {
++        let u = std.simd.f32x8.load_slice(b, p * 16)
++        let v = std.simd.f32x8.load_slice(b, p * 16 + 8)
++        let a0 = std.simd.f32x8.splat(a[p * 6 + 0])
++        x0 = std.simd.f32x8.fma(a0, u, x0)
++        y0 = std.simd.f32x8.fma(a0, v, y0)
++        let a1 = std.simd.f32x8.splat(a[p * 6 + 1])
++        x1 = std.simd.f32x8.fma(a1, u, x1)
++        y1 = std.simd.f32x8.fma(a1, v, y1)
++        let a2 = std.simd.f32x8.splat(a[p * 6 + 2])
++        x2 = std.simd.f32x8.fma(a2, u, x2)
++        y2 = std.simd.f32x8.fma(a2, v, y2)
++        let a3 = std.simd.f32x8.splat(a[p * 6 + 3])
++        x3 = std.simd.f32x8.fma(a3, u, x3)
++        y3 = std.simd.f32x8.fma(a3, v, y3)
++        let a4 = std.simd.f32x8.splat(a[p * 6 + 4])
++        x4 = std.simd.f32x8.fma(a4, u, x4)
++        y4 = std.simd.f32x8.fma(a4, v, y4)
++        let a5 = std.simd.f32x8.splat(a[p * 6 + 5])
++        x5 = std.simd.f32x8.fma(a5, u, x5)
++        y5 = std.simd.f32x8.fma(a5, v, y5)
++    }
++    let s = std.simd.f32x8.splat(alpha)
++    let r0 = 0
++    std.simd.f32x8.store_slice(std.simd.f32x8.fma(s, x0, std.simd.f32x8.load_slice(c, r0)), mut c, r0)
++    std.simd.f32x8.store_slice(std.simd.f32x8.fma(s, y0, std.simd.f32x8.load_slice(c, r0 + 8)), mut c, r0 + 8)
++    let r1 = ldc
++    std.simd.f32x8.store_slice(std.simd.f32x8.fma(s, x1, std.simd.f32x8.load_slice(c, r1)), mut c, r1)
++    std.simd.f32x8.store_slice(std.simd.f32x8.fma(s, y1, std.simd.f32x8.load_slice(c, r1 + 8)), mut c, r1 + 8)
++    let r2 = 2 * ldc
++    std.simd.f32x8.store_slice(std.simd.f32x8.fma(s, x2, std.simd.f32x8.load_slice(c, r2)), mut c, r2)
++    std.simd.f32x8.store_slice(std.simd.f32x8.fma(s, y2, std.simd.f32x8.load_slice(c, r2 + 8)), mut c, r2 + 8)
++    let r3 = 3 * ldc
++    std.simd.f32x8.store_slice(std.simd.f32x8.fma(s, x3, std.simd.f32x8.load_slice(c, r3)), mut c, r3)
++    std.simd.f32x8.store_slice(std.simd.f32x8.fma(s, y3, std.simd.f32x8.load_slice(c, r3 + 8)), mut c, r3 + 8)
++    let r4 = 4 * ldc
++    std.simd.f32x8.store_slice(std.simd.f32x8.fma(s, x4, std.simd.f32x8.load_slice(c, r4)), mut c, r4)
++    std.simd.f32x8.store_slice(std.simd.f32x8.fma(s, y4, std.simd.f32x8.load_slice(c, r4 + 8)), mut c, r4 + 8)
++    let r5 = 5 * ldc
++    std.simd.f32x8.store_slice(std.simd.f32x8.fma(s, x5, std.simd.f32x8.load_slice(c, r5)), mut c, r5)
++    std.simd.f32x8.store_slice(std.simd.f32x8.fma(s, y5, std.simd.f32x8.load_slice(c, r5 + 8)), mut c, r5 + 8)
++}
++
++@inline
++priv fn copy_f32(src: [f32], mut dst: [f32]) requires src.len() == dst.len() { let _ = dst.copy_from(src) }
++
++/// Packs `width <= step` lanes of `len` entries into `out`, padding the missing lanes with zeros:
++/// entry `(p, l)` of the packed sliver is `src[at + p * along + l * across]`.
++priv fn pack_f32(src: [f32], at: u64, along: u64, across: u64, len: u64, width: u64, step: u64, mut out: [f32])
++    requires out.len() == len * step && width <= step
++{
++    if across == 1 && width == step {
++        for p in 0..len {
++            let from = at + p * along
++            copy_f32(src[from..from + step], mut out[p * step..p * step + step])
++        }
++        return
++    }
++    for p in 0..len {
++        let from = at + p * along
++        for l in 0..step { out[p * step + l] = if l < width { src[from + l * across] } else { 0.0 } }
++    }
++}
++
++/// Adds `alpha * op(A) * B` to `rows` whole rows of `C`, for one block of `kc` inner indices. Entry
++/// `(i, p)` of the block of `op(A)` is `a[at + i * as_i + p * as_p]`; `panels` holds `op(B)` packed
++/// for tiles of `t`.
++priv fn rows_f32(t: Tile, alpha: f32, a: [f32], at: u64, as_i: u64, as_p: u64, kc: u64, panels: [f32], jc: u64, nc: u64, rows: u64, mut c: [f32], ldc: u64) {
++    let slivers = (rows + t.mr - 1) / t.mr
++    let packed: Vec<f32> = Vec.filled(slivers * t.mr * kc, 0.0)
++    for s in 0..slivers {
++        let i = s * t.mr
++        pack_f32(a, at + i * as_i, as_p, as_i, kc, std.num.min(t.mr, rows - i), t.mr, mut packed[i * kc..(i + t.mr) * kc])
++    }
++    // A tile that sticks out of `C` runs on a copy of its entries, so they get the same arithmetic.
++    let edge: [f32; 384] = [0.0; 384]
++    let nr = t.nr_f32
++    for q in 0..(nc + nr - 1) / nr {
++        let j = q * nr
++        let w = std.num.min(nr, nc - j)
++        let b = panels[j * kc..(j + nr) * kc]
++        for s in 0..slivers {
++            let i = s * t.mr
++            let h = std.num.min(t.mr, rows - i)
++            let sliver = packed[i * kc..(i + t.mr) * kc]
++            let base = i * ldc + jc + j
++            if h == t.mr && w == nr {
++                let end = base + (h - 1) * ldc + w
++                if t.wide { std.simd.gemm_tile_f32x32(kc, alpha, sliver, b, mut c[base..end], ldc) }
++                else { tile_f32(kc, alpha, sliver, b, mut c[base..end], ldc) }
++                continue
++            }
++            for r in 0..h { copy_f32(c[base + r * ldc..base + r * ldc + w], mut edge[r * nr..r * nr + w]) }
++            if t.wide { std.simd.gemm_tile_f32x32(kc, alpha, sliver, b, mut edge, nr) }
++            else { tile_f32(kc, alpha, sliver, b, mut edge, nr) }
++            for r in 0..h { copy_f32(edge[r * nr..r * nr + w], mut c[base + r * ldc..base + r * ldc + w]) }
++        }
++    }
++}
++
++/// Packs `op(B)[pc..pc + kc, jc..jc + nc]` into panels of `nr` columns; `at` is its first entry.
++priv fn panels_f32(b: [f32], at: u64, bs_p: u64, bs_j: u64, kc: u64, nc: u64, nr: u64) -> Vec<f32> {
++    let count = (nc + nr - 1) / nr
++    let out: Vec<f32> = Vec.filled(count * nr * kc, 0.0)
++    for q in 0..count {
++        let j = q * nr
++        pack_f32(b, at + j * bs_j, bs_p, bs_j, kc, std.num.min(nr, nc - j), nr, mut out[j * kc..(j + nr) * kc])
++    }
++    out
++}
++
++/// `C += alpha * op(A) * op(B)` on one thread in tiles of `t`; the strides are `(row, column)`
++/// steps of `op(A)` and `op(B)`.
++priv fn product_f32(t: Tile, sa: (u64, u64), sb: (u64, u64), m: u64, n: u64, k: u64, alpha: f32, a: [f32], b: [f32], mut c: [f32], ldc: u64) {
++    let (as_i, as_p) = sa
++    let (bs_p, bs_j) = sb
++    for (jc, nc) in spans(n, NC) {
++        for (pc, kc) in spans(k, KC) {
++            let panels = panels_f32(b, pc * bs_p + jc * bs_j, bs_p, bs_j, kc, nc, t.nr_f32)
++            for (ic, mc) in spans(m, MC) {
++                rows_f32(t, alpha, a, ic * as_i + pc * as_p, as_i, as_p, kc, panels, jc, nc, mc, mut c[ic * ldc..], ldc)
++            }
++        }
++    }
++}
++
++/// Dot product of two contiguous vectors in four independent vector sums.
++priv fn dot_f32(x: [f32], y: [f32]) -> f32 requires x.len() == y.len() {
++    let s0 = std.simd.f32x8.splat(0.0)
++    let s1 = s0
++    let s2 = s0
++    let s3 = s0
++    let n = x.len()
++    let i: u64 = 0
++    while n - i >= 32 {
++        s0 = std.simd.f32x8.fma(std.simd.f32x8.load_slice(x, i), std.simd.f32x8.load_slice(y, i), s0)
++        s1 = std.simd.f32x8.fma(std.simd.f32x8.load_slice(x, i + 8), std.simd.f32x8.load_slice(y, i + 8), s1)
++        s2 = std.simd.f32x8.fma(std.simd.f32x8.load_slice(x, i + 16), std.simd.f32x8.load_slice(y, i + 16), s2)
++        s3 = std.simd.f32x8.fma(std.simd.f32x8.load_slice(x, i + 24), std.simd.f32x8.load_slice(y, i + 24), s3)
++        i += 32
++    }
++    while n - i >= 8 {
++        s0 = std.simd.f32x8.fma(std.simd.f32x8.load_slice(x, i), std.simd.f32x8.load_slice(y, i), s0)
++        i += 8
++    }
++    let acc = std.simd.f32x8.reduce_add((s0 + s1) + (s2 + s3))
++    while i < n { acc += x[i] * y[i]; i += 1 }
++    acc
++}
++
++/// `y += alpha * x` for two contiguous vectors.
++priv fn axpy_f32(alpha: f32, x: [f32], mut y: [f32]) requires x.len() == y.len() {
++    let s = std.simd.f32x8.splat(alpha)
++    let n = x.len()
++    let i: u64 = 0
++    while n - i >= 8 {
++        std.simd.f32x8.store_slice(std.simd.f32x8.fma(s, std.simd.f32x8.load_slice(x, i), std.simd.f32x8.load_slice(y, i)), mut y, i)
++        i += 8
++    }
++    while i < n { y[i] += alpha * x[i]; i += 1 }
++}
++
++/// `C += alpha * A * B` for one 6 x 8 tile: `a` holds `kc` columns of 6 entries and `b` holds
++/// `kc` rows of 8. Uses 15 of the 16 vector registers of AVX2.
++priv fn tile_f64(kc: u64, alpha: f64, a: [f64], b: [f64], mut c: [f64], ldc: u64)
++    requires a.len() == kc * 6 && b.len() == kc * 8 && ldc >= 8 && c.len() >= 5 * ldc + 8
++{
++    let x0 = std.simd.f64x4.splat(0.0)
++    let y0 = std.simd.f64x4.splat(0.0)
++    let x1 = std.simd.f64x4.splat(0.0)
++    let y1 = std.simd.f64x4.splat(0.0)
++    let x2 = std.simd.f64x4.splat(0.0)
++    let y2 = std.simd.f64x4.splat(0.0)
++    let x3 = std.simd.f64x4.splat(0.0)
++    let y3 = std.simd.f64x4.splat(0.0)
++    let x4 = std.simd.f64x4.splat(0.0)
++    let y4 = std.simd.f64x4.splat(0.0)
++    let x5 = std.simd.f64x4.splat(0.0)
++    let y5 = std.simd.f64x4.splat(0.0)
++    for p in 0..kc {
++        let u = std.simd.f64x4.load_slice(b, p * 8)
++        let v = std.simd.f64x4.load_slice(b, p * 8 + 4)
++        let a0 = std.simd.f64x4.splat(a[p * 6 + 0])
++        x0 = std.simd.f64x4.fma(a0, u, x0)
++        y0 = std.simd.f64x4.fma(a0, v, y0)
++        let a1 = std.simd.f64x4.splat(a[p * 6 + 1])
++        x1 = std.simd.f64x4.fma(a1, u, x1)
++        y1 = std.simd.f64x4.fma(a1, v, y1)
++        let a2 = std.simd.f64x4.splat(a[p * 6 + 2])
++        x2 = std.simd.f64x4.fma(a2, u, x2)
++        y2 = std.simd.f64x4.fma(a2, v, y2)
++        let a3 = std.simd.f64x4.splat(a[p * 6 + 3])
++        x3 = std.simd.f64x4.fma(a3, u, x3)
++        y3 = std.simd.f64x4.fma(a3, v, y3)
++        let a4 = std.simd.f64x4.splat(a[p * 6 + 4])
++        x4 = std.simd.f64x4.fma(a4, u, x4)
++        y4 = std.simd.f64x4.fma(a4, v, y4)
++        let a5 = std.simd.f64x4.splat(a[p * 6 + 5])
++        x5 = std.simd.f64x4.fma(a5, u, x5)
++        y5 = std.simd.f64x4.fma(a5, v, y5)
++    }
++    let s = std.simd.f64x4.splat(alpha)
++    let r0 = 0
++    std.simd.f64x4.store_slice(std.simd.f64x4.fma(s, x0, std.simd.f64x4.load_slice(c, r0)), mut c, r0)
++    std.simd.f64x4.store_slice(std.simd.f64x4.fma(s, y0, std.simd.f64x4.load_slice(c, r0 + 4)), mut c, r0 + 4)
++    let r1 = ldc
++    std.simd.f64x4.store_slice(std.simd.f64x4.fma(s, x1, std.simd.f64x4.load_slice(c, r1)), mut c, r1)
++    std.simd.f64x4.store_slice(std.simd.f64x4.fma(s, y1, std.simd.f64x4.load_slice(c, r1 + 4)), mut c, r1 + 4)
++    let r2 = 2 * ldc
++    std.simd.f64x4.store_slice(std.simd.f64x4.fma(s, x2, std.simd.f64x4.load_slice(c, r2)), mut c, r2)
++    std.simd.f64x4.store_slice(std.simd.f64x4.fma(s, y2, std.simd.f64x4.load_slice(c, r2 + 4)), mut c, r2 + 4)
++    let r3 = 3 * ldc
++    std.simd.f64x4.store_slice(std.simd.f64x4.fma(s, x3, std.simd.f64x4.load_slice(c, r3)), mut c, r3)
++    std.simd.f64x4.store_slice(std.simd.f64x4.fma(s, y3, std.simd.f64x4.load_slice(c, r3 + 4)), mut c, r3 + 4)
++    let r4 = 4 * ldc
++    std.simd.f64x4.store_slice(std.simd.f64x4.fma(s, x4, std.simd.f64x4.load_slice(c, r4)), mut c, r4)
++    std.simd.f64x4.store_slice(std.simd.f64x4.fma(s, y4, std.simd.f64x4.load_slice(c, r4 + 4)), mut c, r4 + 4)
++    let r5 = 5 * ldc
++    std.simd.f64x4.store_slice(std.simd.f64x4.fma(s, x5, std.simd.f64x4.load_slice(c, r5)), mut c, r5)
++    std.simd.f64x4.store_slice(std.simd.f64x4.fma(s, y5, std.simd.f64x4.load_slice(c, r5 + 4)), mut c, r5 + 4)
++}
++
++@inline
++priv fn copy_f64(src: [f64], mut dst: [f64]) requires src.len() == dst.len() { let _ = dst.copy_from(src) }
++
++/// Packs `width <= step` lanes of `len` entries into `out`, padding the missing lanes with zeros:
++/// entry `(p, l)` of the packed sliver is `src[at + p * along + l * across]`.
++priv fn pack_f64(src: [f64], at: u64, along: u64, across: u64, len: u64, width: u64, step: u64, mut out: [f64])
++    requires out.len() == len * step && width <= step
++{
++    if across == 1 && width == step {
++        for p in 0..len {
++            let from = at + p * along
++            copy_f64(src[from..from + step], mut out[p * step..p * step + step])
++        }
++        return
++    }
++    for p in 0..len {
++        let from = at + p * along
++        for l in 0..step { out[p * step + l] = if l < width { src[from + l * across] } else { 0.0 } }
++    }
++}
++
++/// Adds `alpha * op(A) * B` to `rows` whole rows of `C`, for one block of `kc` inner indices. Entry
++/// `(i, p)` of the block of `op(A)` is `a[at + i * as_i + p * as_p]`; `panels` holds `op(B)` packed
++/// for tiles of `t`.
++priv fn rows_f64(t: Tile, alpha: f64, a: [f64], at: u64, as_i: u64, as_p: u64, kc: u64, panels: [f64], jc: u64, nc: u64, rows: u64, mut c: [f64], ldc: u64) {
++    let slivers = (rows + t.mr - 1) / t.mr
++    let packed: Vec<f64> = Vec.filled(slivers * t.mr * kc, 0.0)
++    for s in 0..slivers {
++        let i = s * t.mr
++        pack_f64(a, at + i * as_i, as_p, as_i, kc, std.num.min(t.mr, rows - i), t.mr, mut packed[i * kc..(i + t.mr) * kc])
++    }
++    // A tile that sticks out of `C` runs on a copy of its entries, so they get the same arithmetic.
++    let edge: [f64; 192] = [0.0; 192]
++    let nr = t.nr_f64
++    for q in 0..(nc + nr - 1) / nr {
++        let j = q * nr
++        let w = std.num.min(nr, nc - j)
++        let b = panels[j * kc..(j + nr) * kc]
++        for s in 0..slivers {
++            let i = s * t.mr
++            let h = std.num.min(t.mr, rows - i)
++            let sliver = packed[i * kc..(i + t.mr) * kc]
++            let base = i * ldc + jc + j
++            if h == t.mr && w == nr {
++                let end = base + (h - 1) * ldc + w
++                if t.wide { std.simd.gemm_tile_f64x16(kc, alpha, sliver, b, mut c[base..end], ldc) }
++                else { tile_f64(kc, alpha, sliver, b, mut c[base..end], ldc) }
++                continue
++            }
++            for r in 0..h { copy_f64(c[base + r * ldc..base + r * ldc + w], mut edge[r * nr..r * nr + w]) }
++            if t.wide { std.simd.gemm_tile_f64x16(kc, alpha, sliver, b, mut edge, nr) }
++            else { tile_f64(kc, alpha, sliver, b, mut edge, nr) }
++            for r in 0..h { copy_f64(edge[r * nr..r * nr + w], mut c[base + r * ldc..base + r * ldc + w]) }
++        }
++    }
++}
++
++/// Packs `op(B)[pc..pc + kc, jc..jc + nc]` into panels of `nr` columns; `at` is its first entry.
++priv fn panels_f64(b: [f64], at: u64, bs_p: u64, bs_j: u64, kc: u64, nc: u64, nr: u64) -> Vec<f64> {
++    let count = (nc + nr - 1) / nr
++    let out: Vec<f64> = Vec.filled(count * nr * kc, 0.0)
++    for q in 0..count {
++        let j = q * nr
++        pack_f64(b, at + j * bs_j, bs_p, bs_j, kc, std.num.min(nr, nc - j), nr, mut out[j * kc..(j + nr) * kc])
++    }
++    out
++}
++
++/// `C += alpha * op(A) * op(B)` on one thread in tiles of `t`; the strides are `(row, column)`
++/// steps of `op(A)` and `op(B)`.
++priv fn product_f64(t: Tile, sa: (u64, u64), sb: (u64, u64), m: u64, n: u64, k: u64, alpha: f64, a: [f64], b: [f64], mut c: [f64], ldc: u64) {
++    let (as_i, as_p) = sa
++    let (bs_p, bs_j) = sb
++    for (jc, nc) in spans(n, NC) {
++        for (pc, kc) in spans(k, KC) {
++            let panels = panels_f64(b, pc * bs_p + jc * bs_j, bs_p, bs_j, kc, nc, t.nr_f64)
++            for (ic, mc) in spans(m, MC) {
++                rows_f64(t, alpha, a, ic * as_i + pc * as_p, as_i, as_p, kc, panels, jc, nc, mc, mut c[ic * ldc..], ldc)
++            }
++        }
++    }
++}
++
++/// Dot product of two contiguous vectors in four independent vector sums.
++priv fn dot_f64(x: [f64], y: [f64]) -> f64 requires x.len() == y.len() {
++    let s0 = std.simd.f64x4.splat(0.0)
++    let s1 = s0
++    let s2 = s0
++    let s3 = s0
++    let n = x.len()
++    let i: u64 = 0
++    while n - i >= 16 {
++        s0 = std.simd.f64x4.fma(std.simd.f64x4.load_slice(x, i), std.simd.f64x4.load_slice(y, i), s0)
++        s1 = std.simd.f64x4.fma(std.simd.f64x4.load_slice(x, i + 4), std.simd.f64x4.load_slice(y, i + 4), s1)
++        s2 = std.simd.f64x4.fma(std.simd.f64x4.load_slice(x, i + 8), std.simd.f64x4.load_slice(y, i + 8), s2)
++        s3 = std.simd.f64x4.fma(std.simd.f64x4.load_slice(x, i + 12), std.simd.f64x4.load_slice(y, i + 12), s3)
++        i += 16
++    }
++    while n - i >= 4 {
++        s0 = std.simd.f64x4.fma(std.simd.f64x4.load_slice(x, i), std.simd.f64x4.load_slice(y, i), s0)
++        i += 4
++    }
++    let acc = std.simd.f64x4.reduce_add((s0 + s1) + (s2 + s3))
++    while i < n { acc += x[i] * y[i]; i += 1 }
++    acc
++}
++
++/// `y += alpha * x` for two contiguous vectors.
++priv fn axpy_f64(alpha: f64, x: [f64], mut y: [f64]) requires x.len() == y.len() {
++    let s = std.simd.f64x4.splat(alpha)
++    let n = x.len()
++    let i: u64 = 0
++    while n - i >= 4 {
++        std.simd.f64x4.store_slice(std.simd.f64x4.fma(s, std.simd.f64x4.load_slice(x, i), std.simd.f64x4.load_slice(y, i)), mut y, i)
++        i += 4
++    }
++    while i < n { y[i] += alpha * x[i]; i += 1 }
++}
++
++/// Vectorized single-threaded provider.
++pub layer Fast: Blas {
++    fn sdot(n: u64, x: [f32], incx: u64, y: [f32], incy: u64) -> f32 fails { Error } {
++        if incx != 1 || incy != 1 { return provide { Ref } { Blas.sdot(n, x, incx, y, incy)? } }
++        validate_binary_vec(n, incx, x.len(), incy, y.len())?
++        dot_f32(x[..n], y[..n])
++    }
++
++    fn saxpy(n: u64, alpha: f32, x: [f32], incx: u64, mut y: [f32], incy: u64) fails { Error } {
++        if incx != 1 || incy != 1 { return provide { Ref } { Blas.saxpy(n, alpha, x, incx, mut y, incy)? } }
++        validate_binary_vec(n, incx, x.len(), incy, y.len())?
++        if alpha == 0.0 { return }
++        axpy_f32(alpha, x[..n], mut y[..n])
++    }
++
++    fn sscal(n: u64, alpha: f32, mut x: [f32], incx: u64) fails { Error } {
++        provide { Ref } { Blas.sscal(n, alpha, mut x, incx)? }
++    }
++
++    fn snrm2(n: u64, x: [f32], incx: u64) -> f32 fails { Error } {
++        provide { Ref } { Blas.snrm2(n, x, incx)? }
++    }
++
++    fn sgemv(trans: Transpose, m: u64, n: u64, alpha: f32, a: [f32], lda: u64, x: [f32], incx: u64, beta: f32, mut y: [f32], incy: u64) fails { Error } {
++        // Rows of `A` are contiguous: `A * x` is one dot product per row and `A^T * x` adds rows.
++        if incx != 1 || incy != 1 {
++            return provide { Ref } { Blas.sgemv(trans, m, n, alpha, a, lda, x, incx, beta, mut y, incy)? }
++        }
++        validate_gemv(trans, m, n, lda, a.len(), incx, x.len(), incy, y.len())?
++        let (len_x, len_y) = gemv_lens(trans, m, n)
++        if len_y == 0 { return }
++        scale_or_zero_vec_f32(len_y, beta, mut y, incy)?
++        if alpha == 0.0 || len_x == 0 { return }
++        for i in 0..m {
++            let row = a[i * lda..i * lda + n]
++            match trans {
++                .NoTrans => y[i] += alpha * dot_f32(row, x[..n]),
++                .Trans => axpy_f32(alpha * x[i], row, mut y[..n]),
++            }
++        }
++    }
++
++    fn ddot(n: u64, x: [f64], incx: u64, y: [f64], incy: u64) -> f64 fails { Error } {
++        if incx != 1 || incy != 1 { return provide { Ref } { Blas.ddot(n, x, incx, y, incy)? } }
++        validate_binary_vec(n, incx, x.len(), incy, y.len())?
++        dot_f64(x[..n], y[..n])
++    }
++
++    fn daxpy(n: u64, alpha: f64, x: [f64], incx: u64, mut y: [f64], incy: u64) fails { Error } {
++        if incx != 1 || incy != 1 { return provide { Ref } { Blas.daxpy(n, alpha, x, incx, mut y, incy)? } }
++        validate_binary_vec(n, incx, x.len(), incy, y.len())?
++        if alpha == 0.0 { return }
++        axpy_f64(alpha, x[..n], mut y[..n])
++    }
++
++    fn dscal(n: u64, alpha: f64, mut x: [f64], incx: u64) fails { Error } {
++        provide { Ref } { Blas.dscal(n, alpha, mut x, incx)? }
++    }
++
++    fn dnrm2(n: u64, x: [f64], incx: u64) -> f64 fails { Error } {
++        provide { Ref } { Blas.dnrm2(n, x, incx)? }
++    }
++
++    fn dgemv(trans: Transpose, m: u64, n: u64, alpha: f64, a: [f64], lda: u64, x: [f64], incx: u64, beta: f64, mut y: [f64], incy: u64) fails { Error } {
++        // Rows of `A` are contiguous: `A * x` is one dot product per row and `A^T * x` adds rows.
++        if incx != 1 || incy != 1 {
++            return provide { Ref } { Blas.dgemv(trans, m, n, alpha, a, lda, x, incx, beta, mut y, incy)? }
++        }
++        validate_gemv(trans, m, n, lda, a.len(), incx, x.len(), incy, y.len())?
++        let (len_x, len_y) = gemv_lens(trans, m, n)
++        if len_y == 0 { return }
++        scale_or_zero_vec_f64(len_y, beta, mut y, incy)?
++        if alpha == 0.0 || len_x == 0 { return }
++        for i in 0..m {
++            let row = a[i * lda..i * lda + n]
++            match trans {
++                .NoTrans => y[i] += alpha * dot_f64(row, x[..n]),
++                .Trans => axpy_f64(alpha * x[i], row, mut y[..n]),
++            }
++        }
++    }
++
++    fn sgemm(
++        trans_a: Transpose,
++        trans_b: Transpose,
++        m: u64,
++        n: u64,
++        k: u64,
++        alpha: f32,
++        a: [f32],
++        lda: u64,
++        b: [f32],
++        ldb: u64,
++        beta: f32,
++        mut c: [f32],
++        ldc: u64,
++    ) fails { Error } {
++        if fewer_muls(m, n, k, SMALL_MULS) {
++            return provide { Ref } { Blas.sgemm(trans_a, trans_b, m, n, k, alpha, a, lda, b, ldb, beta, mut c, ldc)? }
++        }
++        validate_gemm(trans_a, trans_b, m, n, k, lda, a.len(), ldb, b.len(), ldc, c.len())?
++        if m == 0 || n == 0 { return }
++        scale_or_zero_matrix_f32(m, n, beta, mut c, ldc)?
++        if alpha == 0.0 || k == 0 { return }
++        product_f32(best_tile(m, n, 32), mat_strides(trans_a, lda), mat_strides(trans_b, ldb), m, n, k, alpha, a, b, mut c, ldc)
++    }
++
++    fn dgemm(
++        trans_a: Transpose,
++        trans_b: Transpose,
++        m: u64,
++        n: u64,
++        k: u64,
++        alpha: f64,
++        a: [f64],
++        lda: u64,
++        b: [f64],
++        ldb: u64,
++        beta: f64,
++        mut c: [f64],
++        ldc: u64,
++    ) fails { Error } {
++        if fewer_muls(m, n, k, SMALL_MULS) {
++            return provide { Ref } { Blas.dgemm(trans_a, trans_b, m, n, k, alpha, a, lda, b, ldb, beta, mut c, ldc)? }
++        }
++        validate_gemm(trans_a, trans_b, m, n, k, lda, a.len(), ldb, b.len(), ldc, c.len())?
++        if m == 0 || n == 0 { return }
++        scale_or_zero_matrix_f64(m, n, beta, mut c, ldc)?
++        if alpha == 0.0 || k == 0 { return }
++        product_f64(best_tile(m, n, 16), mat_strides(trans_a, lda), mat_strides(trans_b, ldb), m, n, k, alpha, a, b, mut c, ldc)
++    }
++}
++
++/// [[Fast]] with `gemm` split across the workers of `Tasks`; the result has the same bits.
++pub layer FastPar: Blas needs { std.tasks.Tasks } {
++    fn sdot(n: u64, x: [f32], incx: u64, y: [f32], incy: u64) -> f32 fails { Error } {
++        provide { Fast } { Blas.sdot(n, x, incx, y, incy)? }
++    }
++
++    fn saxpy(n: u64, alpha: f32, x: [f32], incx: u64, mut y: [f32], incy: u64) fails { Error } {
++        provide { Fast } { Blas.saxpy(n, alpha, x, incx, mut y, incy)? }
++    }
++
++    fn sscal(n: u64, alpha: f32, mut x: [f32], incx: u64) fails { Error } {
++        provide { Fast } { Blas.sscal(n, alpha, mut x, incx)? }
++    }
++
++    fn snrm2(n: u64, x: [f32], incx: u64) -> f32 fails { Error } {
++        provide { Fast } { Blas.snrm2(n, x, incx)? }
++    }
++
++    fn sgemv(trans: Transpose, m: u64, n: u64, alpha: f32, a: [f32], lda: u64, x: [f32], incx: u64, beta: f32, mut y: [f32], incy: u64) fails { Error } {
++        provide { Fast } { Blas.sgemv(trans, m, n, alpha, a, lda, x, incx, beta, mut y, incy)? }
++    }
++
++    fn ddot(n: u64, x: [f64], incx: u64, y: [f64], incy: u64) -> f64 fails { Error } {
++        provide { Fast } { Blas.ddot(n, x, incx, y, incy)? }
++    }
++
++    fn daxpy(n: u64, alpha: f64, x: [f64], incx: u64, mut y: [f64], incy: u64) fails { Error } {
++        provide { Fast } { Blas.daxpy(n, alpha, x, incx, mut y, incy)? }
++    }
++
++    fn dscal(n: u64, alpha: f64, mut x: [f64], incx: u64) fails { Error } {
++        provide { Fast } { Blas.dscal(n, alpha, mut x, incx)? }
++    }
++
++    fn dnrm2(n: u64, x: [f64], incx: u64) -> f64 fails { Error } {
++        provide { Fast } { Blas.dnrm2(n, x, incx)? }
++    }
++
++    fn dgemv(trans: Transpose, m: u64, n: u64, alpha: f64, a: [f64], lda: u64, x: [f64], incx: u64, beta: f64, mut y: [f64], incy: u64) fails { Error } {
++        provide { Fast } { Blas.dgemv(trans, m, n, alpha, a, lda, x, incx, beta, mut y, incy)? }
++    }
++
++    fn sgemm(
++        trans_a: Transpose,
++        trans_b: Transpose,
++        m: u64,
++        n: u64,
++        k: u64,
++        alpha: f32,
++        a: [f32],
++        lda: u64,
++        b: [f32],
++        ldb: u64,
++        beta: f32,
++        mut c: [f32],
++        ldc: u64,
++    ) fails { Error } {
++        if fewer_muls(m, n, k, PAR_MULS) {
++            return provide { Fast } { Blas.sgemm(trans_a, trans_b, m, n, k, alpha, a, lda, b, ldb, beta, mut c, ldc)? }
++        }
++        validate_gemm(trans_a, trans_b, m, n, k, lda, a.len(), ldb, b.len(), ldc, c.len())?
++        scale_or_zero_matrix_f32(m, n, beta, mut c, ldc)?
++        if alpha == 0.0 { return }
++        let t = best_tile(m, n, 32)
++        let (as_i, as_p) = mat_strides(trans_a, lda)
++        let (bs_p, bs_j) = mat_strides(trans_b, ldb)
++        // Four blocks per worker level out uneven cores; every border stays on a tile border.
++        let share = m / (4 * std.tasks.Tasks.width()) / t.mr * t.mr
++        let block = std.num.clamp(share, t.mr, MC)
++        let used = (m - 1) * ldc + n
++        for (jc, nc) in spans(n, NC) {
++            for (pc, kc) in spans(k, KC) {
++                let panels = panels_f32(b, pc * bs_p + jc * bs_j, bs_p, bs_j, kc, nc, t.nr_f32)
++                std.tasks.par_for_chunks_mut<f32>(mut c[..used], block * ldc, { g: u64, mut part: [f32] => {
++                    let ic = g * block
++                    rows_f32(t, alpha, a, ic * as_i + pc * as_p, as_i, as_p, kc, panels, jc, nc, std.num.min(block, m - ic), mut part, ldc)
++                } })
++            }
++        }
++    }
++
++    fn dgemm(
++        trans_a: Transpose,
++        trans_b: Transpose,
++        m: u64,
++        n: u64,
++        k: u64,
++        alpha: f64,
++        a: [f64],
++        lda: u64,
++        b: [f64],
++        ldb: u64,
++        beta: f64,
++        mut c: [f64],
++        ldc: u64,
++    ) fails { Error } {
++        if fewer_muls(m, n, k, PAR_MULS) {
++            return provide { Fast } { Blas.dgemm(trans_a, trans_b, m, n, k, alpha, a, lda, b, ldb, beta, mut c, ldc)? }
++        }
++        validate_gemm(trans_a, trans_b, m, n, k, lda, a.len(), ldb, b.len(), ldc, c.len())?
++        scale_or_zero_matrix_f64(m, n, beta, mut c, ldc)?
++        if alpha == 0.0 { return }
++        let t = best_tile(m, n, 16)
++        let (as_i, as_p) = mat_strides(trans_a, lda)
++        let (bs_p, bs_j) = mat_strides(trans_b, ldb)
++        // Four blocks per worker level out uneven cores; every border stays on a tile border.
++        let share = m / (4 * std.tasks.Tasks.width()) / t.mr * t.mr
++        let block = std.num.clamp(share, t.mr, MC)
++        let used = (m - 1) * ldc + n
++        for (jc, nc) in spans(n, NC) {
++            for (pc, kc) in spans(k, KC) {
++                let panels = panels_f64(b, pc * bs_p + jc * bs_j, bs_p, bs_j, kc, nc, t.nr_f64)
++                std.tasks.par_for_chunks_mut<f64>(mut c[..used], block * ldc, { g: u64, mut part: [f64] => {
++                    let ic = g * block
++                    rows_f64(t, alpha, a, ic * as_i + pc * as_p, as_i, as_p, kc, panels, jc, nc, std.num.min(block, m - ic), mut part, ldc)
++                } })
++            }
++        }
++    }
++}
+diff --git a/pkg/blas/fast_tests.blood b/pkg/blas/fast_tests.blood
+new file mode 100644
+index 000000000..dee5e329d
+--- /dev/null
++++ b/pkg/blas/fast_tests.blood
+@@ -0,0 +1,228 @@
++/// `blas.Fast` and `blas.FastPar` against `blas.Ref`.
++namespace blas
++
++priv fn draw_f32(n: u64, mut seed: u64, whole: bool) -> Vec<f32> {
++    Vec.from_fn(n, |_i| -> f32 {
++        seed = seed.wrapping_mul(6364136223846793005).wrapping_add(1442695040888963407)
++        let v = seed >> 33
++        if whole { ((v % 17).to_i64() - 8).to_f32() } else { (v.to_i64() - 1073741824).to_f32() / 65536.0 }
++    })
++}
++
++/// Runs one `sgemm` shape on `Ref`, `Fast` and the ambient `FastPar`. Small whole entries make every sum exact, so
++/// all three must agree bit for bit; fractional entries still have to match between `Fast` and `FastPar`.
++priv fn agree_f32(ta: Transpose, tb: Transpose, m: u64, n: u64, k: u64, pad: u64, whole: bool) needs { std.r#test.Asserts, Blas } fails { Error } {
++    let seed = m * 1000003 + n * 1009 + k + 7
++    let (ar, ac) = if ta is .NoTrans { (m, k) } else { (k, m) }
++    let (br, bc) = if tb is .NoTrans { (k, n) } else { (n, k) }
++    let (lda, ldb, ldc) = (ac + pad, bc + pad, n + pad)
++    let a = draw_f32(ar * lda, mut seed, whole)
++    let b = draw_f32(br * ldb, mut seed, whole)
++    let c0 = draw_f32(m * ldc, mut seed, whole)
++    let fast = c0.clone()
++    let par = c0.clone()
++    provide { Fast } { Blas.sgemm(ta, tb, m, n, k, 2.0, a, lda, b, ldb, -1.0, mut fast, ldc)? }
++    Blas.sgemm(ta, tb, m, n, k, 2.0, a, lda, b, ldb, -1.0, mut par, ldc)?
++    assert fast == par
++    let plain = move c0
++    provide { Ref } { Blas.sgemm(ta, tb, m, n, k, 2.0, a, lda, b, ldb, -1.0, mut plain, ldc)? }
++    if whole { assert fast == plain; return }
++    for i in 0..plain.len() { assert (fast[i] - plain[i]).abs() <= 4.0e4 }
++}
++
++test "sgemm: Fast and FastPar match Ref over transposes, tile borders and padding" {
++    provide { std.tasks.Tasks = std.tasks.PoolTasks } { provide { FastPar } {
++        for ta in [Transpose.NoTrans, Transpose.Trans] {
++            for tb in [Transpose.NoTrans, Transpose.Trans] {
++                for m in [1u64, 5, 6, 7, 13] {
++                    for n in [1u64, 15, 16, 17, 50] {
++                        for k in [1u64, 2, 31, 200] { agree_f32(ta, tb, m, n, k, (m + n + k) % 3, true)? }
++                    }
++                }
++                // Past every blocking constant: MC = 120, KC = 256, and NC = 3072.
++                agree_f32(ta, tb, 251, 97, 260, 3, true)?
++                agree_f32(ta, tb, 247, 130, 513, 0, false)?
++                agree_f32(ta, tb, 13, 3090, 70, 1, true)?
++            }
++        }
++    } }
++}
++
++test "sdot, saxpy and sgemv: Fast matches Ref at every length and stride" {
++    let seed: u64 = 99
++    for n in 0u64..70 {
++        let x = draw_f32(2 * n + 2, mut seed, true)
++        let y = draw_f32(2 * n + 2, mut seed, true)
++        for inc in [1u64, 2] {
++            let want = provide { Ref } { Blas.sdot(n, x, inc, y, inc)? }
++            assert provide { Fast } { Blas.sdot(n, x, inc, y, inc)? } == want
++            let p = y.clone()
++            let q = y.clone()
++            provide { Ref } { Blas.saxpy(n, 3.0, x, inc, mut p, inc)? }
++            provide { Fast } { Blas.saxpy(n, 3.0, x, inc, mut q, inc)? }
++            assert p == q
++        }
++        for trans in [Transpose.NoTrans, Transpose.Trans] {
++            let a = draw_f32(9 * (n + 1), mut seed, true)
++            let xs = draw_f32(9 + n, mut seed, true)
++            let p = draw_f32(9 + n, mut seed, true)
++            let q = p.clone()
++            provide { Ref } { Blas.sgemv(trans, 9, n, 2.0, a, n + 1, xs, 1, -1.0, mut p, 1)? }
++            provide { Fast } { Blas.sgemv(trans, 9, n, 2.0, a, n + 1, xs, 1, -1.0, mut q, 1)? }
++            assert p == q
++        }
++    }
++}
++
++priv fn contract_f32() needs { std.r#test.Asserts, Blas } fails { Error } {
++    let n: u64 = 150
++    let nan: Vec<f32> = Vec.filled(n * n, std.f32.NAN)
++    let one: Vec<f32> = Vec.filled(n * n, 1.0)
++    let c = nan.clone()
++    // `beta == 0` overwrites NaN; `alpha == 0` never reads `A`.
++    Blas.sgemm(.NoTrans, .NoTrans, n, n, n, 1.0, one, n, one, n, 0.0, mut c, n)?
++    for v in c { assert v == 150.0 }
++    Blas.sgemm(.NoTrans, .NoTrans, n, n, n, 0.0, nan, n, one, n, 1.0, mut c, n)?
++    for v in c { assert v == 150.0 }
++    Blas.sgemm(.NoTrans, .NoTrans, n, n, n, 1.0, nan, n, one, n, 1.0, mut c, n)?
++    for v in c { assert v.is_nan() }
++    // Empty shapes above the size cutoffs touch nothing; bad shapes fail before any write.
++    Blas.sgemm(.NoTrans, .NoTrans, n, n, 0, 1.0, [], 1, [], n, 1.0, mut c, n)?
++    expect_err(try Blas.sgemm(.NoTrans, .NoTrans, n, n, n, 1.0, one, n, one, n, 0.0, mut c, n - 1), .InvalidLeadingDim { expected: n, actual: n - 1 })
++    expect_err(try Blas.sgemm(.NoTrans, .NoTrans, n, n, n, 1.0, one, n, one, n, 0.0, mut c[..n * n - 1], n), .BufferTooSmall { expected: n * n, actual: n * n - 1 })
++    for v in c { assert v.is_nan() }
++}
++
++test "sgemm: Fast and FastPar keep the alpha, beta, validation and padding contract" {
++    provide { std.tasks.Tasks = std.tasks.PoolTasks } {
++        provide { Fast } { contract_f32()? }
++        provide { FastPar } { contract_f32()? }
++    }
++}
++
++priv fn draw_f64(n: u64, mut seed: u64, whole: bool) -> Vec<f64> {
++    Vec.from_fn(n, |_i| -> f64 {
++        seed = seed.wrapping_mul(6364136223846793005).wrapping_add(1442695040888963407)
++        let v = seed >> 33
++        if whole { ((v % 17).to_i64() - 8).to_f64() } else { (v.to_i64() - 1073741824).to_f64() / 65536.0 }
++    })
++}
++
++/// Runs one `dgemm` shape on `Ref`, `Fast` and the ambient `FastPar`. Small whole entries make every sum exact, so
++/// all three must agree bit for bit; fractional entries still have to match between `Fast` and `FastPar`.
++priv fn agree_f64(ta: Transpose, tb: Transpose, m: u64, n: u64, k: u64, pad: u64, whole: bool) needs { std.r#test.Asserts, Blas } fails { Error } {
++    let seed = m * 1000003 + n * 1009 + k + 7
++    let (ar, ac) = if ta is .NoTrans { (m, k) } else { (k, m) }
++    let (br, bc) = if tb is .NoTrans { (k, n) } else { (n, k) }
++    let (lda, ldb, ldc) = (ac + pad, bc + pad, n + pad)
++    let a = draw_f64(ar * lda, mut seed, whole)
++    let b = draw_f64(br * ldb, mut seed, whole)
++    let c0 = draw_f64(m * ldc, mut seed, whole)
++    let fast = c0.clone()
++    let par = c0.clone()
++    provide { Fast } { Blas.dgemm(ta, tb, m, n, k, 2.0, a, lda, b, ldb, -1.0, mut fast, ldc)? }
++    Blas.dgemm(ta, tb, m, n, k, 2.0, a, lda, b, ldb, -1.0, mut par, ldc)?
++    assert fast == par
++    let plain = move c0
++    provide { Ref } { Blas.dgemm(ta, tb, m, n, k, 2.0, a, lda, b, ldb, -1.0, mut plain, ldc)? }
++    if whole { assert fast == plain; return }
++    for i in 0..plain.len() { assert (fast[i] - plain[i]).abs() <= 1.0e-3 }
++}
++
++test "dgemm: Fast and FastPar match Ref over transposes, tile borders and padding" {
++    provide { std.tasks.Tasks = std.tasks.PoolTasks } { provide { FastPar } {
++        for ta in [Transpose.NoTrans, Transpose.Trans] {
++            for tb in [Transpose.NoTrans, Transpose.Trans] {
++                for m in [1u64, 5, 6, 7, 13] {
++                    for n in [1u64, 7, 8, 9, 26] {
++                        for k in [1u64, 2, 31, 200] { agree_f64(ta, tb, m, n, k, (m + n + k) % 3, true)? }
++                    }
++                }
++                // Past every blocking constant: MC = 120, KC = 256, and NC = 3072.
++                agree_f64(ta, tb, 251, 97, 260, 3, true)?
++                agree_f64(ta, tb, 247, 130, 513, 0, false)?
++                agree_f64(ta, tb, 13, 3090, 70, 1, true)?
++            }
++        }
++    } }
++}
++
++test "ddot, daxpy and dgemv: Fast matches Ref at every length and stride" {
++    let seed: u64 = 99
++    for n in 0u64..70 {
++        let x = draw_f64(2 * n + 2, mut seed, true)
++        let y = draw_f64(2 * n + 2, mut seed, true)
++        for inc in [1u64, 2] {
++            let want = provide { Ref } { Blas.ddot(n, x, inc, y, inc)? }
++            assert provide { Fast } { Blas.ddot(n, x, inc, y, inc)? } == want
++            let p = y.clone()
++            let q = y.clone()
++            provide { Ref } { Blas.daxpy(n, 3.0, x, inc, mut p, inc)? }
++            provide { Fast } { Blas.daxpy(n, 3.0, x, inc, mut q, inc)? }
++            assert p == q
++        }
++        for trans in [Transpose.NoTrans, Transpose.Trans] {
++            let a = draw_f64(9 * (n + 1), mut seed, true)
++            let xs = draw_f64(9 + n, mut seed, true)
++            let p = draw_f64(9 + n, mut seed, true)
++            let q = p.clone()
++            provide { Ref } { Blas.dgemv(trans, 9, n, 2.0, a, n + 1, xs, 1, -1.0, mut p, 1)? }
++            provide { Fast } { Blas.dgemv(trans, 9, n, 2.0, a, n + 1, xs, 1, -1.0, mut q, 1)? }
++            assert p == q
++        }
++    }
++}
++
++priv fn contract_f64() needs { std.r#test.Asserts, Blas } fails { Error } {
++    let n: u64 = 150
++    let nan: Vec<f64> = Vec.filled(n * n, std.f64.NAN)
++    let one: Vec<f64> = Vec.filled(n * n, 1.0)
++    let c = nan.clone()
++    // `beta == 0` overwrites NaN; `alpha == 0` never reads `A`.
++    Blas.dgemm(.NoTrans, .NoTrans, n, n, n, 1.0, one, n, one, n, 0.0, mut c, n)?
++    for v in c { assert v == 150.0 }
++    Blas.dgemm(.NoTrans, .NoTrans, n, n, n, 0.0, nan, n, one, n, 1.0, mut c, n)?
++    for v in c { assert v == 150.0 }
++    Blas.dgemm(.NoTrans, .NoTrans, n, n, n, 1.0, nan, n, one, n, 1.0, mut c, n)?
++    for v in c { assert v.is_nan() }
++    // Empty shapes above the size cutoffs touch nothing; bad shapes fail before any write.
++    Blas.dgemm(.NoTrans, .NoTrans, n, n, 0, 1.0, [], 1, [], n, 1.0, mut c, n)?
++    expect_err(try Blas.dgemm(.NoTrans, .NoTrans, n, n, n, 1.0, one, n, one, n, 0.0, mut c, n - 1), .InvalidLeadingDim { expected: n, actual: n - 1 })
++    expect_err(try Blas.dgemm(.NoTrans, .NoTrans, n, n, n, 1.0, one, n, one, n, 0.0, mut c[..n * n - 1], n), .BufferTooSmall { expected: n * n, actual: n * n - 1 })
++    for v in c { assert v.is_nan() }
++}
++
++test "dgemm: Fast and FastPar keep the alpha, beta, validation and padding contract" {
++    provide { std.tasks.Tasks = std.tasks.PoolTasks } {
++        provide { Fast } { contract_f64()? }
++        provide { FastPar } { contract_f64()? }
++    }
++}
++
++test "sgemm: both register tiles return the same bits for fractional entries" {
++    if !std.cpu.has_avx512_v4() { return }
++    let seed: u64 = 5
++    for (m, n, k) in [(1u64, 1u64, 1u64), (12, 32, 40), (13, 33, 257), (125, 71, 300), (30, 3100, 9)] {
++        let a = draw_f32(m * k, mut seed, false)
++        let b = draw_f32(n * k, mut seed, false)
++        let small = draw_f32(m * n, mut seed, false)
++        let large = small.clone()
++        product_f32(sized_tile(false), (k, 1), (n, 1), m, n, k, 0.75, a, b, mut small, n)
++        product_f32(sized_tile(true), (k, 1), (n, 1), m, n, k, 0.75, a, b, mut large, n)
++        assert small == large
++    }
++}
++
++test "dgemm: both register tiles return the same bits for fractional entries" {
++    if !std.cpu.has_avx512_v4() { return }
++    let seed: u64 = 5
++    for (m, n, k) in [(1u64, 1u64, 1u64), (12, 32, 40), (13, 33, 257), (125, 71, 300), (30, 3100, 9)] {
++        let a = draw_f64(m * k, mut seed, false)
++        let b = draw_f64(n * k, mut seed, false)
++        let small = draw_f64(m * n, mut seed, false)
++        let large = small.clone()
++        product_f64(sized_tile(false), (k, 1), (n, 1), m, n, k, 0.75, a, b, mut small, n)
++        product_f64(sized_tile(true), (k, 1), (n, 1), m, n, k, 0.75, a, b, mut large, n)
++        assert small == large
++    }
++}
+diff --git a/pkg/blas/package.blood b/pkg/blas/package.blood
+index 534165c4c..954152741 100644
+--- a/pkg/blas/package.blood
++++ b/pkg/blas/package.blood
+@@ -1,6 +1,6 @@
+ /// `blas`: pure-Blood BLAS Level 1/2/3 service contract (`blas.Blas`), shared dimension and
+-/// bounds validation, and a pure-Blood row-major reference provider (`blas.Ref`)
+-/// (`namespace blas`).
++/// bounds validation, a pure-Blood row-major reference provider (`blas.Ref`) and vectorized ones
++/// (`blas.Fast`, `blas.FastPar`) (`namespace blas`).
+ ///
+ /// Distinct from `pkg/bls` (BLS12-381 cryptography). Declares `caps: []` with zero FFI and no
+ /// dependencies beyond `std`. For native CBLAS acceleration (Apple Accelerate on macOS, OpenBLAS
+@@ -8,4 +8,5 @@
+ Package {
+     name: "blas"
+     caps: []
++    test_caps: [.Scheduler]
+ }
+diff --git a/std/bigint.blood b/std/bigint.blood
+index c9263cddc..158952174 100644
+--- a/std/bigint.blood
++++ b/std/bigint.blood
+@@ -397,6 +397,7 @@ pub fn BigInt.is_power_of_two(x: BigInt) -> bool {
+     let src: [u8] = s
+     let slen: u64 = src.len
+     let dlen: u64 = slen - start
++    if dlen >= PARSE_DC_MIN && (radix & (radix - 1u32)) != 0u32 { return big_parse_dc(s, start, radix)? }
+     if radix == 10u32 {
+         if dlen <= 19u64 {
+             let acc: u64 = 0u64
+@@ -746,6 +747,11 @@ priv fn big_push_digits(mut s: str, v: u64, radix: u32, width: u64) {
+         pcount += 1u64
+         wlen = next_n
+     }
++    big_dec_of_parts(neg, parts, pcount)
++}
++
++/// Decimal text of the `pcount >= 1` base-`10^18` digits in `parts`, lowest first.
++@overflow(wrap) priv fn big_dec_of_parts(neg: bool, parts: [u64], pcount: u64) -> str {
+     let top: u64 = pcount - 1u64
+     let total: u64 = (if neg { 1u64 } else { 0u64 }) + std.text.decimal_len(parts[top]) + top * 18u64
+     if total <= 23u64 {
+@@ -809,13 +815,9 @@ priv fn big_to_str(x: BigInt, radix: u32) -> str {
+             while i < n { w_arr[i] = src[i]; i += 1u64 }
+             return big_fmt_dec(x.neg, mut w_arr, n, mut p_arr)
+         }
+-        let dwork: Vec<u64> = x.limbs.clone()
+         // `log_{10^18}(2^64) = 1.0703 < 1.125 = 1 + 1/8`.
+-        let pcap: u64 = n + (n >> 3u64) + 2u64
+-        let dparts: Vec<u64> = Vec.filled<u64>(pcap, 0u64)
+-        let ws: [u64] = std.buf.slice_mut<u64>(mut dwork.items, 0u64, n)
+-        let ps: [u64] = std.buf.slice_mut<u64>(mut dparts.items, 0u64, pcap)
+-        return big_fmt_dec(x.neg, mut ws, n, mut ps)
++        let dparts: Vec<u64> = radix_parts(x, 1_000_000_000_000_000_000u64, n + (n >> 3u64) + 2u64)
++        return big_dec_of_parts(x.neg, dparts.view_of(), dparts.len())
+     }
+     if radix >= 2u32 && radix <= 32u32 && (radix & (radix - 1u32)) == 0u32 {
+         let k: u64 = radix.trailing_zeros().to_u64()
+@@ -883,11 +885,17 @@ priv fn big_to_str(x: BigInt, radix: u32) -> str {
+         return big_into_str(out, at)
+     }
+     let (chunk_len, chunk_mul): (u32, u64) = big_radix_chunk(radix)
+-    let work: Vec<u64> = x.limbs.clone()
+     let bits: u64 = 64u64 - chunk_mul.leading_zeros()
+     let shift_b: u64 = if bits > 1u64 { bits - 1u64 } else { 1u64 }
+-    let parts: Vec<u64> = Vec.with_capacity<u64>((n * 64u64) / shift_b + 2u64)
+-    while work.len() > 0u64 { parts.push(bigint_div_u64(mut work, chunk_mul)) }
++    let pcap: u64 = (n * 64u64) / shift_b + 2u64
++    let parts: Vec<u64> = if n >= TO_STR_DC_MIN {
++        radix_parts(x, chunk_mul, pcap)
++    } else {
++        let work: Vec<u64> = x.limbs.clone()
++        let small: Vec<u64> = Vec.with_capacity<u64>(pcap)
++        while work.len() > 0u64 { small.push(bigint_div_u64(mut work, chunk_mul)) }
++        small
++    }
+     let s: str = std.text.with_capacity(parts.len() * chunk_len.to_u64() + (if x.neg { 1u64 } else { 0u64 }))
+     if x.neg { s.push_byte('-') }
+     let top: u64 = parts.len() - 1u64
+diff --git a/std/bigint/arith.blood b/std/bigint/arith.blood
+index 190ac7d94..d7a06e1df 100644
+--- a/std/bigint/arith.blood
++++ b/std/bigint/arith.blood
+@@ -162,6 +162,10 @@ namespace std.bigint;
+     let bn: u64 = trim_len(b, b_off, b_len)
+     if an == 0u64 || bn == 0u64 { return }
+     let mx: u64 = if an > bn { an } else { bn }
++    if mx >= NTT_MIN && ntt_pays(an, bn) {
++        mul_ntt(a, a_off, an, b, b_off, bn, false, mut out, out_off)
++        return
++    }
+     let mid: u64 = (mx + 1u64) >> 1u64
+     if an >= KARATSUBA_MIN && bn >= KARATSUBA_MIN && an > mid && bn > mid {
+         let a1n: u64 = an - mid
+@@ -214,6 +218,10 @@ namespace std.bigint;
+ @overflow(wrap) priv fn sqr_slice(a: [u64], a_off: u64, a_len: u64, mut out: [u64], out_off: u64) {
+     let an: u64 = trim_len(a, a_off, a_len)
+     if an == 0u64 { return }
++    if an >= NTT_MIN && ntt_pays(an, an) {
++        mul_ntt(a, a_off, an, a, a_off, an, true, mut out, out_off)
++        return
++    }
+     if an >= KARATSUBA_MIN {
+         let mid: u64 = (an + 1u64) >> 1u64
+         let a1n: u64 = an - mid
+@@ -268,7 +276,8 @@ priv fn big_sqr(x: BigInt) -> BigInt {
+     make_bigint(if neg { Sign.Neg } else { Sign.Pos }, out)
+ }
+ 
+-/// Product using native 64-bit schoolbook, dedicated squaring, and Karatsuba above [[KARATSUBA_MIN]].
++/// Product using native 64-bit schoolbook, dedicated squaring, Karatsuba above
++/// [[KARATSUBA_MIN]], and an exact number-theoretic transform where [[ntt_pays]].
+ pub fn BigInt.mul(a: BigInt, b: BigInt) -> BigInt {
+     let an: u64 = a.limbs.len()
+     let bn: u64 = b.limbs.len()
+@@ -448,7 +457,7 @@ pub fn BigInt.mul(a: BigInt, b: BigInt) -> BigInt {
+     if shift == 0u64 {
+         let i: u64 = 0u64
+         while i < an { us[i] = a[i]; i += 1u64 }
+-        div_rem_norm(mut us, b, mut qs, want_q)
++        div_rem_norm_any(mut us, b, mut qs, want_q)
+     } else {
+         us[an] = shl_into(mut us, a, shift)
+         if n <= 64u64 {
+@@ -459,7 +468,7 @@ pub fn BigInt.mul(a: BigInt, b: BigInt) -> BigInt {
+             let v: Vec<u64> = Vec.filled<u64>(n, 0u64)
+             let vs = v.slice_mut(0, n)
+             let _top: u64 = shl_into(mut vs, b, shift)
+-            div_rem_norm(mut us, vs, mut qs, want_q)
++            div_rem_norm_any(mut us, vs, mut qs, want_q)
+         }
+         if want_r {
+             assert shift >= 1u64 && shift < 64u64 && us.len >= n && n >= 1u64
+diff --git a/std/bigint/large.blood b/std/bigint/large.blood
+new file mode 100644
+index 000000000..c5c96bbc9
+--- /dev/null
++++ b/std/bigint/large.blood
+@@ -0,0 +1,465 @@
++/// Subquadratic `std.bigint` kernels for large operands: number-theoretic-transform products,
++/// recursive division, and divide-and-conquer radix conversion.
++///
++/// Every kernel is exact integer arithmetic. Each one is entered only above a measured crossover, so
++/// smaller operands keep the schoolbook, Karatsuba and Knuth D paths in `std/bigint/arith.blood`.
++namespace std.bigint;
++
++/// Smallest operand (in limbs) for which [[ntt_pays]] considers the transform at all.
++priv const NTT_MIN: u64 = 1_300;
++/// Smallest divisor and quotient (in limbs) that [[div_rem_norm_any]] divides recursively.
++priv const DIV_DC_MIN: u64 = 48;
++/// Smallest magnitude (in limbs) whose digits are produced by splitting on powers of the radix.
++priv const TO_STR_DC_MIN: u64 = 48;
++/// A split magnitude at or below this many limbs is converted one digit chunk at a time.
++priv const TO_STR_LEAF: u64 = 24;
++/// Smallest digit run that is parsed by splitting on powers of the radix.
++priv const PARSE_DC_MIN: u64 = 14_000;
++/// Digits in each leaf of a split parse.
++priv const PARSE_LEAF: u64 = 2_500;
++
++// --- Arithmetic modulo the prime 2^64 - 2^32 + 1 ---
++
++/// `2^64 - 2^32 + 1`: 7 generates its multiplicative group, whose order is divisible by `2^32`.
++priv const NTT_P: u64 = 0xffff_ffff_0000_0001;
++/// `2^64 mod NTT_P`.
++priv const NTT_EPS: u64 = 0xffff_ffff;
++/// Blocks of at most this many points are transformed stage by stage; larger ones recurse, so each
++/// half fits a smaller cache before the next stage starts.
++priv const NTT_ITER: u64 = 4_096;
++
++/// `a + b` for canonical residues.
++@inline(always) @overflow(wrap) priv fn ntt_add(a: u64, b: u64) -> u64 {
++    let s: u64 = a + b
++    if s < a || s >= NTT_P { s - NTT_P } else { s }
++}
++
++/// `a - b` for canonical residues.
++@inline(always) @overflow(wrap) priv fn ntt_sub(a: u64, b: u64) -> u64 {
++    let d: u64 = a - b
++    if a < b { d + NTT_P } else { d }
++}
++
++/// `a * b` as a canonical residue. Uses `2^64 = 2^32 - 1` and `2^96 = -1` modulo the prime.
++@inline(always) @overflow(wrap) priv fn ntt_mul(a: u64, b: u64) -> u64 {
++    let p: std.u64.Wide = std.u64.mul_wide(a, b)
++    let top: u64 = p.hi >> 32u64
++    let t0: u64 = p.lo - top
++    if p.lo < top { t0 -= NTT_EPS }
++    let t1: u64 = (p.hi & NTT_EPS) * NTT_EPS
++    let r: u64 = t0 + t1
++    if r < t1 { r += NTT_EPS }
++    if r >= NTT_P { r - NTT_P } else { r }
++}
++
++priv fn ntt_pow(base: u64, exp: u64) -> u64 {
++    let r: u64 = 1u64
++    let b: u64 = base
++    let e: u64 = exp
++    while e > 0u64 {
++        if (e & 1u64) != 0u64 { r = ntt_mul(r, b) }
++        b = ntt_mul(b, b)
++        e = e >> 1u64
++    }
++    r
++}
++
++/// Twiddles for an `n`-point transform (`n` a power of two): entry `h + j` is `w^j` for the
++/// primitive `2h`-th root `w`, for every power of two `h < n` and `j < h`.
++@overflow(wrap) priv fn ntt_twiddles(n: u64) -> Vec<u64> requires n >= 2u64 && (n & (n - 1u64)) == 0u64 && n <= 0x1_0000_0000u64 {
++    let out: Vec<u64> = Vec.filled<u64>(n, 1u64)
++    let tw = out.slice_mut(0, n)
++    let h: u64 = n >> 1u64
++    let w: u64 = ntt_pow(7u64, (NTT_P - 1u64) / n)
++    let j: u64 = 1u64
++    while j < h {
++        tw[h + j] = ntt_mul(tw[h + j - 1u64], w)
++        j += 1u64
++    }
++    while h > 1u64 {
++        h = h >> 1u64
++        j = 0u64
++        while j < h {
++            tw[h + j] = tw[2u64 * h + 2u64 * j]
++            j += 1u64
++        }
++    }
++    out
++}
++
++/// One decimation-in-frequency stage over `a[off..off + 2h]`.
++@overflow(wrap) priv fn ntt_fwd_stage(mut a: [u64], off: u64, h: u64, tw: [u64]) {
++    let mid: u64 = off + h
++    assert h >= 1u64 && off <= a.len && a.len - off >= 2u64 * h && tw.len >= 2u64 * h
++    let j: u64 = 0u64
++    while j < h {
++        let u: u64 = a[off + j]
++        let v: u64 = a[mid + j]
++        a[off + j] = ntt_add(u, v)
++        a[mid + j] = ntt_mul(ntt_sub(u, v), tw[h + j])
++        j += 1u64
++    }
++}
++
++/// The inverse of [[ntt_fwd_stage]] up to a factor of two, using `w^-j = -w^(h - j)`.
++@overflow(wrap) priv fn ntt_inv_stage(mut a: [u64], off: u64, h: u64, tw: [u64]) {
++    let mid: u64 = off + h
++    assert h >= 1u64 && off <= a.len && a.len - off >= 2u64 * h && tw.len >= 2u64 * h
++    let u0: u64 = a[off]
++    let v0: u64 = a[mid]
++    a[off] = ntt_add(u0, v0)
++    a[mid] = ntt_sub(u0, v0)
++    let j: u64 = 1u64
++    while j < h {
++        let u: u64 = a[off + j]
++        let v: u64 = ntt_mul(a[mid + j], tw[2u64 * h - j])
++        a[off + j] = ntt_sub(u, v)
++        a[mid + j] = ntt_add(u, v)
++        j += 1u64
++    }
++}
++
++/// Forward transform of `a[off..off + n]`, leaving the spectrum in bit-reversed order.
++@overflow(wrap) priv fn ntt_fwd(mut a: [u64], off: u64, n: u64, tw: [u64]) {
++    if n > NTT_ITER {
++        let h: u64 = n >> 1u64
++        ntt_fwd_stage(mut a, off, h, tw)
++        ntt_fwd(mut a, off, h, tw)
++        ntt_fwd(mut a, off + h, h, tw)
++        return
++    }
++    let h: u64 = n >> 1u64
++    while h >= 1u64 {
++        let i: u64 = off
++        while i < off + n { ntt_fwd_stage(mut a, i, h, tw); i += 2u64 * h }
++        h = h >> 1u64
++    }
++}
++
++/// Inverse transform (scaled by `n`) from bit-reversed order back to natural order.
++@overflow(wrap) priv fn ntt_inv(mut a: [u64], off: u64, n: u64, tw: [u64]) {
++    if n > NTT_ITER {
++        let h: u64 = n >> 1u64
++        ntt_inv(mut a, off, h, tw)
++        ntt_inv(mut a, off + h, h, tw)
++        ntt_inv_stage(mut a, off, h, tw)
++        return
++    }
++    let h: u64 = 1u64
++    while h < n {
++        let i: u64 = off
++        while i < off + n { ntt_inv_stage(mut a, i, h, tw); i += 2u64 * h }
++        h = h << 1u64
++    }
++}
++
++/// Splits `limbs[off..off + len]` into `count` coefficients of `bits` bits, lowest first.
++@overflow(wrap) priv fn ntt_split(limbs: [u64], off: u64, len: u64, bits: u64, count: u64, mut dst: [u64]) {
++    let mask: u64 = (1u64 << bits) - 1u64
++    let i: u64 = 0u64
++    let pos: u64 = 0u64
++    while i < count {
++        let w: u64 = pos >> 6u64
++        let sh: u64 = pos & 63u64
++        let v: u64 = limbs[off + w] >> sh
++        if sh + bits > 64u64 && w + 1u64 < len { v = v | (limbs[off + w + 1u64] << (64u64 - sh)) }
++        dst[i] = v & mask
++        i += 1u64
++        pos += bits
++    }
++}
++
++/// Coefficient width for a product whose shorter operand has `min_limbs` limbs. A convolution sum
++/// has at most `64 * min_limbs / bits + 1` terms below `2^(2 * bits)`; the width keeps every sum
++/// below `2^63`, hence below [[NTT_P]], so residues are the exact integer sums.
++priv fn ntt_width(min_limbs: u64) -> u64 {
++    let bits: u64 = 28u64
++    while bits > 8u64 {
++        let terms: u64 = (min_limbs * 64u64) / bits + 1u64
++        let lg: u64 = 64u64 - terms.leading_zeros()
++        if 2u64 * bits + lg <= 63u64 { return bits }
++        bits -= 1u64
++    }
++    bits
++}
++
++/// Transform length for `an` by `bn` limbs: a power of two holding every product coefficient.
++priv fn ntt_points(an: u64, bn: u64) -> u64 {
++    let bits: u64 = ntt_width(if an < bn { an } else { bn })
++    let need: u64 = (an * 64u64 + bits - 1u64) / bits + (bn * 64u64 + bits - 1u64) / bits
++    let n: u64 = 2u64
++    while n < need { n = n << 1u64 }
++    n
++}
++
++/// Whether one transform beats a Karatsuba step. Transform cost jumps at each power of two, so each
++/// length has its own measured break-even operand size (the mean of `an` and `bn`); just past a jump
++/// a Karatsuba step wins, and its half-size products may use the transform themselves.
++priv fn ntt_pays(an: u64, bn: u64) -> bool {
++    let lo: u64 = if an < bn { an } else { bn }
++    let hi: u64 = if an < bn { bn } else { an }
++    if lo < NTT_MIN || hi > 2u64 * lo { return false }
++    let mean: u64 = (lo + hi) / 2u64
++    let n: u64 = ntt_points(an, bn)
++    if n <= 8_192u64 { return true }
++    if n <= 16_384u64 { return mean >= 2_150u64 }
++    if n <= 32_768u64 { return mean >= 3_400u64 }
++    n > 65_536u64 || mean >= 5_400u64
++}
++
++/// Writes `a[a_off..a_off + an] * b[b_off..b_off + bn]` to `out[out_off..out_off + an + bn]`.
++/// `same` marks identical operands, which need one forward transform instead of two.
++@overflow(wrap) priv fn mul_ntt(a: [u64], a_off: u64, an: u64, b: [u64], b_off: u64, bn: u64, same: bool, mut out: [u64], out_off: u64) {
++    let bits: u64 = ntt_width(if an < bn { an } else { bn })
++    let ca: u64 = (an * 64u64 + bits - 1u64) / bits
++    let cb: u64 = (bn * 64u64 + bits - 1u64) / bits
++    let n: u64 = ntt_points(an, bn)
++    let twv: Vec<u64> = ntt_twiddles(n)
++    let tw: [u64] = twv.view_of()
++    let fav: Vec<u64> = Vec.filled<u64>(n, 0u64)
++    let fa = fav.slice_mut(0, n)
++    ntt_split(a, a_off, an, bits, ca, mut fa)
++    ntt_fwd(mut fa, 0u64, n, tw)
++    // n * ((P - 1) / n) = P - 1 = -1, so the inverse of n is P - (P - 1) / n.
++    let scale: u64 = NTT_P - (NTT_P - 1u64) / n
++    let i: u64 = 0u64
++    if same {
++        while i < n { fa[i] = ntt_mul(ntt_mul(fa[i], fa[i]), scale); i += 1u64 }
++    } else {
++        let fbv: Vec<u64> = Vec.filled<u64>(n, 0u64)
++        let fb = fbv.slice_mut(0, n)
++        ntt_split(b, b_off, bn, bits, cb, mut fb)
++        ntt_fwd(mut fb, 0u64, n, tw)
++        while i < n { fa[i] = ntt_mul(ntt_mul(fa[i], fb[i]), scale); i += 1u64 }
++    }
++    ntt_inv(mut fa, 0u64, n, tw)
++    // Each sum is below 2^63 and the running carry below 2^(64 - bits), so `acc` never wraps.
++    let mask: u64 = (1u64 << bits) - 1u64
++    let total: u64 = an + bn
++    let acc: u64 = 0u64
++    let word: u64 = 0u64
++    let fill: u64 = 0u64
++    let at: u64 = 0u64
++    i = 0u64
++    while at < total {
++        if i < n { acc += fa[i] }
++        let v: u64 = acc & mask
++        acc = acc >> bits
++        i += 1u64
++        word = word | (v << fill)
++        fill += bits
++        if fill >= 64u64 {
++            out[out_off + at] = word
++            at += 1u64
++            fill -= 64u64
++            word = if fill == 0u64 { 0u64 } else { v >> (bits - fill) }
++        }
++    }
++}
++
++// --- Recursive division ---
++
++/// Subtracts `src[0..sn]` from `u[at..end]` in place, returning the borrow out of `end`.
++@overflow(wrap) priv fn div_sub_at(mut u: [u64], at: u64, end: u64, src: [u64], sn: u64) -> bool {
++    assert at <= end && end <= u.len && end - at >= sn && src.len >= sn
++    let borrow: u64 = 0u64
++    let i: u64 = 0u64
++    while i < sn {
++        let (d, b): (u64, u64) = std.u64.sub_borrow(u[at + i], src[i], borrow)
++        u[at + i] = d
++        borrow = b
++        i += 1u64
++    }
++    let pos: u64 = at + sn
++    while borrow != 0u64 && pos < end {
++        let v: u64 = u[pos]
++        u[pos] = v - 1u64
++        if v != 0u64 { borrow = 0u64 }
++        pos += 1u64
++    }
++    borrow != 0u64
++}
++
++/// Adds `src[0..sn]` to `u[at..end]` in place, returning the carry out of `end`.
++@overflow(wrap) priv fn div_add_at(mut u: [u64], at: u64, end: u64, src: [u64], sn: u64) -> bool {
++    assert at <= end && end <= u.len && end - at >= sn && src.len >= sn
++    let carry: u64 = 0u64
++    let i: u64 = 0u64
++    while i < sn {
++        let (s, c): (u64, u64) = std.u64.add_carry(u[at + i], src[i], carry)
++        u[at + i] = s
++        carry = c
++        i += 1u64
++    }
++    let pos: u64 = at + sn
++    while carry != 0u64 && pos < end {
++        let v: u64 = u[pos] + 1u64
++        u[pos] = v
++        if v != 0u64 { carry = 0u64 }
++        pos += 1u64
++    }
++    carry != 0u64
++}
++
++/// One "three halves by two halves" step. Given `u[off..off + n + q] < v * 2^(64q)` for the
++/// normalized `v` (`n` limbs), writes the `q`-limb quotient to `qs[qoff..]` and leaves the remainder
++/// in `u[off..off + n]` with zeros above it. The quotient is estimated from the top `n - k` limbs of
++/// `v` and then corrected with the low `k`; requires `1 <= k`, `q <= n - k` and `2 <= n - k`.
++@overflow(wrap) priv fn div_dc_step(mut u: [u64], off: u64, v: [u64], q: u64, k: u64, mut qs: [u64], qoff: u64) {
++    let n: u64 = v.len
++    let end: u64 = off + n + q
++    let hn: u64 = n - k
++    let v1: [u64] = v[k..n]
++    let hi: u64 = off + k + q
++    let i: u64 = hn
++    let below: bool = false
++    while i > 0u64 {
++        i -= 1u64
++        let x: u64 = u[hi + i]
++        let y: u64 = v1[i]
++        if x != y { below = x < y; break }
++    }
++    if below {
++        div_dc(mut u, off + k, v1, q, mut qs, qoff)
++    } else {
++        // The estimate would need q + 1 limbs, so use 2^(64q) - 1: subtract v1 * 2^(64q), add v1.
++        let _b: bool = div_sub_at(mut u, hi, end, v1, hn)
++        let _c: bool = div_add_at(mut u, off + k, end, v1, hn)
++        for z in 0u64..q { qs[qoff + z] = std.u64.MAX }
++    }
++    let prod: Vec<u64> = Vec.filled<u64>(q + k, 0u64)
++    let ps = prod.slice_mut(0, q + k)
++    mul_slice(qs, qoff, q, v, 0u64, k, mut ps, 0u64)
++    if div_sub_at(mut u, off, end, ps, q + k) {
++        // The estimate is never low and at most two high for normalized `v`.
++        while true {
++            let z: u64 = qoff
++            while qs[z] == 0u64 { qs[z] = std.u64.MAX; z += 1u64 }
++            qs[z] = qs[z] - 1u64
++            if div_add_at(mut u, off, end, v, n) { break }
++        }
++    }
++}
++
++/// Divides `u[off..off + n + m]` by normalized `v` (`n` limbs, `m <= n`), given that the dividend is
++/// below `v * 2^(64m)`: the quotient fills `qs[qoff..qoff + m]`, the remainder `u[off..off + n]`.
++@overflow(wrap) priv fn div_dc(mut u: [u64], off: u64, v: [u64], m: u64, mut qs: [u64], qoff: u64) {
++    let n: u64 = v.len
++    if m < DIV_DC_MIN {
++        div_rem_norm(mut u[off..off + n + m], v, mut qs[qoff..qoff + m], true)
++        return
++    }
++    let k: u64 = m >> 1u64
++    div_dc_step(mut u, off + k, v, m - k, k, mut qs, qoff + k)
++    div_dc_step(mut u, off, v, k, k, mut qs, qoff)
++}
++
++/// Same contract as [[div_rem_norm]], choosing recursive division when both the divisor and the
++/// quotient are large. Quotients longer than the divisor are produced `vs.len` limbs at a time.
++@overflow(wrap) priv fn div_rem_norm_any(mut us: [u64], vs: [u64], mut qs: [u64], want_q: bool) {
++    let n: u64 = vs.len
++    let qn: u64 = us.len - n
++    if n < DIV_DC_MIN || qn < DIV_DC_MIN {
++        div_rem_norm(mut us, vs, mut qs, want_q)
++        return
++    }
++    if !want_q {
++        let scratch: Vec<u64> = Vec.filled<u64>(qn, 0u64)
++        let ss = scratch.slice_mut(0, qn)
++        div_blocks(mut us, vs, mut ss)
++        return
++    }
++    div_blocks(mut us, vs, mut qs)
++}
++
++@overflow(wrap) priv fn div_blocks(mut us: [u64], vs: [u64], mut qs: [u64]) {
++    let n: u64 = vs.len
++    let at: u64 = us.len - n
++    let first: u64 = at % n
++    if first != 0u64 {
++        at -= first
++        div_dc(mut us, at, vs, first, mut qs, at)
++    }
++    while at > 0u64 {
++        at -= n
++        div_dc(mut us, at, vs, n, mut qs, at)
++    }
++}
++
++// --- Divide-and-conquer radix conversion ---
++
++/// `chunk^(2^i)` for increasing `i`, stopping once the square of the last exceeds `n` limbs.
++priv fn radix_powers(chunk: u64, n: u64) -> Vec<BigInt> {
++    let pows: Vec<BigInt> = Vec.new<BigInt>()
++    pows.push(BigInt.from_u64(chunk))
++    while 2u64 * pows[pows.len() - 1u64].limbs.len() <= n + 1u64 {
++        let next: BigInt = big_sqr(pows[pows.len() - 1u64])
++        pows.push(next)
++    }
++    pows
++}
++
++/// Writes the base-`chunk` digits of `|x| < chunk^(2^level)` to `parts[at..]`, lowest first. The
++/// caller supplies zeroed `parts`, so leading zero digits need no store.
++priv fn radix_split(move x: BigInt, level: u64, pows: [BigInt], chunk: u64, mut parts: [u64], at: u64) {
++    if x.limbs.len() <= TO_STR_LEAF || level == 0u64 {
++        let work: Vec<u64> = x.limbs
++        let pos: u64 = at
++        while work.len() > 0u64 {
++            parts[pos] = bigint_div_u64(mut work, chunk)
++            pos += 1u64
++        }
++        return
++    }
++    let k: u64 = level - 1u64
++    if big_cmp_mag(x, pows[k]) is .Less {
++        radix_split(move x, k, pows, chunk, mut parts, at)
++        return
++    }
++    let .Ok(qr) = try x.div_rem(pows[k]) else { assert false; return }
++    let (q, r): (BigInt, BigInt) = qr
++    radix_split(move r, k, pows, chunk, mut parts, at)
++    radix_split(move q, k, pows, chunk, mut parts, at + (1u64 << k))
++}
++
++/// The base-`chunk` digits of non-zero `|x|`, lowest first and without leading zero digits.
++/// `cap` bounds the digit count.
++priv fn radix_parts(x: BigInt, chunk: u64, cap: u64) -> Vec<u64> {
++    let pows: Vec<BigInt> = radix_powers(chunk, x.limbs.len())
++    let parts: Vec<u64> = Vec.filled<u64>(cap, 0u64)
++    let ps = parts.slice_mut(0, cap)
++    radix_split(x.abs(), pows.len(), pows.view_of(), chunk, mut ps, 0u64)
++    parts.truncate(trim_len(parts.view_of(), 0u64, cap))
++    parts
++}
++
++/// Parses `s[lo..hi]`, splitting off `PARSE_LEAF * 2^k` low digits at a time. The high part goes
++/// first, so a malformed input reports the offset in `s` of its first bad byte.
++priv fn radix_join(s: str, lo: u64, hi: u64, radix: u32, pows: [BigInt]) -> BigInt fails { std.Malformed } {
++    let len: u64 = hi - lo
++    if len <= PARSE_LEAF {
++        let limbs: Vec<u64> = big_parse_mag(s[lo..hi], 0u64, radix) catch {
++            std.Malformed { at } => { fail std.Malformed { at: lo + at } },
++        }
++        return make_bigint(Sign.Pos, move limbs)
++    }
++    let k: u64 = 0u64
++    while (PARSE_LEAF << (k + 1u64)) < len { k += 1u64 }
++    let cut: u64 = hi - (PARSE_LEAF << k)
++    let high: BigInt = radix_join(s, lo, cut, radix, pows)?
++    let low: BigInt = radix_join(s, cut, hi, radix, pows)?
++    high.mul(pows[k]).add(low)
++}
++
++/// [[big_parse_mag]] for long digit runs in a radix that is not a power of two.
++priv fn big_parse_dc(s: str, start: u64, radix: u32) -> Vec<u64> fails { std.Malformed } {
++    let src: [u8] = s
++    let len: u64 = src.len - start
++    let pows: Vec<BigInt> = Vec.new<BigInt>()
++    pows.push(BigInt.from_u64(radix.to_u64()).pow(PARSE_LEAF.to_u32()))
++    while (PARSE_LEAF << pows.len()) < len {
++        let next: BigInt = big_sqr(pows[pows.len() - 1u64])
++        pows.push(next)
++    }
++    radix_join(s, start, src.len, radix, pows.view_of())?.limbs
++}
+diff --git a/std/bigint_tests.blood b/std/bigint_tests.blood
+index 633441644..f51720439 100644
+--- a/std/bigint_tests.blood
++++ b/std/bigint_tests.blood
+@@ -2131,3 +2131,65 @@ test "signed dyadic powers equal a single exact shift" {
+         }
+     }
+ }
++
++/// Checks a transform-sized product through identities whose other side uses only shifts and adds.
++test "transform products equal closed forms at every coefficient width and length boundary" {
++    let one = std.bigint.BigInt.one()
++    // Limb counts straddle the transform entry size, each length's break-even size and a power of two.
++    for n in [1_299u64, 1_300u64, 1_365u64, 1_366u64, 2_149u64, 2_150u64, 2_731u64, 3_400u64, 5_400u64] {
++        let k = n * 64u64
++        let ones = one.shl(k).sub(one)
++        // Maximal coefficients everywhere: (2^k - 1)^2 = 2^(2k) - 2^(k+1) + 1.
++        assert ones.mul(ones) == one.shl(2u64 * k).sub(one.shl(k + 1u64)).add(one)
++        // Distinct operands: (2^k - 1)(2^j + 1) = 2^(k+j) + 2^k - 2^j - 1.
++        let j = k - 63u64
++        let sparse = one.shl(j).add(one)
++        assert ones.mul(sparse) == one.shl(k + j).add(one.shl(k)).sub(one.shl(j)).sub(one)
++        assert sparse.neg().mul(ones) == ones.mul(sparse).neg()
++    }
++    // A product and its division agree through independent kernels.
++    let a = pseudo(3u64, 4_400u64)
++    let b = pseudo(9u64, 3_100u64)
++    let p = a.mul(b)
++    assert p == b.mul(a) && p.div(a)? == b && p.rem(b)?.is_zero()
++}
++
++test "recursive division corrects high estimates and saturated quotient halves" {
++    let one = std.bigint.BigInt.one()
++    for n in [47u64, 48u64, 49u64, 96u64, 97u64, 200u64] {
++        // Smallest normalized top half over an all-ones low half makes every trial quotient high.
++        let v = one.shl(64u64 * n - 1u64).add(one.shl(32u64 * n).sub(one))
++        for m in [1u64, 47u64, 48u64, 49u64, n, n + 1u64, 2u64 * n + 5u64] {
++            let top = v.shl(64u64 * m)
++            assert div_holds(top.sub(one), v)?
++            assert top.sub(one).div(v)? == one.shl(64u64 * m).sub(one)
++            assert div_holds(top, v)? && div_holds(top.add(v).sub(one).neg(), v)?
++            // Every quotient limb and the remainder at their maxima.
++            let q = one.shl(64u64 * m).sub(one)
++            let (gq, gr) = q.mul(v).add(v.sub(one)).div_rem(v)?
++            assert gq == q && gr == v.sub(one)
++        }
++        assert div_holds(pseudo(n, 7u64 * n), pseudo(n + 1u64, 2u64 * n))?
++    }
++}
++
++test "split radix conversion round-trips long runs of zeros and nines and keeps error offsets" {
++    let ten = bu(10u64)
++    for d in [907u32, 1_156u32, 13_999u32, 14_000u32, 20_001u32, 40_000u32] {
++        let p = ten.pow(d)
++        let below = p.sub(std.bigint.BigInt.one())
++        let ps = p.to_str()
++        let bs = below.to_str()
++        assert ps.len() == d.to_u64() + 1u64 && bs.len() == d.to_u64()
++        assert ps.starts_with("1000") && !bs.contains("8") && dec(ps)? == p && dec(bs)? == below
++        assert dec(below.neg().to_str())? == below.neg()
++        for radix in [3u32, 7u32, 36u32] {
++            assert std.bigint.BigInt.parse_radix(below.to_str_radix(radix), radix)? == below
++        }
++        for at in [0u64, 1u64, d.to_u64() / 2u64, d.to_u64() - 1u64] {
++            assert parse_err_at("-${bs[0u64..at]}x${bs[at + 1u64..bs.len()]}") == at + 1u64
++        }
++        // Two bad bytes: the first one is reported.
++        assert parse_err_at("${bs[0u64..100u64]}?${bs[101u64..d.to_u64() - 1u64]}?") == 100u64
++    }
++}
+diff --git a/std/simd_gemm.blood b/std/simd_gemm.blood
+new file mode 100644
+index 000000000..c12f9cff8
+--- /dev/null
++++ b/std/simd_gemm.blood
+@@ -0,0 +1,254 @@
++/// AVX-512 register tiles for dense matrix products, for kernels outside `std`, which cannot name a
++/// target feature. Each one is safe to call anywhere: it tests the CPU first and traps without AVX-512.
++///
++/// `C += alpha * A * B` for one 12-row tile. `a` holds `kc` columns of 12 entries and `b` holds
++/// `kc` rows of the tile's width, both contiguous; row `r` of `C` starts at `r * ldc`. Every entry
++/// is one fused chain over `kc` and one fused `alpha` step, so a narrower tile that does the same
++/// gets the same bits.
++namespace std
++
++priv fn require_avx512(ok: bool) requires ok {}
++
++// `std.simd` has no `f32x16` companion yet; only [[wide_tile_f32]] uses these.
++priv fn splat_f32x16(x: f32) -> simd<f32, 16> = @intrinsic("simd_splat")
++priv fn load_f32x16(xs: [f32], at: u64) -> simd<f32, 16> = @intrinsic("simd_load_slice")
++priv fn store_f32x16(v: simd<f32, 16>, mut dst: [f32], at: u64) = @intrinsic("simd_store_slice")
++priv fn fma_f32x16(a: simd<f32, 16>, b: simd<f32, 16>, c: simd<f32, 16>) -> simd<f32, 16> = @intrinsic("simd_fma")
++
++/// 27 of the 32 vector registers: 24 sums, two vectors of `B` and one broadcast.
++@target_feature(x86: "avx512_v4")
++priv fn wide_tile_f32(kc: u64, alpha: f32, a: [f32], b: [f32], mut c: [f32], ldc: u64)
++    requires a.len() == kc * 12 && b.len() == kc * 32 && ldc >= 32 && c.len() >= 11 * ldc + 32
++{
++    let x0 = splat_f32x16(0.0)
++    let y0 = splat_f32x16(0.0)
++    let x1 = splat_f32x16(0.0)
++    let y1 = splat_f32x16(0.0)
++    let x2 = splat_f32x16(0.0)
++    let y2 = splat_f32x16(0.0)
++    let x3 = splat_f32x16(0.0)
++    let y3 = splat_f32x16(0.0)
++    let x4 = splat_f32x16(0.0)
++    let y4 = splat_f32x16(0.0)
++    let x5 = splat_f32x16(0.0)
++    let y5 = splat_f32x16(0.0)
++    let x6 = splat_f32x16(0.0)
++    let y6 = splat_f32x16(0.0)
++    let x7 = splat_f32x16(0.0)
++    let y7 = splat_f32x16(0.0)
++    let x8 = splat_f32x16(0.0)
++    let y8 = splat_f32x16(0.0)
++    let x9 = splat_f32x16(0.0)
++    let y9 = splat_f32x16(0.0)
++    let x10 = splat_f32x16(0.0)
++    let y10 = splat_f32x16(0.0)
++    let x11 = splat_f32x16(0.0)
++    let y11 = splat_f32x16(0.0)
++    for p in 0..kc {
++        let u = load_f32x16(b, p * 32)
++        let v = load_f32x16(b, p * 32 + 16)
++        let a0 = splat_f32x16(a[p * 12 + 0])
++        x0 = fma_f32x16(a0, u, x0)
++        y0 = fma_f32x16(a0, v, y0)
++        let a1 = splat_f32x16(a[p * 12 + 1])
++        x1 = fma_f32x16(a1, u, x1)
++        y1 = fma_f32x16(a1, v, y1)
++        let a2 = splat_f32x16(a[p * 12 + 2])
++        x2 = fma_f32x16(a2, u, x2)
++        y2 = fma_f32x16(a2, v, y2)
++        let a3 = splat_f32x16(a[p * 12 + 3])
++        x3 = fma_f32x16(a3, u, x3)
++        y3 = fma_f32x16(a3, v, y3)
++        let a4 = splat_f32x16(a[p * 12 + 4])
++        x4 = fma_f32x16(a4, u, x4)
++        y4 = fma_f32x16(a4, v, y4)
++        let a5 = splat_f32x16(a[p * 12 + 5])
++        x5 = fma_f32x16(a5, u, x5)
++        y5 = fma_f32x16(a5, v, y5)
++        let a6 = splat_f32x16(a[p * 12 + 6])
++        x6 = fma_f32x16(a6, u, x6)
++        y6 = fma_f32x16(a6, v, y6)
++        let a7 = splat_f32x16(a[p * 12 + 7])
++        x7 = fma_f32x16(a7, u, x7)
++        y7 = fma_f32x16(a7, v, y7)
++        let a8 = splat_f32x16(a[p * 12 + 8])
++        x8 = fma_f32x16(a8, u, x8)
++        y8 = fma_f32x16(a8, v, y8)
++        let a9 = splat_f32x16(a[p * 12 + 9])
++        x9 = fma_f32x16(a9, u, x9)
++        y9 = fma_f32x16(a9, v, y9)
++        let a10 = splat_f32x16(a[p * 12 + 10])
++        x10 = fma_f32x16(a10, u, x10)
++        y10 = fma_f32x16(a10, v, y10)
++        let a11 = splat_f32x16(a[p * 12 + 11])
++        x11 = fma_f32x16(a11, u, x11)
++        y11 = fma_f32x16(a11, v, y11)
++    }
++    let s = splat_f32x16(alpha)
++    let r0 = 0
++    store_f32x16(fma_f32x16(s, x0, load_f32x16(c, r0)), mut c, r0)
++    store_f32x16(fma_f32x16(s, y0, load_f32x16(c, r0 + 16)), mut c, r0 + 16)
++    let r1 = ldc
++    store_f32x16(fma_f32x16(s, x1, load_f32x16(c, r1)), mut c, r1)
++    store_f32x16(fma_f32x16(s, y1, load_f32x16(c, r1 + 16)), mut c, r1 + 16)
++    let r2 = 2 * ldc
++    store_f32x16(fma_f32x16(s, x2, load_f32x16(c, r2)), mut c, r2)
++    store_f32x16(fma_f32x16(s, y2, load_f32x16(c, r2 + 16)), mut c, r2 + 16)
++    let r3 = 3 * ldc
++    store_f32x16(fma_f32x16(s, x3, load_f32x16(c, r3)), mut c, r3)
++    store_f32x16(fma_f32x16(s, y3, load_f32x16(c, r3 + 16)), mut c, r3 + 16)
++    let r4 = 4 * ldc
++    store_f32x16(fma_f32x16(s, x4, load_f32x16(c, r4)), mut c, r4)
++    store_f32x16(fma_f32x16(s, y4, load_f32x16(c, r4 + 16)), mut c, r4 + 16)
++    let r5 = 5 * ldc
++    store_f32x16(fma_f32x16(s, x5, load_f32x16(c, r5)), mut c, r5)
++    store_f32x16(fma_f32x16(s, y5, load_f32x16(c, r5 + 16)), mut c, r5 + 16)
++    let r6 = 6 * ldc
++    store_f32x16(fma_f32x16(s, x6, load_f32x16(c, r6)), mut c, r6)
++    store_f32x16(fma_f32x16(s, y6, load_f32x16(c, r6 + 16)), mut c, r6 + 16)
++    let r7 = 7 * ldc
++    store_f32x16(fma_f32x16(s, x7, load_f32x16(c, r7)), mut c, r7)
++    store_f32x16(fma_f32x16(s, y7, load_f32x16(c, r7 + 16)), mut c, r7 + 16)
++    let r8 = 8 * ldc
++    store_f32x16(fma_f32x16(s, x8, load_f32x16(c, r8)), mut c, r8)
++    store_f32x16(fma_f32x16(s, y8, load_f32x16(c, r8 + 16)), mut c, r8 + 16)
++    let r9 = 9 * ldc
++    store_f32x16(fma_f32x16(s, x9, load_f32x16(c, r9)), mut c, r9)
++    store_f32x16(fma_f32x16(s, y9, load_f32x16(c, r9 + 16)), mut c, r9 + 16)
++    let r10 = 10 * ldc
++    store_f32x16(fma_f32x16(s, x10, load_f32x16(c, r10)), mut c, r10)
++    store_f32x16(fma_f32x16(s, y10, load_f32x16(c, r10 + 16)), mut c, r10 + 16)
++    let r11 = 11 * ldc
++    store_f32x16(fma_f32x16(s, x11, load_f32x16(c, r11)), mut c, r11)
++    store_f32x16(fma_f32x16(s, y11, load_f32x16(c, r11 + 16)), mut c, r11 + 16)
++}
++
++/// The 12 x 32 tile for `f32`. Traps unless `std.cpu.has_avx512_v4()` holds.
++pub fn std.simd.gemm_tile_f32x32(kc: u64, alpha: f32, a: [f32], b: [f32], mut c: [f32], ldc: u64)
++    requires a.len() == kc * 12 && b.len() == kc * 32 && ldc >= 32 && c.len() >= 11 * ldc + 32
++{
++    require_avx512(std.cpu.has_avx512_v4())
++    wide_tile_f32(kc, alpha, a, b, mut c, ldc)
++}
++
++// `std.simd` has no `f64x8` companion yet; only [[wide_tile_f64]] uses these.
++priv fn splat_f64x8(x: f64) -> simd<f64, 8> = @intrinsic("simd_splat")
++priv fn load_f64x8(xs: [f64], at: u64) -> simd<f64, 8> = @intrinsic("simd_load_slice")
++priv fn store_f64x8(v: simd<f64, 8>, mut dst: [f64], at: u64) = @intrinsic("simd_store_slice")
++priv fn fma_f64x8(a: simd<f64, 8>, b: simd<f64, 8>, c: simd<f64, 8>) -> simd<f64, 8> = @intrinsic("simd_fma")
++
++/// 27 of the 32 vector registers: 24 sums, two vectors of `B` and one broadcast.
++@target_feature(x86: "avx512_v4")
++priv fn wide_tile_f64(kc: u64, alpha: f64, a: [f64], b: [f64], mut c: [f64], ldc: u64)
++    requires a.len() == kc * 12 && b.len() == kc * 16 && ldc >= 16 && c.len() >= 11 * ldc + 16
++{
++    let x0 = splat_f64x8(0.0)
++    let y0 = splat_f64x8(0.0)
++    let x1 = splat_f64x8(0.0)
++    let y1 = splat_f64x8(0.0)
++    let x2 = splat_f64x8(0.0)
++    let y2 = splat_f64x8(0.0)
++    let x3 = splat_f64x8(0.0)
++    let y3 = splat_f64x8(0.0)
++    let x4 = splat_f64x8(0.0)
++    let y4 = splat_f64x8(0.0)
++    let x5 = splat_f64x8(0.0)
++    let y5 = splat_f64x8(0.0)
++    let x6 = splat_f64x8(0.0)
++    let y6 = splat_f64x8(0.0)
++    let x7 = splat_f64x8(0.0)
++    let y7 = splat_f64x8(0.0)
++    let x8 = splat_f64x8(0.0)
++    let y8 = splat_f64x8(0.0)
++    let x9 = splat_f64x8(0.0)
++    let y9 = splat_f64x8(0.0)
++    let x10 = splat_f64x8(0.0)
++    let y10 = splat_f64x8(0.0)
++    let x11 = splat_f64x8(0.0)
++    let y11 = splat_f64x8(0.0)
++    for p in 0..kc {
++        let u = load_f64x8(b, p * 16)
++        let v = load_f64x8(b, p * 16 + 8)
++        let a0 = splat_f64x8(a[p * 12 + 0])
++        x0 = fma_f64x8(a0, u, x0)
++        y0 = fma_f64x8(a0, v, y0)
++        let a1 = splat_f64x8(a[p * 12 + 1])
++        x1 = fma_f64x8(a1, u, x1)
++        y1 = fma_f64x8(a1, v, y1)
++        let a2 = splat_f64x8(a[p * 12 + 2])
++        x2 = fma_f64x8(a2, u, x2)
++        y2 = fma_f64x8(a2, v, y2)
++        let a3 = splat_f64x8(a[p * 12 + 3])
++        x3 = fma_f64x8(a3, u, x3)
++        y3 = fma_f64x8(a3, v, y3)
++        let a4 = splat_f64x8(a[p * 12 + 4])
++        x4 = fma_f64x8(a4, u, x4)
++        y4 = fma_f64x8(a4, v, y4)
++        let a5 = splat_f64x8(a[p * 12 + 5])
++        x5 = fma_f64x8(a5, u, x5)
++        y5 = fma_f64x8(a5, v, y5)
++        let a6 = splat_f64x8(a[p * 12 + 6])
++        x6 = fma_f64x8(a6, u, x6)
++        y6 = fma_f64x8(a6, v, y6)
++        let a7 = splat_f64x8(a[p * 12 + 7])
++        x7 = fma_f64x8(a7, u, x7)
++        y7 = fma_f64x8(a7, v, y7)
++        let a8 = splat_f64x8(a[p * 12 + 8])
++        x8 = fma_f64x8(a8, u, x8)
++        y8 = fma_f64x8(a8, v, y8)
++        let a9 = splat_f64x8(a[p * 12 + 9])
++        x9 = fma_f64x8(a9, u, x9)
++        y9 = fma_f64x8(a9, v, y9)
++        let a10 = splat_f64x8(a[p * 12 + 10])
++        x10 = fma_f64x8(a10, u, x10)
++        y10 = fma_f64x8(a10, v, y10)
++        let a11 = splat_f64x8(a[p * 12 + 11])
++        x11 = fma_f64x8(a11, u, x11)
++        y11 = fma_f64x8(a11, v, y11)
++    }
++    let s = splat_f64x8(alpha)
++    let r0 = 0
++    store_f64x8(fma_f64x8(s, x0, load_f64x8(c, r0)), mut c, r0)
++    store_f64x8(fma_f64x8(s, y0, load_f64x8(c, r0 + 8)), mut c, r0 + 8)
++    let r1 = ldc
++    store_f64x8(fma_f64x8(s, x1, load_f64x8(c, r1)), mut c, r1)
++    store_f64x8(fma_f64x8(s, y1, load_f64x8(c, r1 + 8)), mut c, r1 + 8)
++    let r2 = 2 * ldc
++    store_f64x8(fma_f64x8(s, x2, load_f64x8(c, r2)), mut c, r2)
++    store_f64x8(fma_f64x8(s, y2, load_f64x8(c, r2 + 8)), mut c, r2 + 8)
++    let r3 = 3 * ldc
++    store_f64x8(fma_f64x8(s, x3, load_f64x8(c, r3)), mut c, r3)
++    store_f64x8(fma_f64x8(s, y3, load_f64x8(c, r3 + 8)), mut c, r3 + 8)
++    let r4 = 4 * ldc
++    store_f64x8(fma_f64x8(s, x4, load_f64x8(c, r4)), mut c, r4)
++    store_f64x8(fma_f64x8(s, y4, load_f64x8(c, r4 + 8)), mut c, r4 + 8)
++    let r5 = 5 * ldc
++    store_f64x8(fma_f64x8(s, x5, load_f64x8(c, r5)), mut c, r5)
++    store_f64x8(fma_f64x8(s, y5, load_f64x8(c, r5 + 8)), mut c, r5 + 8)
++    let r6 = 6 * ldc
++    store_f64x8(fma_f64x8(s, x6, load_f64x8(c, r6)), mut c, r6)
++    store_f64x8(fma_f64x8(s, y6, load_f64x8(c, r6 + 8)), mut c, r6 + 8)
++    let r7 = 7 * ldc
++    store_f64x8(fma_f64x8(s, x7, load_f64x8(c, r7)), mut c, r7)
++    store_f64x8(fma_f64x8(s, y7, load_f64x8(c, r7 + 8)), mut c, r7 + 8)
++    let r8 = 8 * ldc
++    store_f64x8(fma_f64x8(s, x8, load_f64x8(c, r8)), mut c, r8)
++    store_f64x8(fma_f64x8(s, y8, load_f64x8(c, r8 + 8)), mut c, r8 + 8)
++    let r9 = 9 * ldc
++    store_f64x8(fma_f64x8(s, x9, load_f64x8(c, r9)), mut c, r9)
++    store_f64x8(fma_f64x8(s, y9, load_f64x8(c, r9 + 8)), mut c, r9 + 8)
++    let r10 = 10 * ldc
++    store_f64x8(fma_f64x8(s, x10, load_f64x8(c, r10)), mut c, r10)
++    store_f64x8(fma_f64x8(s, y10, load_f64x8(c, r10 + 8)), mut c, r10 + 8)
++    let r11 = 11 * ldc
++    store_f64x8(fma_f64x8(s, x11, load_f64x8(c, r11)), mut c, r11)
++    store_f64x8(fma_f64x8(s, y11, load_f64x8(c, r11 + 8)), mut c, r11 + 8)
++}
++
++/// The 12 x 16 tile for `f64`. Traps unless `std.cpu.has_avx512_v4()` holds.
++pub fn std.simd.gemm_tile_f64x16(kc: u64, alpha: f64, a: [f64], b: [f64], mut c: [f64], ldc: u64)
++    requires a.len() == kc * 12 && b.len() == kc * 16 && ldc >= 16 && c.len() >= 11 * ldc + 16
++{
++    require_avx512(std.cpu.has_avx512_v4())
++    wide_tile_f64(kc, alpha, a, b, mut c, ldc)
++}
+diff --git a/std/sync/latch.blood b/std/sync/latch.blood
+index e558b3392..7a80357e9 100644
+--- a/std/sync/latch.blood
++++ b/std/sync/latch.blood
+@@ -148,12 +148,36 @@ priv fn latch_wait_slow(l: Latch) {
+ }
+ 
+ /// Blocks until the latch count reaches `0`. Returns immediately if already `0`. Traps if poisoned.
++/// Cancelling the caller's scope does not end the wait; see [[Latch.wait_cancel]].
+ @inline
+ pub fn Latch.wait(l: Latch) {
+     if l.try_wait() { return }
+     latch_wait_slow(l)
+ }
+ 
++/// Blocks until the latch count reaches `0` and returns `true`, or returns `false` as soon as the
++/// calling thread's task scope (or an enclosing one) is cancelled, leaving the latch unchanged.
++/// Traps if the latch is or becomes poisoned.
++///
++/// A released latch wins over a cancelled scope. Outside a scope, or natively inside a `defer`
++/// (which masks cancellation), only the release ends the wait; use it inside
++/// [[std.tasks.with_timeout]] for a deadline. On WASM, which cannot block, an unreleased latch
++/// answers `false` at once.
++pub fn Latch.wait_cancel(l: Latch) -> bool {
++    if l.try_wait() { return true }
++    if std.os.target_os() == 3u8 { return false }
++    let slice: Option<u64> = if std.rt.fibers_active() { .None } else { .Some(SEM_WRAP_SLICE_NS) };
++    loop {
++        // A cancel adds one to the word it parks on, so this parks on `done.wake`, never on the
++        // flag bits in `done.state`. `count_down_by`'s unwind node bumps `done.wake` as well.
++        let seq: u32 = wait_flag_wake_seq(l.done);
++        let st: u32 = l.done.state.load(Ordering.SeqCst);
++        latch_check_unpoisoned(l);
++        if (st & WAIT_FLAG_SET) != 0u32 { break true }
++        if !std.rt.park_cancel(atomic_addr_of(l.done.wake), seq, slice) { break l.try_wait() }
++    }
++}
++
+ /// Blocks up to `timeout` until the latch count reaches `0`, returning `true` if released or
+ /// `false` on timeout. Returns `true` immediately when already `0`, even for a zero or negative
+ /// `timeout`. Traps if the latch is or becomes poisoned.
+diff --git a/std/sync/latch_tests.blood b/std/sync/latch_tests.blood
+index c4d45c04f..a2404967c 100644
+--- a/std/sync/latch_tests.blood
++++ b/std/sync/latch_tests.blood
+@@ -354,3 +354,37 @@ test "repro: scope cancellation wakes a forked Latch.wait" {
+     }
+     assert l.count() == 1u64;
+ }
++
++test "Latch.wait_cancel ends at a cancel, a timeout and a release, and at once in a cancelled scope" {
++    if !std.rt.fibers_active() && std.rt.pool_width() < 2u64 { return }
++    provide { std.tasks.Tasks = std.tasks.PoolTasks } {
++        let p = Latch.new(1u64);
++        let timed_out: bool = try {
++            with_timeout(std.time.millis(50)) { let _ = p.wait_cancel(); }
++            false
++        } catch { std.tasks.Timeout {} => true };
++        assert timed_out && p.count() == 1u64;
++        // Several waiters: one cancel wakes them all.
++        for _round in 0u64..20u64 {
++            let got = Atomic.new<u64>(0u64);
++            scope {
++                let tok = std.tasks.scope_token();
++                let a = fork { if p.wait_cancel() { let _ = got.fetch_add(1u64, Ordering.AcqRel); } };
++                let b = fork { if p.wait_cancel() { let _ = got.fetch_add(1u64, Ordering.AcqRel); } };
++                latch_t_sleep_ms(2u64);
++                tok.cancel();
++                let _ = std.tasks.Task.join(move a);
++                let _ = std.tasks.Task.join(move b);
++                assert !(p.wait_cancel());
++            }
++            assert got.load(Ordering.Acquire) == 0u64 && p.count() == 1u64;
++        }
++        let ok: bool = scope {
++            let a = fork { p.wait_cancel() };
++            latch_t_sleep_ms(5u64);
++            p.count_down();
++            std.tasks.Task.join(move a) is .Ok(true)
++        };
++        assert ok;
++    }
++}
+diff --git a/std/sync/semaphore.blood b/std/sync/semaphore.blood
+index f498407c4..bac4bdf7b 100644
+--- a/std/sync/semaphore.blood
++++ b/std/sync/semaphore.blood
+@@ -266,13 +266,39 @@ priv fn sem_wait_timed_native(s: Semaphore, n: u64, timeout_ns: u64, start: u64)
+ /// Under native `Tasks.Deterministic`, `fork` runs inline; use `PoolTasks` or `Tasks.Deterministic`
+ /// on the BIR VM for cooperating callers. Raw acquisitions are not
+ /// guarded across caller traps; use [[Semaphore.with_permit]] inside trap-recoverable `@export`
+-/// boundaries.
++/// boundaries. Cancelling the caller's scope does not end the wait; see [[Semaphore.acquire_cancel]].
+ @inline
+ pub fn Semaphore.acquire(s: Semaphore, n: u64) {
+     if s.try_acquire(n) { return }
+     let _ = sem_acquire_slow(s, n, 0u64, 0u64);
+ }
+ 
++/// Blocks until `n` permits are available, acquires them and returns `true`, or returns `false`
++/// without acquiring any as soon as the calling thread's task scope (or an enclosing one) is
++/// cancelled. Traps if the semaphore is or becomes poisoned.
++///
++/// Available permits win over a cancelled scope. Outside a scope, or natively inside a `defer`
++/// (which masks cancellation), only a release ends the wait; use it inside
++/// [[std.tasks.with_timeout]] for a deadline. Call [[Semaphore.release]] only after `true`. On WASM,
++/// which cannot block, unavailable permits answer `false` at once.
++pub fn Semaphore.acquire_cancel(s: Semaphore, n: u64) -> bool {
++    if s.try_acquire(n) { return true }
++    if std.os.target_os() == 3u8 { return false }
++    let seq_addr: u64 = atomic_addr_of(s.seq);
++    // Bounded natively for the same `2^32` wrap that [[sem_park_once]] guards against.
++    let slice: Option<u64> = if std.rt.fibers_active() { .None } else { .Some(SEM_WRAP_SLICE_NS) };
++    let _ = s.waiters.fetch_add(1u64, Ordering.SeqCst);
++    defer {
++        let _ = s.waiters.fetch_sub(1u64, Ordering.SeqCst);
++    }
++    loop {
++        let seq: u32 = s.seq.load(Ordering.Acquire);
++        fence(Ordering.SeqCst);
++        if s.try_acquire(n) { break true }
++        if !std.rt.park_cancel(seq_addr, seq, slice) { break false }
++    }
++}
++
+ /// Blocks up to `timeout` until `n` permits are available and acquires them, returning `true` on
+ /// acquisition or `false` on timeout. If `n` permits are already available (or `n == 0`),
+ /// returns `true` immediately even for a zero or negative `timeout`. A zero or negative `timeout`
+diff --git a/std/sync/semaphore_tests.blood b/std/sync/semaphore_tests.blood
+index 2c0641f56..6d59ec929 100644
+--- a/std/sync/semaphore_tests.blood
++++ b/std/sync/semaphore_tests.blood
+@@ -865,3 +865,57 @@ test "Semaphore timed-wait budget terminates on stalled, zero, and backward cloc
+     let (mx2, mxs2, _) = sem_wait_next_step(mx1, 0, std.u64.MAX)
+     assert mxs2 == 0 && wait_budget_rem(mx2) == 0
+ }
++
++test "Semaphore.acquire_cancel ends at a cancel, a timeout and a release, and at once in a cancelled scope" {
++    if !std.rt.fibers_active() && std.rt.pool_width() < 2u64 { return }
++    provide { std.tasks.Tasks = std.tasks.PoolTasks } {
++        let p = Semaphore.new(1u64);
++        let timed_out: bool = try {
++            with_timeout(std.time.millis(50)) { let _ = p.acquire_cancel(2u64); }
++            false
++        } catch { std.tasks.Timeout {} => true };
++        assert timed_out && p.available_permits() == 1u64;
++        // Several waiters: one cancel wakes them all.
++        for _round in 0u64..20u64 {
++            let got = Atomic.new<u64>(0u64);
++            scope {
++                let tok = std.tasks.scope_token();
++                let a = fork { if p.acquire_cancel(2u64) { let _ = got.fetch_add(1u64, Ordering.AcqRel); } };
++                let b = fork { if p.acquire_cancel(2u64) { let _ = got.fetch_add(1u64, Ordering.AcqRel); } };
++                sem_t_sleep_ms(2u64);
++                tok.cancel();
++                let _ = std.tasks.Task.join(move a);
++                let _ = std.tasks.Task.join(move b);
++                assert !(p.acquire_cancel(2u64));
++            }
++            assert got.load(Ordering.Acquire) == 0u64 && p.available_permits() == 1u64;
++        }
++        let ok: bool = scope {
++            let a = fork { p.acquire_cancel(2u64) };
++            sem_t_sleep_ms(5u64);
++            p.release(1u64);
++            std.tasks.Task.join(move a) is .Ok(true)
++        };
++        assert ok;
++    }
++}
++
++test "Semaphore.acquire_cancel: a cancelled weighted waiter takes nothing and strands no sibling" {
++    if !std.rt.fibers_active() && std.rt.pool_width() < 3u64 { return }
++    let s = Semaphore.new(0u64);
++    provide { std.tasks.Tasks = std.tasks.PoolTasks } {
++        scope {
++            let small = fork { s.acquire(1u64); };
++            scope {
++                let tok = std.tasks.scope_token();
++                let big = fork { s.acquire_cancel(5u64) };
++                sem_t_sleep_ms(5u64);
++                tok.cancel();
++                assert std.tasks.Task.join(move big) is .Ok(false);
++            }
++            s.release(1u64);
++            let _ = std.tasks.Task.join(move small);
++        }
++    }
++    assert s.available_permits() == 0u64;
++}

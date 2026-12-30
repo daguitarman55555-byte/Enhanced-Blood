@@ -1,0 +1,23 @@
+# Runs the documented entry point on Linux. The compiler archive is pinned by hash.
+name: test
+on: [push, pull_request, workflow_dispatch]
+permissions:
+  contents: read
+jobs:
+  linux:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v4
+        with: { submodules: true, persist-credentials: false }
+      - name: Install Clang and the pinned compiler
+        env:
+          BLOOD_URL: https://github.com/anomalyco/blood/releases/download/v0.0.26/blood-0.0.26-linux-x86_64.tar.gz
+          SHA256: 48d8559540831112ae35d5699db990eec5176566eee8e3ac29505fd34e62c1e6
+        run: |
+          sudo apt-get update && sudo apt-get install -y clang lld
+          curl -fsSL -o blood.tar.gz "$BLOOD_URL"
+          echo "$SHA256  blood.tar.gz" | sha256sum -c
+          mkdir -p "$RUNNER_TEMP/blood" && tar -xzf blood.tar.gz -C "$RUNNER_TEMP/blood" --strip-components=1
+          rm blood.tar.gz; echo "$RUNNER_TEMP/blood" >> "$GITHUB_PATH"
+      - run: bash scripts/test-enhanced-toolchain.sh

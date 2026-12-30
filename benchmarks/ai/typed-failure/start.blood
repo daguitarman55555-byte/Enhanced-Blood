@@ -1,0 +1,10 @@
+namespace task
+
+pub struct BadPercent {}
+
+pub fn parse_percent(s: str) -> u64 {
+    let b: [u8] = s
+    let n: u64 = 0
+    for c in b { n = n * 10 + (c - '0').to_u64() }
+    n
+}

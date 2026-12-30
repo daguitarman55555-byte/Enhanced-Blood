@@ -1,0 +1,312 @@
+namespace exact
+
+/// Certified real enclosure `[lo, hi] / 2^bits`. Every operation rounds outward, so the exact value
+/// of the expression always lies inside. An enclosure is never reported as an exact value.
+pub struct Enclosure {
+    pub lo: std.bigint.BigInt,
+    pub hi: std.bigint.BigInt,
+}
+
+priv const ENCLOSE_BITS: u64 = 16_384
+priv const ENCLOSE_MAGNITUDE: u64 = 131_072
+
+priv fn floor_shr(x: std.bigint.BigInt, k: u64) -> std.bigint.BigInt {
+    if x.is_neg() { ceil_shr(x.neg(), k).neg() } else { x.shr(k) }
+}
+
+priv fn ceil_shr(x: std.bigint.BigInt, k: u64) -> std.bigint.BigInt {
+    if x.is_neg() { return floor_shr(x.neg(), k).neg() }
+    x.add(std.bigint.BigInt.one().shl(k)).sub(std.bigint.BigInt.one()).shr(k)
+}
+
+priv fn floor_div(a: std.bigint.BigInt, b: std.bigint.BigInt) -> std.bigint.BigInt fails { std.DivByZero } {
+    let (q, r) = a.div_rem(b)?
+    if !r.is_zero() && r.is_neg() != b.is_neg() { q.sub(std.bigint.BigInt.one()) } else { q }
+}
+
+priv fn ceil_div(a: std.bigint.BigInt, b: std.bigint.BigInt) -> std.bigint.BigInt fails { std.DivByZero } {
+    floor_div(a.neg(), b)?.neg()
+}
+
+priv fn enc_check(move e: Enclosure) -> Enclosure fails { EvalError } {
+    if e.lo.bit_len() > ENCLOSE_MAGNITUDE || e.hi.bit_len() > ENCLOSE_MAGNITUDE { fail EvalError.Limit {} }
+    e
+}
+
+priv fn enc_rational(x: rational.Rational, bits: u64) -> Enclosure fails { std.DivByZero } {
+    let n = x.num().shl(bits)
+    let d = x.den()
+    Enclosure { lo: floor_div(n, d)?, hi: ceil_div(n, d)? }
+}
+
+priv fn enc_int(n: i64, bits: u64) -> Enclosure {
+    let v = std.bigint.BigInt.from_i64(n).shl(bits)
+    Enclosure { lo: v.clone(), hi: move v }
+}
+
+priv fn enc_add(a: Enclosure, b: Enclosure) -> Enclosure { Enclosure { lo: a.lo.add(b.lo), hi: a.hi.add(b.hi) } }
+
+priv fn enc_neg(a: Enclosure) -> Enclosure { Enclosure { lo: a.hi.neg(), hi: a.lo.neg() } }
+
+priv fn enc_mul(a: Enclosure, b: Enclosure, bits: u64) -> Enclosure fails { EvalError } {
+    let lo = a.lo.mul(b.lo)
+    let hi = lo.clone()
+    for p in [a.lo.mul(b.hi), a.hi.mul(b.lo), a.hi.mul(b.hi)] {
+        if p < lo { lo = p.clone() }
+        if p > hi { hi = p.clone() }
+    }
+    enc_check(move Enclosure { lo: floor_shr(lo, bits), hi: ceil_shr(hi, bits) })?
+}
+
+priv fn enc_div_int(a: Enclosure, n: i64) -> Enclosure fails { std.DivByZero } {
+    let d = std.bigint.BigInt.from_i64(n)
+    Enclosure { lo: floor_div(a.lo, d)?, hi: ceil_div(a.hi, d)? }
+}
+
+/// Positive for a proved positive value, negative for proved negative, 0 when zero is not excluded.
+priv fn enc_sign(a: Enclosure) -> i64 { if a.lo.is_pos() { 1i64 } else if a.hi.is_neg() { -1i64 } else { 0i64 } }
+
+priv fn enc_recip(a: Enclosure, bits: u64) -> Enclosure fails { EvalError, std.DivByZero } {
+    if enc_sign(a) == 0i64 { fail EvalError.Undecided {} }
+    let one = std.bigint.BigInt.one().shl(2u64 * bits)
+    enc_check(move Enclosure { lo: floor_div(one, a.hi)?, hi: ceil_div(one, a.lo)? })?
+}
+
+priv fn enc_power(a: Enclosure, n: i64, bits: u64) -> Enclosure fails { EvalError, std.DivByZero } {
+    if n < 0i64 { return enc_recip(enc_power(a, -n, bits)?, bits)? }
+    let base = Enclosure { lo: a.lo.clone(), hi: a.hi.clone() }
+    if n % 2i64 == 0i64 {
+        // An even power only depends on the absolute value.
+        let l = a.lo.abs()
+        let h = a.hi.abs()
+        let top = if l > h { l.clone() } else { h.clone() }
+        let low = if enc_sign(a) == 0i64 { std.bigint.BigInt.zero() } else if l < h { move l } else { move h }
+        base = Enclosure { lo: move low, hi: move top }
+    }
+    let acc = enc_int(1, bits)
+    let e = n
+    while e > 0i64 {
+        if e % 2i64 == 1i64 { acc = enc_mul(acc, base, bits)? }
+        e = e / 2i64
+        if e > 0i64 { base = enc_mul(base, base, bits)? }
+    }
+    acc
+}
+
+priv fn floor_sqrt(n: std.bigint.BigInt) -> std.bigint.BigInt fails { std.DivByZero } {
+    if n.is_zero() { return std.bigint.BigInt.zero() }
+    let g = std.bigint.BigInt.one().shl((n.bit_len() + 1u64) / 2u64)
+    while true {
+        let next = g.add(n.div(g)?).shr(1u64)
+        if next >= g { return g }
+        g = move next
+    }
+    g
+}
+
+priv fn enc_sqrt(a: Enclosure, bits: u64) -> Enclosure fails { EvalError, std.DivByZero } {
+    if a.hi.is_neg() { fail EvalError.Domain {} }
+    if a.lo.is_neg() { fail EvalError.Undecided {} }
+    let hi = floor_sqrt(a.hi.shl(bits))?
+    Enclosure { lo: floor_sqrt(a.lo.shl(bits))?, hi: hi.add(std.bigint.BigInt.one()) }
+}
+
+/// `2 * atanh(z) = 2 * sum z^(2j+1)/(2j+1)` for `|z| <= 1/3`; the tail is below `2 |z|^(2n+1)`.
+priv fn enc_two_atanh(z: Enclosure, bits: u64) -> Enclosure fails { EvalError, std.DivByZero } {
+    let z2 = enc_mul(z, z, bits)?
+    let power = Enclosure { lo: z.lo.clone(), hi: z.hi.clone() }
+    let sum = enc_int(0, bits)
+    let k = 1i64
+    while power.lo.bit_len() > 2u64 || power.hi.bit_len() > 2u64 {
+        sum = enc_add(sum, enc_div_int(power, k)?)
+        power = enc_mul(power, z2, bits)?
+        k += 2i64
+    }
+    let tail = std.bigint.BigInt.from_i64(16)
+    Enclosure { lo: sum.lo.shl(1u64).sub(tail), hi: sum.hi.shl(1u64).add(tail) }
+}
+
+priv fn enc_ln2(bits: u64) -> Enclosure fails { EvalError, std.DivByZero } {
+    enc_two_atanh(enc_rational(rational.Rational.from_ratio(1, 3)?, bits)?, bits)?
+}
+
+priv fn enc_ln_point(x: std.bigint.BigInt, bits: u64) -> Enclosure fails { EvalError, std.DivByZero } {
+    // x / 2^bits = m * 2^k with 3/4 <= m < 3/2, so |(m - 1)/(m + 1)| <= 1/5.
+    let top = x.bit_len()
+    let k = top.to_i64() - bits.to_i64() - 1i64
+    let unit = std.bigint.BigInt.one().shl(top - 1u64)
+    if x.shl(1u64) >= unit.add(unit.shl(1u64)) { k += 1i64; unit = unit.shl(1u64) }
+    let num = x.sub(unit).shl(bits)
+    let den = x.add(unit)
+    let z = Enclosure { lo: floor_div(num, den)?, hi: ceil_div(num, den)? }
+    let shift = enc_mul(enc_int(k, bits), enc_ln2(bits)?, bits)?
+    enc_add(enc_two_atanh(z, bits)?, shift)
+}
+
+priv fn enc_ln(a: Enclosure, bits: u64) -> Enclosure fails { EvalError, std.DivByZero } {
+    if !a.hi.is_pos() { fail EvalError.Domain {} }
+    if !a.lo.is_pos() { fail EvalError.Undecided {} }
+    Enclosure { lo: enc_ln_point(a.lo, bits)?.lo, hi: enc_ln_point(a.hi, bits)?.hi }
+}
+
+/// Taylor sum of `exp` over `|r| <= 1/2`; the tail after `r^(n-1)` is below `2 |r|^n / n!`.
+priv fn enc_exp_point(x: std.bigint.BigInt, bits: u64) -> Enclosure fails { EvalError, std.DivByZero } {
+    if x.bit_len() > bits + 16u64 { fail EvalError.Limit {} }
+    // Halve the argument until it is below 2^-8, then square the result back.
+    let halvings = if x.bit_len() + 8u64 > bits { x.bit_len() + 8u64 - bits } else { 0u64 }
+    let r = Enclosure { lo: floor_shr(x, halvings), hi: ceil_shr(x, halvings) }
+    let term = enc_int(1, bits)
+    let sum = enc_int(0, bits)
+    let k = 1i64
+    while term.lo.bit_len() > 2u64 || term.hi.bit_len() > 2u64 {
+        sum = enc_add(sum, term)
+        term = enc_div_int(enc_mul(term, r, bits)?, k)?
+        k += 1i64
+    }
+    let tail = std.bigint.BigInt.from_i64(16)
+    let out = Enclosure { lo: sum.lo.sub(tail), hi: sum.hi.add(tail) }
+    for _i in 0u64..halvings { out = enc_mul(out, out, bits)? }
+    if out.lo.is_neg() { out.lo = std.bigint.BigInt.zero() }
+    out
+}
+
+priv fn enc_atan_inverse(n: i64, bits: u64) -> Enclosure fails { std.DivByZero } {
+    // Alternating series for atan(1/n); the tail is below the first omitted term.
+    let power = enc_div_int(enc_int(1, bits), n)?
+    let sum = enc_int(0, bits)
+    let k = 1i64
+    while power.hi.bit_len() > 1u64 {
+        let t = enc_div_int(power, k)?
+        sum = enc_add(sum, if k % 4i64 == 1i64 { t } else { enc_neg(t) })
+        power = enc_div_int(power, n * n)?
+        k += 2i64
+    }
+    let tail = std.bigint.BigInt.from_i64(2)
+    Enclosure { lo: sum.lo.sub(tail), hi: sum.hi.add(tail) }
+}
+
+/// Machin: `pi = 16 atan(1/5) - 4 atan(1/239)`.
+priv fn enc_pi(bits: u64) -> Enclosure fails { std.DivByZero } {
+    let a = enc_atan_inverse(5, bits)?
+    let b = enc_neg(enc_atan_inverse(239, bits)?)
+    Enclosure { lo: a.lo.shl(4u64).add(b.lo.shl(2u64)), hi: a.hi.shl(4u64).add(b.hi.shl(2u64)) }
+}
+
+/// `(sin, cos)` after reduction to `|r| < 1` by a multiple of `pi/2`. Taylor's remainder with
+/// `|f^(n)| <= 1` bounds the tail by `|r|^n / n!`.
+priv fn enc_sin_cos(a: Enclosure, bits: u64) -> (Enclosure, Enclosure) fails { EvalError, std.DivByZero } {
+    let unit = std.bigint.BigInt.one().shl(bits)
+    let all = Enclosure { lo: unit.neg(), hi: unit.clone() }
+    if a.hi.sub(a.lo).bit_len() + 2u64 > bits { return (Enclosure { lo: unit.neg(), hi: unit.clone() }, move all) }
+    let mag = if a.lo.bit_len() > a.hi.bit_len() { a.lo.bit_len() } else { a.hi.bit_len() }
+    if mag > 2u64 * bits { fail EvalError.Undecided {} }
+    let pi = enc_pi(bits)?
+    // q = round(2 a / pi); any integer is valid, a good one only makes r small.
+    let q = floor_div(a.lo.shl(2u64).add(pi.lo), pi.lo.shl(1u64))?
+    let back = Enclosure { lo: floor_shr(q.mul(if q.is_neg() { pi.hi.clone() } else { pi.lo.clone() }), 1u64), hi: ceil_shr(q.mul(if q.is_neg() { pi.lo.clone() } else { pi.hi.clone() }), 1u64) }
+    let r = enc_add(a, enc_neg(back))
+    if r.lo.abs() > unit || r.hi.abs() > unit { fail EvalError.Undecided {} }
+    let sine = enc_int(0, bits)
+    let cosine = enc_int(0, bits)
+    let term = enc_int(1, bits)
+    let k = 0i64
+    while term.lo.bit_len() > 2u64 || term.hi.bit_len() > 2u64 || k < 2i64 {
+        let part = k % 4i64
+        let signed = if part >= 2i64 { enc_neg(term) } else { Enclosure { lo: term.lo.clone(), hi: term.hi.clone() } }
+        if part % 2i64 == 0i64 { cosine = enc_add(cosine, signed) } else { sine = enc_add(sine, signed) }
+        k += 1i64
+        term = enc_div_int(enc_mul(term, r, bits)?, k)?
+    }
+    let tail = std.bigint.BigInt.from_i64(16)
+    let s = enc_clamp(move Enclosure { lo: sine.lo.sub(tail), hi: sine.hi.add(tail) }, unit)
+    let c = enc_clamp(move Enclosure { lo: cosine.lo.sub(tail), hi: cosine.hi.add(tail) }, unit)
+    let turn = q.to_i64_wrapping() & 3i64
+    if turn == 0i64 { (move s, move c) } else if turn == 1i64 { (move c, enc_neg(s)) } else if turn == 2i64 { (enc_neg(s), enc_neg(c)) } else { (enc_neg(c), move s) }
+}
+
+priv fn enc_clamp(move e: Enclosure, unit: std.bigint.BigInt) -> Enclosure {
+    let low = unit.neg()
+    if e.lo < low { e.lo = move low }
+    if e.hi > unit { e.hi = unit.clone() }
+    e
+}
+
+priv fn enc_node(a: SymArena, id: u64, bits: u64, mut memo: Map<u64, Enclosure>) -> Enclosure fails { EvalError, std.DivByZero } {
+    if memo.get_view(id) is .Some(done) { return Enclosure { lo: done.lo.clone(), hi: done.hi.clone() } }
+    let out = match a.nodes[id] {
+        .Var { .. } => { fail EvalError.FreeVariable {} },
+        .Pi {} => enc_pi(bits)?,
+        .Power { base, exp } => enc_power(enc_node(a, base, bits, mut memo)?, exp, bits)?,
+        .Product { factors } => {
+            let acc = enc_int(1, bits)
+            for f in factors { acc = enc_mul(acc, enc_node(a, f, bits, mut memo)?, bits)? }
+            acc
+        },
+        .Linear { constant, coeffs, terms } => {
+            let acc = enc_rational(constant, bits)?
+            for i in 0u64..terms.len() {
+                let k = enc_rational(coeffs[i], bits)?
+                acc = enc_add(acc, enc_mul(k, enc_node(a, terms[i], bits, mut memo)?, bits)?)
+            }
+            acc
+        },
+        .Call { f, arg } => {
+            let x = enc_node(a, arg, bits, mut memo)?
+            match f {
+                .Exp => Enclosure { lo: enc_exp_point(x.lo, bits)?.lo, hi: enc_exp_point(x.hi, bits)?.hi },
+                .Ln => enc_ln(x, bits)?,
+                .Sqrt => enc_sqrt(x, bits)?,
+                .Sin => enc_sin_cos(x, bits)?.0,
+                .Cos => enc_sin_cos(x, bits)?.1,
+            }
+        },
+    }
+    memo.insert(id, Enclosure { lo: out.lo.clone(), hi: out.hi.clone() })
+    out
+}
+
+priv fn enc_try(a: SymArena, id: u64, bits: u64) -> Enclosure fails { EvalError, std.DivByZero } {
+    let memo: Map<u64, Enclosure> = Map.new()
+    for c in a.conditions {
+        let s = enc_sign(enc_node(a, c.value, bits, mut memo)?)
+        if s == 0i64 { fail EvalError.Undecided {} }
+        if s < 0i64 && c.relation != SymRelation.NonZero { fail EvalError.Domain {} }
+    }
+    enc_node(a, id, bits, mut memo)?
+}
+
+/// Rational bounds with `hi - lo <= 10^-digits` that contain the value of the closed expression
+/// `id`, after proving each of its domain conditions strictly. Precision doubles until this holds.
+pub fn SymArena.enclose(a: SymArena, id: u64, digits: u64) -> (std.bigint.BigInt, std.bigint.BigInt) fails { EvalError, std.DivByZero } {
+    if digits > 1000u64 { fail EvalError.Limit {} }
+    let scale = std.bigint.BigInt.from_u64(10).pow((digits + 1u64).to_u32())
+    let bits = digits * 10u64 / 3u64 + 64u64
+    while bits <= ENCLOSE_BITS {
+        let e = enc_try(a, id, bits) catch {
+            EvalError.Undecided {} => enc_int(0, 0),
+            _ => ?,
+        }
+        // Bounds are reported in units of 10^-(digits+1), rounded outward.
+        let lo = floor_shr(e.lo.mul(scale), bits)
+        let hi = ceil_shr(e.hi.mul(scale), bits)
+        let decided = !(e.lo == e.hi && e.lo.is_zero()) || (a.value(id) is .Some(v) && v.is_zero())
+        if decided && hi.sub(lo) <= std.bigint.BigInt.from_u64(10) { return (move lo, move hi) }
+        bits = bits * 2u64
+    }
+    fail EvalError.Limit {}
+}
+
+priv fn decimal_text(units: std.bigint.BigInt, digits: u64) -> str {
+    let s = units.abs().to_str()
+    let out = if units.is_neg() { "-" } else { "" }
+    if s.len() <= digits {
+        out.push("0.")
+        for _i in s.len()..digits { out.push("0") }
+        out.push(s)
+        return out
+    }
+    out.push(s[..(s.len() - digits)])
+    out.push(".")
+    out.push(s[(s.len() - digits)..])
+    out
+}

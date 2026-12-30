@@ -75,6 +75,41 @@ priv fn poly_combine(a: [rational.Rational], b: [rational.Rational], subtract: b
     out
 }
 
+/// `gcd(|a|, |b|)` through the rational package's fraction reduction.
+priv fn integer_gcd(a: std.bigint.BigInt, b: std.bigint.BigInt) -> std.bigint.BigInt fails { std.DivByZero } {
+    if a.is_zero() { return b.abs() }
+    if b.is_zero() { return a.abs() }
+    a.div(rational.Rational.from_bigint_ratio(a, b)?.num())?.abs()
+}
+
+/// The positive rational that scales nonzero `p` to a primitive integer polynomial.
+priv fn primitive_scale(p: [rational.Rational]) -> rational.Rational fails { EvalError, std.DivByZero } {
+    let den = std.bigint.BigInt.one()
+    let content = std.bigint.BigInt.zero()
+    for c in p {
+        if c.is_zero() { continue }
+        let d = c.den()
+        den = den.mul(d.div(integer_gcd(den, d)?)?)
+        if den.bit_len() > 65_536u64 { fail EvalError.Limit {} }
+        // Reduced fractions: the gcd of the values is gcd(numerators) / lcm(denominators).
+        content = integer_gcd(content, c.num())?
+    }
+    rational.Rational.from_bigint_ratio(den, content)?
+}
+
+priv fn poly_scale(mut p: Vec<rational.Rational>, scale: rational.Rational) fails { EvalError } {
+    if scale.is_one() { return }
+    for i in 0u64..p.len() { p[i] = bounded(move p[i].mul(scale))? }
+}
+
+/// The primitive integer polynomial that is a positive multiple of `p` (zero stays zero).
+priv fn integer_poly(p: [rational.Rational]) -> Vec<std.bigint.BigInt> fails { EvalError, std.DivByZero } {
+    let out = Vec.with_capacity<std.bigint.BigInt>(p.len())
+    let scale = if poly_zero(p) { rational.Rational.one() } else { primitive_scale(p)? }
+    for c in p { out.push(c.mul(scale).num()) }
+    out
+}
+
 /// Division over Q[x]. Ascending coefficient order; zero is [0].
 pub fn polynomial_divide(a: [rational.Rational], b: [rational.Rational]) -> PolyDivision fails { EvalError, std.DivByZero } {
     let r = poly_copy(a,257u64)?
@@ -132,6 +167,14 @@ pub fn polynomial_gcd(a: [rational.Rational], b: [rational.Rational]) -> PolyGcd
         s1=move s2
         t0=move t1
         t1=move t2
+        // Scaling (r, s, t) together keeps s*A + t*B = r. Primitive remainders bound coefficient
+        // growth linearly in the degree; raw Euclid over Q grows quadratically.
+        if !poly_zero(r1.view_of()) {
+            let scale=primitive_scale(r1.view_of())?
+            poly_scale(mut r1,scale)?
+            poly_scale(mut s1,scale)?
+            poly_scale(mut t1,scale)?
+        }
     }
     if poly_zero(r0.view_of()) {
         let z=Vec.filled<rational.Rational>(1u64,rational.Rational.zero())

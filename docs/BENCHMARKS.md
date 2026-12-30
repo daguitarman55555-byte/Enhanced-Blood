@@ -21,3 +21,74 @@ bash scripts/benchmark-pow.sh
 ```
 
 The script creates and removes an isolated worktree and does not change your checked-out upstream files. Results land in build/benchmarks.
+
+# v0.0.6 kernels
+
+Measured 2026-12-29 on an AMD Ryzen 9 9900X3D (12 cores, AVX-512), Linux x86-64 under WSL 2, Blood 0.0.26
+compiler, release builds. Nothing else of ours was running, but a desktop machine is never fully quiet.
+Raw data is in `benchmarks/results/`. Reproduce with:
+
+```sh
+bash scripts/benchmark-kernels.sh
+```
+
+## Matrix products, GFLOP/s (n x n)
+
+| | n | `blas.Ref` (upstream) | `blas.Fast`, 1 thread | `blas.FastPar`, 12 cores | Speedup, 1 thread / parallel |
+|---|--:|--:|--:|--:|--:|
+| `sgemm` | 16 | 3.44 | 24.2 | - | 7.0x |
+| `sgemm` | 64 | 3.60 | 110.7 | - | 31x |
+| `sgemm` | 256 | 3.37 | 232.1 | 400.6 | 69x / 119x |
+| `sgemm` | 1024 | 0.98 | 278.6 | 1080.3 | 283x / 1098x |
+| `dgemm` | 256 | 2.58 | 125.8 | 195.4 | 49x / 76x |
+| `dgemm` | 1024 | 1.08 | 140.3 | 594.3 | 130x / 551x |
+
+The very large factors at n = 1024 combine three gains: a cache-friendly order (the old loop strides
+through `B`), vector instructions, and threads. `Ref` remains the reference, not a tuned rival.
+
+External comparison: NumPy 2.5.5 with its bundled OpenBLAS on the same CPU, but as a native Windows
+process, so scheduling differs. An earlier run gave OpenBLAS 2169 and 819 on 12 threads, so treat the
+parallel columns as rough. GFLOP/s at n = 1024:
+
+| | OpenBLAS, 1 thread | `blas.Fast` | OpenBLAS, 12 threads | `blas.FastPar` |
+|---|--:|--:|--:|--:|
+| `sgemm` | 305 | 279 (91%) | 1552 | 1080 (70%) |
+| `dgemm` | 121 | 140 (116%) | 700 | 594 (85%) |
+
+`FastPar` packs `B` on one thread and starts workers once per block; that is the known gap.
+`Fast` below 1,000 multiplications uses the loops of `Ref`, so n = 8 is unchanged.
+
+## Large integers, patched against pinned upstream
+
+Median of five alternating runs pinned to one core; both builds must report equal checksums.
+
+| 64-bit limbs | multiply | square | divide | to decimal | parse |
+|--:|--:|--:|--:|--:|--:|
+| 8 | 0.96x | 0.94x | 0.93x | 0.94x | 0.99x |
+| 60 | 1.16x | 0.97x | 1.04x | 1.56x | 1.00x |
+| 400 | 1.12x | 0.98x | 1.44x | 3.95x | 0.99x |
+| 1,600 | 1.52x | 1.45x | 2.22x | 6.21x | 1.37x |
+| 6,400 | 1.49x | 1.44x | 4.25x | 9.02x | 2.24x |
+
+Eight-limb operands are 1-7% slower (about 5-10 ns). An earlier run on the same machine measured up to
+4.1x for multiplying and squaring 50,000 limbs.
+
+The v0.0.2 power benchmark reproduces here: 9.7x, 55.5x and 420x for powers of two; dense controls
+0.94x, 1.00x and 1.00x.
+
+## Exact solver
+
+| Real roots of | v0.0.5 | v0.0.6 |
+|---|--:|--:|
+| Wilkinson, degree 40 | 332 ms | 30 ms |
+| Wilkinson, degree 64 | `RESOURCE_LIMIT` | 108 ms |
+| Chebyshev, degree 64 | 585 ms | 15 ms |
+| random, degree 64 | `RESOURCE_LIMIT` | 257 ms |
+
+Times include process start.
+
+## Rejected experiments
+
+- One crossover to the number-theoretic transform at 1,200 limbs: 0.75-0.83x near 1,700 limbs.
+- Recursive decimal parsing from 3,000 digits: 0.75-0.88x at 200-400 limbs. From 8,000: 0.92x at 600.
+- AVX-512 tile for results under 12 rows or one tile width: 0.58x for `sgemm` at n = 16.

@@ -75,6 +75,67 @@ The solution set over C is center ± sqrt(radicand), with principal complex squa
 ./build/exact --json real-roots -2 0 0 1
 ```
 
-For nonzero polynomials of degree at most 64 (up to 65 supplied coefficients), returns a defining square-free polynomial and sorted, disjoint rational half-open isolating intervals (lo, hi], each containing exactly one distinct real root. This is an exact algebraic number representation, not an approximation to the root. Repeated roots are represented once; multiplicities and nonreal roots of higher-degree polynomials are not yet returned. The zero polynomial returns ALL_REAL; nonzero constants and polynomials with no real roots return an empty interval array. Isolation is bounded by 4096 worklist steps and the existing 8192-bit arithmetic budget.
+For nonzero polynomials of degree at most 64 (up to 65 supplied coefficients), returns a defining square-free polynomial and sorted, disjoint rational half-open isolating intervals (lo, hi], each containing exactly one distinct real root. This is an exact algebraic number representation, not an approximation to the root. Repeated roots are represented once; `multiplicities` gives the multiplicity of each; for nonreal roots see `complex-roots`. The zero polynomial returns ALL_REAL; nonzero constants and polynomials with no real roots return an empty interval array. Isolation is bounded by 4096 worklist steps and the existing 8192-bit arithmetic budget.
 
 The certificate contains a GCD/Bézout witness for the input and its derivative, the square-free cofactor, a Sturm signed remainder chain, the strict global root bound, and intervals. The native verifier checks these identities, verifies that each interval contains exactly one root, and checks total count against global Sturm variations. Independent Fraction tests verify the identities and known root sets, including rational roots, irrational roots, repeated roots, close roots and nonreal factors.
+
+Since v0.0.6 the Sturm chain is primitive: each element is a positive multiple of the signed remainder,
+and the root bound is a power of two. Verifiers must accept any positive scaling.
+
+## v0.0.6 commands
+
+Status words, all machine-readable:
+
+| Status | Meaning |
+| --- | --- |
+| `EXACT` | exact value or set, verified before printing |
+| `CONDITIONAL` | equal wherever every listed condition holds |
+| `PROVEN_EQUAL`, `PROVEN_UNSAT` | proven |
+| `CERTIFIED_INTERVAL` | rational endpoints that contain the exact value; never presented as the value |
+| `UNDEFINED`, `INVALID`, `UNSUPPORTED`, `RESOURCE_LIMIT` | no answer, and why |
+
+`equal` that finds no proof says so; it never claims inequality of two symbolic expressions.
+
+~~~text
+$ exact inequality ge -2 0 1                 # x^2 - 2 >= 0
+EXACT endpoints_included=true between_roots=[[-inf,0],[1,inf]] roots=[(-4,0],(0,4]]
+$ exact factor -1 0 0 0 1                    # x^4 - 1 over Q, irreducible factors
+EXACT content=1 factors=[[-1,1],[1,1],[1,0,1]] multiplicities=[1,1,1]
+$ exact complex-roots 1 0 1                  # boxes [re_lo,re_hi,im_lo,im_hi], one root in each
+EXACT squarefree=[1,0,1] boxes=[[-1/4,4,-4,-1/4],[-1/4,4,-1/4,4]]
+$ exact matrix 2 2 1 1 2
+EXACT determinant=3 trace=4 charpoly=[3,-4,1] inverse=[2/3,-1/3,-1/3,2/3] real_eigenvalues=[(0,2],(2,4]] multiplicities=[1,1]
+$ exact rational-limit 1 3 -1 0 1 -1 1       # (x^2-1)/(x-1) at 1
+EXACT left=2 right=2
+$ exact simplify 'x^2/x'
+CONDITIONAL x where [x != 0]
+$ exact diff x 'x*sin(x)'
+EXACT sin(x) + x*cos(x)
+$ exact integrate x 'x*exp(x)'
+EXACT -exp(x) + x*exp(x)
+$ exact integrate x 'exp(x^2)'
+UNSUPPORTED no antiderivative found by the supported rules
+$ exact series x 0 4 'exp(x)'                # coefficients of (x - 0)^k
+EXACT [1,1,1/2,1/6,1/24]
+$ exact enclose 30 'sqrt(2)+pi'
+CERTIFIED_INTERVAL [4.5558062159628882872643321074892, 4.5558062159628882872643321074893]
+~~~
+
+In `inequality`, `between_roots` numbers the open gaps between consecutive roots (`-inf`, 0, 1, ..., `inf`),
+and `roots` isolates those roots in order. Also available: `square-free`, `simplify`, `expand`, `equal`,
+`gradient`, `hessian`, `jacobian`, `divergence`, `curl`, `substitute`.
+
+Method and check behind each answer:
+
+| Command | Method | Checked by |
+| --- | --- | --- |
+| `square-free` | Yun | product, and a Bezout witness that the radical is square-free |
+| `factor` | degree patterns modulo word primes, then Cantor-Zassenhaus modulo one large Mersenne prime with exhaustive recombination | exact product; each factor irreducible because no recombination within the coefficient bound divides it |
+| `complex-roots` | argument principle with exact Cauchy indices on rational boxes | counts of the disjoint boxes add up to the degree of the square-free part |
+| `matrix` | Faddeev-LeVerrier | independent eliminations at n points, `A * inverse = I`, and the real-root certificate |
+| `integrate` | table, linearity, substitution of linear arguments, parts | derivative of the answer must cancel exactly against the input |
+| `enclose` | fixed-point series, every step rounded outward | Python `decimal` at higher precision in the tests |
+
+Limits: `factor` degree 32 and 65,536 recombinations; `complex-roots` degree 24; `matrix` 16 x 16;
+`enclose` 1,000 digits; `series` order 32; the 8,192-bit budget elsewhere. Functions: `sin`, `cos`, `exp`,
+`ln`, `sqrt`, and the constant `pi`, over the reals. `sin(x)^2 + cos(x)^2` is not reduced to 1.
