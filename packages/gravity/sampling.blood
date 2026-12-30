@@ -3,6 +3,7 @@ namespace gravity
 pub struct TrajectorySampler {
     pub integrator: PersistentIntegrator,
     pub time: f64,
+    pub interval: f64,
     pub next_h: f64,
     pub frame: u64,
     pub accepted: u64,
@@ -11,13 +12,15 @@ pub struct TrajectorySampler {
 }
 
 pub fn trajectory_sampler(b: [Body], lanes: u64, initial_h: f64) -> TrajectorySampler {
-    TrajectorySampler { integrator:persistent_lanes(persistent_integrator(b),lanes),time:0.0,next_h:initial_h,frame:0u64,accepted:0u64,rejected:0u64,complete:true }
+    TrajectorySampler { integrator:persistent_lanes(persistent_integrator(b),lanes),time:0.0,interval:0.0,next_h:initial_h,frame:0u64,accepted:0u64,rejected:0u64,complete:true }
 }
 
 // Advance to the next uniform output epoch. Partial advances can resume
 // against the same target; frame increments only on reaching that target.
 pub fn sample_next(s: TrajectorySampler, interval: f64, min_h: f64, max_h: f64, rtol: f64, atol_r: f64, atol_v: f64, budget: u64) -> TrajectorySampler {
     if !std.f64.is_finite(interval) || interval <= 0.0 { s.complete = false; return s }
+    if s.interval != 0.0 && s.interval != interval { s.complete = false; return s }
+    s.interval = interval
     let target = (s.frame+1u64).to_f64()*interval
     let remaining = target-s.time
     if !std.f64.is_finite(target) || remaining <= 0.0 { s.complete = false; return s }
