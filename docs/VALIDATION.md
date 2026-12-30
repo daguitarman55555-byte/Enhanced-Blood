@@ -48,7 +48,7 @@ node --no-warnings tests/wasm_parity.mjs build/exact.wasm build/cases.json
 
 ## Not validated
 
-Windows, macOS and ARM64 builds; LLVM 23 code judges; UI and GPU tests; the GitHub workflow, which has never run.
+Windows, macOS and ARM64 builds; real GPUs; the GitHub workflow, which has never run. See the audit for the Clang 23 results.
 
 # Milestone 0.0.1 validation
 

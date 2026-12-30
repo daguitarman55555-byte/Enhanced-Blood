@@ -54,12 +54,19 @@ The failing sets on the patched and the pristine tree were compared by name.
 | `pkg` | 13,884 (191 refused) | 95, all in `ui` | the same 95 |
 | `compiler` | 19,094 | 662 cases, 648 names | the same 648 |
 
-- `compiler`: most of these judge generated code with Clang 23, which is not installed here. These
-  tests give **no evidence either way** until they run with `BLOOD_CC` naming an LLVM 23 Clang.
-  The compiler sources are unmodified. This suite ran with patches 0001-0004, not 0005.
-- `ui`: needs a display and GPU libraries. The 191 refusals need development headers (OpenSSL, OpenBLAS,
-  libsecp256k1, blst, ngtcp2).
-- `std`: three need libc headers, two `CStr` tests time out under the WSL crash handler, and
+The table is from Clang 18 without extra libraries. The causes became clear once Clang 23.1.8 and the missing
+development libraries were installed:
+
+- `compiler`, all five patches, Clang 23: 19,094 run, 44 failed (43 names). 33 of the 43 were caused by `BLOOD_STD_STORE`
+  pointing at a custom store during that run. Rerun without it, 7 failed on the patched tree and 10 on pristine
+  upstream, and the 7 are among the 10. No failure is caused by the patches. Five of the ten exceed a 30 second limit;
+  the others inspect how the Clang binary or its headers are found, and Clang is behind a launcher script here.
+- `ui`: an earlier version of this report blamed a missing display. That was wrong: the tests need `clang-23`,
+  `pkg-config` and the Wayland, FreeType, HarfBuzz, Fontconfig and xkbcommon development files. With them the two test files
+  that still failed pass, 105 of 105.
+- The 191 refusals needed blst, secp256k1, OpenBLAS, OpenSSL 3.5 and ngtcp2 1.16 or later. With them `bls` and `kzg` pass
+  34 of 34, `quic` and `http/h3` 114 of 114, `tls` and `crypto` 584 of 584.
+- `std`: three needed libc headers and pass with them, two `CStr` tests time out under the WSL crash handler, and
   `term_wake_open ... (b994)` is flaky. Repeated alone it failed 4 of 40 times on pristine upstream and 0 of
   40 patched; under load 6 of 25 and 5 of 25. It compares process-wide descriptor counts while
   other threads run.

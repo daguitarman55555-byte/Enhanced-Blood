@@ -61,14 +61,14 @@
    "name": "IR generation and transforms",
    "status": "not started",
    "evidence": "As 3",
-   "remaining": "Codegen judges need LLVM 23 Clang"
+   "remaining": "Codegen judges pass with Clang 23, so changes can now be checked"
   },
   {
    "id": 7,
    "name": "Constant folding and propagation",
    "status": "not started",
    "evidence": "As 3",
-   "remaining": "Needs `blood profile` evidence and LLVM 23 judges before any change"
+   "remaining": "Needs `blood profile` evidence first"
   },
   {
    "id": 8,
@@ -375,10 +375,8 @@
  "defects": "docs/AUDIT_006.md, section 'Defects found'",
  "unresolved": [
   "std.sync.Channel 'cancelled parked sender' test failed once in a clean checkout and did not recur; cause unknown",
-  "648 compiler tests fail here and on pristine upstream; most need Clang 23, so they prove nothing either way",
-  "95 pkg/ui tests fail on both trees (no display or GPU libraries); 191 pkg tests need missing headers",
-  "6 std tests fail: libc headers (3), CStr under the WSL crash handler (2), a flaky terminal-wake test also seen on pristine upstream (1)",
-  "The compiler test suite ran with patches 0001-0004 and not with 0005",
+  "With Clang 23, 7 compiler tests still fail on the patched tree, all of which also fail on pristine upstream: time limits, and tests that inspect the Clang binary, which is behind a launcher script here",
+  "3 std tests fail or flake here: CStr under the WSL crash handler (2), and a terminal-wake test that is also flaky on pristine upstream (1)",
   "blas.FastPar reaches 50-85% of 12-thread OpenBLAS; packing is serial",
   "Without AVX2 and FMA, blas.Fast calls a library routine per step and has not been benchmarked",
   "`blood lint examples` refuses the target (not_found), so upstream/examples is type-checked but not linted"
@@ -426,9 +424,9 @@
  },
  "tests": {
   "clean_clone": "24 exact and 357 upstream native tests, 15 external suites, all pass",
-  "std": "5585 run, 6 failed",
-  "pkg": "13884 run, 95 failed",
-  "compiler": "19094 run, 662 failed; same names on pristine",
+  "std": "5585 run, 6 failed with Clang 18; the 3 needing headers pass with Clang 23",
+  "pkg": "13884 run, 95 failed and 191 refused with Clang 18; the UI, crypto and QUIC groups behind them pass with Clang 23 and its libraries",
+  "compiler": "19094 run with Clang 23, 44 failed; none is caused by the patches (docs/AUDIT_006.md)",
   "lint": "std 0/7/693, compiler 0/336/18938, pkg 0/127/883, apps 0/20/1189, tools 0/0/0, bench 0/1/5 (errors/warnings/advice)",
   "commands": [
    "git submodule update --init upstream",
@@ -451,7 +449,6 @@
   "Changing Latch.wait and Semaphore.acquire themselves: it would change existing callers"
  ],
  "next": [
-  "Install LLVM 23 (owner's permission needed), rerun the compiler suite with 0005",
   "Find the cause of the Channel failure: loop the full command from scripts/test.sh and log the parked count",
   "Read the compiler with `audit-ledger.py next`, then profile before changing any pass",
   "Parallel packing in blas.FastPar; LU and Cholesky on blas.Fast",

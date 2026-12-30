@@ -19,30 +19,27 @@ bash scripts/benchmark-kernels.sh
 python3 scripts/audit-ledger.py summary
 ```
 
-Results: 24 exact and 357 upstream native tests, 15 external suites, all pass. Full suites: std 5585 run, 6 failed; pkg 13884 run, 95 failed; compiler 19094 run, 662 failed; same names on pristine.
+Results: 24 exact and 357 upstream native tests, 15 external suites, all pass. Full suites: std 5585 run, 6 failed with Clang 18; the 3 needing headers pass with Clang 23; pkg 13884 run, 95 failed and 191 refused with Clang 18; the UI, crypto and QUIC groups behind them pass with Clang 23 and its libraries; compiler 19094 run with Clang 23, 44 failed; none is caused by the patches (docs/AUDIT_006.md).
 Self-build commands and hashes are in [docs/VALIDATION.md](docs/VALIDATION.md).
 
 ## Unresolved
 
 - std.sync.Channel 'cancelled parked sender' test failed once in a clean checkout and did not recur; cause unknown
-- 648 compiler tests fail here and on pristine upstream; most need Clang 23, so they prove nothing either way
-- 95 pkg/ui tests fail on both trees (no display or GPU libraries); 191 pkg tests need missing headers
-- 6 std tests fail: libc headers (3), CStr under the WSL crash handler (2), a flaky terminal-wake test also seen on pristine upstream (1)
-- The compiler test suite ran with patches 0001-0004 and not with 0005
+- With Clang 23, 7 compiler tests still fail on the patched tree, all of which also fail on pristine upstream: time limits, and tests that inspect the Clang binary, which is behind a launcher script here
+- 3 std tests fail or flake here: CStr under the WSL crash handler (2), and a terminal-wake test that is also flaky on pristine upstream (1)
 - blas.FastPar reaches 50-85% of 12-thread OpenBLAS; packing is serial
 - Without AVX2 and FMA, blas.Fast calls a library routine per step and has not been benchmarked
 - `blood lint examples` refuses the target (not_found), so upstream/examples is type-checked but not linted
 
 ## Do next, in order
 
-1. Install LLVM 23 (owner's permission needed), rerun the compiler suite with 0005
-2. Find the cause of the Channel failure: loop the full command from scripts/test.sh and log the parked count
-3. Read the compiler with `audit-ledger.py next`, then profile before changing any pass
-4. Parallel packing in blas.FastPar; LU and Cholesky on blas.Fast
-5. Resultants, then algebraic-number arithmetic and polynomial systems
-6. Validated ODE steps and special functions on enclose.blood
-7. Tensor type and a real GPU provider: ROADMAP Phase 5
-8. Run the workflow, then Windows, macOS and ARM64
+1. Find the cause of the Channel failure: loop the full command from scripts/test.sh and log the parked count
+2. Read the compiler with `audit-ledger.py next`, then profile before changing any pass
+3. Parallel packing in blas.FastPar; LU and Cholesky on blas.Fast
+4. Resultants, then algebraic-number arithmetic and polynomial systems
+5. Validated ODE steps and special functions on enclose.blood
+6. Tensor type and a real GPU provider: ROADMAP Phase 5
+7. Run the workflow, then Windows, macOS and ARM64
 
 ## Objectives
 
@@ -53,8 +50,8 @@ Self-build commands and hashes are in [docs/VALIDATION.md](docs/VALIDATION.md).
 | 3 | Lexer | **not started** | Lint, check and upstream tests only | No defect found by tools; source not read. Start: ledger `next`, upstream/compiler/ |
 | 4 | Parser and AST | **not started** | As 3 | As 3 |
 | 5 | Type inference and checking | **not started** | As 3 | As 3 |
-| 6 | IR generation and transforms | **not started** | As 3 | Codegen judges need LLVM 23 Clang |
-| 7 | Constant folding and propagation | **not started** | As 3 | Needs `blood profile` evidence and LLVM 23 judges before any change |
+| 6 | IR generation and transforms | **not started** | As 3 | Codegen judges pass with Clang 23, so changes can now be checked |
+| 7 | Constant folding and propagation | **not started** | As 3 | Needs `blood profile` evidence first |
 | 8 | DCE, CSE, LICM | **not started** | As 3 | As 7 |
 | 9 | Inlining cost model | **not started** | As 3 | As 7 |
 | 10 | Automatic SIMD | **not started** | Explicit SIMD kernels exist; no compiler vectorization work | As 7 |
@@ -166,14 +163,14 @@ Source goes through lexer, parser, resolver, type and ownership checks, IR and L
 | patches | 5 | 2,309 | 0 | 0 | 0 | 0 | 0 |
 | upstream | 10 | 1,368 | 0 | 0 | 0 | 0 | 0 |
 | upstream/releases | 10 | 1,303 | 0 | 0 | 0 | 0 | 0 |
+| (root) | 4 | 1,279 | 0 | 0 | 0 | 0 | 0 |
 | tests | 17 | 1,139 | 0 | 0 | 0 | 0 | 0 |
-| docs | 15 | 734 | 0 | 0 | 0 | 0 | 0 |
+| docs | 15 | 741 | 0 | 0 | 0 | 0 | 0 |
 | tools | 5 | 639 | 0 | 0 | 0 | 0 | 0 |
 | benchmarks | 39 | 458 | 0 | 0 | 0 | 0 | 0 |
 | scripts | 12 | 441 | 0 | 0 | 0 | 0 | 0 |
-| (root) | 2 | 111 | 0 | 0 | 0 | 0 | 0 |
 | .github | 1 | 23 | 0 | 0 | 0 | 0 | 0 |
-| **Total** | 7207 | 4,839,357 | 1 | 6345 | 6369 | 5572 | 0 |
+| **Total** | 7209 | 4,840,532 | 1 | 6345 | 6369 | 5572 | 0 |
 
 ## Changed files
 
