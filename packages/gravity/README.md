@@ -73,10 +73,18 @@ unsupported precision claim. This enclosure covers the mathematical ODE
 with exact dyadic graph parameters, not unknown physical or parameter error.
 It does not use the point integrator's heuristic tail acceptance.
 
+`certified_advance` adaptively subdivides an exact dyadic horizon on a
+failed proof, with bounded depth and trial counts. Substeps sum exactly
+to the requested horizon. It commits state only if all substeps succeed;
+otherwise it rolls back both state and accepted-step count. Provisional
+substeps are reported separately. This improves difficult-step handling
+without promising that interval wrapping can always be overcome.
+
 ## New nonlinear mechanics and field evolution
 
 - `binary_pn.blood`: comparable-mass harmonic-coordinate conservative 2PN
-  relative motion, with symmetric mass ratio 0 through 1/4. Source:
+  relative motion, with optional leading dissipative 2.5PN radiation
+  reaction and symmetric mass ratio 0 through 1/4. Source:
   [Blanchet & Iyer, 2003, Eqs. (3.16–3.18)](https://doi.org/10.1088/0264-9381/20/4/309).
   The 2PN radial velocity fourth-power term uses the primary reference's
   mass-ratio dependence (1-3 eta), not the conflicting secondary-review sign.
@@ -111,7 +119,7 @@ coupled to the point-mass solar-system trajectory.
 ## Measured gate (local x86-64, 2026-12-30)
 
 Blood 0.0.26, pinned compiler archive verified against SHA-256,
-Clang/LLD 19.1.7. **26 native release regression tests passed.**
+Clang/LLD 19.1.7. **28 native release regression tests passed.**
 
 All particle precision gate steps use h=2^-16, Taylor order 24, a
 448-bit dyadic lattice, and tolerance 2^-340 < 10^-100.
@@ -121,6 +129,7 @@ All particle precision gate steps use h=2^-16, Taylor order 24, a
 | Newtonian point Taylor vs analytic circular reference | 100,000 | 5071882 / 2^448 (~6.978e-129) error |
 | Harmonic central 1PN point Taylor vs analytic circular reference | 100,000 | 5069977 / 2^448 (~6.975e-129) error |
 | Certified Newtonian circular trajectory | 100,000 | 277948540147 / 2^448 (~3.824e-124) endpoint width |
+| Certified harmonic central 1PN circular trajectory | 100,000 | 279361732171 / 2^448 (~3.844e-124) endpoint width |
 | Certified interacting noncoplanar 1PN three-body system | 1,000 | ~4.542e-124 maximum endpoint width; 165082984973 / 2^448 (~2.271e-124) final midpoint error |
 
 The nominal benchmarks use an independent directed-interval sin/cos oracle.
@@ -145,7 +154,10 @@ and compiler; point tests 3,000 steps, certified tests 200 steps.
 
 Full-run timings depend on concurrent work and are not a universal
 performance guarantee. The certified Newtonian 100,000-step run completed
-in 240.819 s while other jobs were executing. The prior CSE/dead-node
+in 240.819 s while other jobs were executing; the 100,000-step certified
+1PN run completed in 679.160 s. Both covered 1.52587890625 normalized time
+units with all 100,000 accepted endpoint widths below 2^-340.
+The prior CSE/dead-node
 experiment was rejected after slower measurements.
 
 ### Viewer assets
@@ -168,7 +180,7 @@ not a second physics implementation.
   uncertainties are not covered by silently rounding them to a dyadic grid.
 - No finite PN order or finite-precision ephemeris gives exact physical
   accuracy; spin, multipoles, tides, radiation and additional bodies
-  remain model choices. General N-body 2PN, radiation reaction, and
+  remain model choices. General N-body 2PN/2.5PN, higher radiation-reaction orders, and
   relativistic close encounters remain unimplemented.
 - ADM is weakly hyperbolic in the implemented gauge. Its CFL guard is not
   a theorem of stability; long-running strong-field simulations need a

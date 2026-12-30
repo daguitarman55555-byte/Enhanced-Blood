@@ -194,3 +194,53 @@ pub fn certified_threebody_report(steps:u64) -> str fails {PrecisionFault,std.Di
     }
     "certified=true accepted=${c.accepted} max_width=${max_width.to_f64()} midpoint_error_bound=${error.to_f64()} exact_midpoint_error_bound=${error.numerator().to_str()}/2^448"
 }
+
+// Transactional adaptive validation. Accept only if every substep completes
+// to the exact requested dyadic horizon. No silent advancement after a
+// partially successful interval. Subdivision cannot fix existing accumulated
+// width or an actual singularity, and therefore has explicit work limits.
+pub struct CertifiedAdvanceReport {
+    pub complete:bool,
+    pub trials:u64,
+    pub substeps:u64,
+    pub widest_endpoint:Fixed,
+}
+priv fn certified_segment(w:PrecisionTaylor,mut c:CertifiedTaylor,mut state:Vec<FixedInterval>,h:Fixed,max_width:Fixed,attempts:u64,depth:u64,max_trials:u64,mut report:CertifiedAdvanceReport) -> bool fails {PrecisionFault,std.DivByZero} {
+    if report.trials>=max_trials {return false}
+    report.trials+=1u64
+    let success=try {
+        certified_step(w,mut c,mut state,h,max_width,attempts)?
+    } catch {
+        PrecisionFault.Singular {} | PrecisionFault.NegativeRoot {} | std.DivByZero {} => false,
+        PrecisionFault.InvalidState {} | PrecisionFault.InvalidInterval {} | PrecisionFault.Budget {} => false,
+    }
+    if success {
+        report.substeps+=1u64
+        if c.last_width.cmp(report.widest_endpoint)==.Greater {report.widest_endpoint=c.last_width.clone()}
+        return true
+    }
+    if depth==0u64 || report.trials>=max_trials {return false}
+    let left=h.div_int(2u64)?
+    let right=h.sub(left)
+    if left.is_zero() || right.is_zero(){return false}
+    if !certified_segment(w,mut c,mut state,left,max_width,attempts,depth-1u64,max_trials,mut report)? {return false}
+    certified_segment(w,mut c,mut state,right,max_width,attempts,depth-1u64,max_trials,mut report)?
+}
+pub fn certified_advance(w:PrecisionTaylor,mut c:CertifiedTaylor,mut state:Vec<FixedInterval>,h:Fixed,max_width:Fixed,attempts:u64,max_depth:u64,max_trials:u64) -> CertifiedAdvanceReport fails {PrecisionFault,std.DivByZero} {
+    if state.len()!=w.graph.inputs || c.tube.len()!=w.graph.inputs || c.coef.len()!=w.graph.nodes.len()*(c.order+2u64) || h.is_zero() || max_width.is_zero() || max_width.is_neg() || attempts==0u64 || attempts>64u64 || max_depth>32u64 || max_trials==0u64 || max_trials>1000000u64 {fail PrecisionFault.InvalidState {}}
+    for x in state {if !x.valid(){fail PrecisionFault.InvalidInterval {}}}
+    let accepted=c.accepted
+    let width=c.last_width.clone()
+    let remainder=c.last_remainder.clone()
+    let candidate=state.clone()
+    let report=CertifiedAdvanceReport {complete:false,trials:0u64,substeps:0u64,widest_endpoint:Fixed.zero()}
+    report.complete=certified_segment(w,mut c,mut candidate,h,max_width,attempts,max_depth,max_trials,mut report)?
+    if report.complete {
+        for i in 0u64..state.len(){state[i]=candidate[i].clone()}
+    } else {
+        c.accepted=accepted
+        c.last_width=width
+        c.last_remainder=remainder
+    }
+    report
+}

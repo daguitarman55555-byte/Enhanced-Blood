@@ -1,7 +1,8 @@
 namespace gravity
 
 // Relative motion of nonspinning compact point masses in harmonic COM
-// coordinates, through conservative 2PN. Blanchet & Iyer (2003), equations
+// coordinates, through conservative 2PN, optionally with the leading 2.5PN
+// radiation reaction. Blanchet & Iyer (2003), equations
 // (3.16)-(3.18), DOI 10.1088/0264-9381/20/4/309.
 // mu=G(m1+m2) in normalized units; eta=m1*m2/(m1+m2)^2 is an exact
 // dyadic model parameter (0 <= eta <= 1/4). The six state variables are
@@ -19,6 +20,9 @@ priv fn pn_coeff(mut g:JetGraph,eta:u64,eta2:u64,a:i64,b:i64,c:i64) -> u64 fails
     jadd(mut g,aa,result)
 }
 pub fn precision_binary_2pn(mu:Fixed,eta:Fixed,inv_c2:Fixed,order:u64) -> PrecisionTaylor fails {PrecisionFault,std.DivByZero} {
+    precision_binary_pn(mu,eta,inv_c2,false,order)?
+}
+pub fn precision_binary_pn(mu:Fixed,eta:Fixed,inv_c2:Fixed,radiation:bool,order:u64) -> PrecisionTaylor fails {PrecisionFault,std.DivByZero} {
     if mu.is_neg() || mu.is_zero() || eta.is_neg() || eta.cmp(Fixed.ratio(1,4)?)==.Greater || inv_c2.is_neg() || order<3u64 || order>64u64 {fail PrecisionFault.InvalidState {}}
     let g=jet_graph(6u64)
     let zero=g.zero;let one=g.one
@@ -84,10 +88,42 @@ pub fn precision_binary_2pn(mu:Fixed,eta:Fixed,inv_c2:Fixed,order:u64) -> Precis
     let bleft=jadd(mut g,e1,bd)
     let bright=jadd(mut g,bb,bq)
     let tangent=jadd(mut g,bleft,bright)
-    let radial_factor=jmul(mut g,grav,radial)
-    let ar=jscale(mut g,r,radial_factor)
     let rv_c=jmul(mut g,rv,c)
     let tangential_factor=jmul(mut g,tangent,rv_c)
+    // Leading dissipative term from primary Eqs (3.17), (3.18). All
+    // rational coefficients are graph expressions (not rounded constants).
+    if radiation && !eta.is_zero() && !inv_c2.is_zero() {
+        let five=jet_const(mut g,Fixed.from_int(5))
+        let fifteen=jet_const(mut g,Fixed.from_int(15))
+        let twentyfour=jet_const(mut g,Fixed.from_int(24))
+        let eight=jet_const(mut g,Fixed.from_int(8))
+        let onethirtysix=jet_const(mut g,Fixed.from_int(136))
+        let one_fifth=jet_op(mut g,J_POSRECIP,five,zero)
+        let one_fifteenth=jet_op(mut g,J_POSRECIP,fifteen,zero)
+        let k24=jmul(mut g,twentyfour,one_fifth)
+        let k8=jmul(mut g,eight,one_fifth)
+        let k136=jmul(mut g,onethirtysix,one_fifteenth)
+        let root_inv=jet_op(mut g,J_INVROOT,c,zero)
+        let invc=jmul(mut g,c,root_inv)
+        let nv_c=jmul(mut g,nv,invc)
+        let rc=jmul(mut g,rr,x)
+        let r_c=jmul(mut g,rc,invc)
+        let qb2=jmul(mut g,q,b)
+        let a_qb=jmul(mut g,k24,qb2)
+        let a_q2=jmul(mut g,k136,q2)
+        let a_sum=jadd(mut g,a_qb,a_q2)
+        let a_eta=jmul(mut g,nu,a_sum)
+        let reaction_r=jmul(mut g,a_eta,nv_c)
+        radial=jadd(mut g,radial,reaction_r)
+        let b_q2=jmul(mut g,k24,q2)
+        let b_qb=jmul(mut g,k8,qb2)
+        let b_sum=jadd(mut g,b_q2,b_qb)
+        let b_eta=jmul(mut g,nu,b_sum)
+        let reaction_v=jmul(mut g,b_eta,r_c)
+        tangential_factor=jsub(mut g,tangential_factor,reaction_v)
+    }
+    let radial_factor=jmul(mut g,grav,radial)
+    let ar=jscale(mut g,r,radial_factor)
     let tg=jmul(mut g,grav,tangential_factor)
     let at=jscale(mut g,v,tg)
     let a=jvadd(mut g,ar,at)

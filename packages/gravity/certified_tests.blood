@@ -48,3 +48,28 @@ test "certified genuinely interacting three body PN trajectory" {
     let report=certified_threebody_report(8u64)?
     assert report.starts_with("certified=true accepted=8 ")
 }
+
+test "adaptive interval proof subdivides and rolls back incomplete horizons" {
+    let masses:Vec<Fixed>=[Fixed.one(),Fixed.zero()]
+    let w=precision_gravity(masses.view_of(),Fixed.zero(),12u64)?
+    let c=certified_workspace(w,12u64)?
+    let raw=precision_circle_state()
+    let initial=Vec.with_capacity<FixedInterval>(raw.len())
+    for x in raw {initial.push(FixedInterval.point(x))}
+    let state=initial.clone()
+    let h=Fixed.ratio(1,16)?
+    let tolerance=Fixed.from_raw(std.bigint.BigInt.one().shl(PRECISION_BITS-80u64))
+    let r=certified_advance(w,mut c,mut state,h,tolerance,32u64,12u64,10000u64)?
+    assert r.complete && r.substeps>1u64 && c.accepted==r.substeps
+    assert r.widest_endpoint.cmp(tolerance)!=.Greater
+    let (sn,cs)=circular_oracle(h)?
+    assert state[6u64].lo.cmp(cs.hi)!=.Greater && state[6u64].hi.cmp(cs.lo)!=.Less
+    assert state[7u64].lo.cmp(sn.hi)!=.Greater && state[7u64].hi.cmp(sn.lo)!=.Less
+    let retry=initial.clone()
+    let other=certified_workspace(w,12u64)?
+    let incomplete=certified_advance(w,mut other,mut retry,h,tolerance,32u64,12u64,r.trials-1u64)?
+    assert !incomplete.complete && incomplete.substeps>0u64 && other.accepted==0u64
+    for i in 0u64..retry.len(){
+        assert retry[i].lo.cmp(initial[i].lo)==.Equal && retry[i].hi.cmp(initial[i].hi)==.Equal
+    }
+}

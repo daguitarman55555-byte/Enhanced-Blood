@@ -87,3 +87,22 @@ test "harmonic comparable-mass 2PN acceleration matches exact rational reference
         assert dv.sub(FixedInterval.point(reference[i])).abs_upper().cmp(derivative_tol)==.Less
     }
 }
+
+test "leading binary radiation reaction matches exact rational acceleration" {
+    let w=precision_binary_pn(Fixed.one(),Fixed.ratio(1,4)?,Fixed.ratio(1,64)?,true,12u64)?
+    let c=certified_workspace(w,12u64)?
+    let state:Vec<Fixed>=[Fixed.one(),Fixed.zero(),Fixed.zero(),Fixed.ratio(1,4)?,Fixed.ratio(1,2)?,Fixed.ratio(1,8)?]
+    let h=Fixed.from_raw(std.bigint.BigInt.one().shl(PRECISION_BITS-150u64))
+    let enclosure:Vec<FixedInterval>=[]
+    for i in 0u64..6u64 {enclosure.push(FixedInterval.point(state[i]))}
+    let tol=Fixed.from_raw(std.bigint.BigInt.one().shl(PRECISION_BITS-340u64))
+    assert certified_step(w,mut c,mut enclosure,h,tol,32u64)?
+    // Primary formula evaluated independently as fractions at r=(1,0,0)
+    // and v=(1/4,1/2,1/8); the references below use the exact fraction values.
+    let reference:Vec<Fixed>=[Fixed.ratio(-1888957709,2013265920)?,Fixed.ratio(277163,41943040)?,Fixed.ratio(277163,167772160)?]
+    let derivative_tol=Fixed.from_raw(std.bigint.BigInt.one().shl(PRECISION_BITS-140u64))
+    for i in 0u64..3u64 {
+        let dv=enclosure[i+3u64].sub(FixedInterval.point(state[i+3u64])).div(FixedInterval.point(h))?
+        assert dv.sub(FixedInterval.point(reference[i])).abs_upper().cmp(derivative_tol)==.Less
+    }
+}
