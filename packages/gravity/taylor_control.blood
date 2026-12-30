@@ -1,0 +1,46 @@
+namespace gravity
+
+pub struct TaylorAdvance {
+    pub state: Vec<Body>,
+    pub scratch: Vec<Body>,
+    pub work: NewtonTaylor,
+    pub elapsed: f64,
+    pub next_h: f64,
+    pub accepted: u64,
+    pub rejected: u64,
+    pub complete: bool,
+}
+
+pub fn advance_taylor(a: TaylorAdvance, duration: f64, min_h: f64, max_h: f64, atol_r: f64, atol_v: f64, rtol: f64, budget: u64) -> TaylorAdvance {
+    a.complete = false
+    if !std.f64.is_finite(duration) || duration < a.elapsed || min_h <= 0.0 || max_h < min_h || a.next_h <= 0.0 || !std.f64.is_finite(a.next_h) || !std.f64.is_finite(min_h) || !std.f64.is_finite(max_h) || !std.f64.is_finite(atol_r) || !std.f64.is_finite(atol_v) || !std.f64.is_finite(rtol) || atol_r <= 0.0 || atol_v <= 0.0 || rtol < 0.0 { return move a }
+    if a.work.order < 3u64 || a.state.len() != a.work.n || a.scratch.len() != a.work.n { return move a }
+    for attempt in 0u64..budget {
+        if a.elapsed >= duration {
+            a.complete = true
+            return move a
+        }
+        let remaining = duration-a.elapsed
+        let h = std.f64.min(remaining,std.f64.min(max_h,std.f64.max(min_h,a.next_h)))
+        if h <= 0.0 || a.elapsed+h == a.elapsed { return move a }
+        let (work,scratch) = newton_taylor_step(a.state.view_of(),h,move a.work,move a.scratch)
+        let (work,error) = taylor_error_owned(move work,h,atol_r,atol_v,rtol)
+        a.work = move work
+        a.scratch = move scratch
+        if error.finite && error.ratio <= 1.0 {
+            let old = move a.state
+            a.state = move a.scratch
+            a.scratch = move old
+            a.elapsed = if h == remaining { duration } else { a.elapsed+h }
+            a.accepted += 1u64
+            let factor = if error.ratio < 0.01 { 2.0 } else { if error.ratio < 0.25 { 1.25 } else { 1.0 } }
+            a.next_h = std.f64.min(max_h,h*factor)
+        } else {
+            a.rejected += 1u64
+            if h <= min_h { return move a }
+            a.next_h = std.f64.max(min_h,h*0.5)
+        }
+    }
+    a.complete = a.elapsed >= duration
+    move a
+}
