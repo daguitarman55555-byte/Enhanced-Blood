@@ -1,0 +1,54 @@
+namespace gravity
+
+pub struct ForceWorkspace {
+    pub n: u64,
+    pub inv: Vec<f64>,
+    pub a: Vec<math.DVec3>,
+    pub u: Vec<f64>,
+    pub out: Vec<math.DVec3>,
+}
+
+pub fn force_workspace(n: u64) -> ForceWorkspace {
+    ForceWorkspace { n, inv: Vec.filled<f64>(n*n,0.0), a: Vec.filled<math.DVec3>(n,math.DVec3.ZERO), u: Vec.filled<f64>(n,0.0), out: Vec.filled<math.DVec3>(n,math.DVec3.ZERO) }
+}
+
+// Ownership is returned to caller for reuse. Requires b.len() == w.n,
+// finite noncoincident states and a representable n*n.
+pub fn evaluate_workspace(b: [Body], w: ForceWorkspace) -> ForceWorkspace {
+    let n = w.n
+    for i in 0u64..n {
+        w.a[i] = math.DVec3.ZERO
+        w.u[i] = 0.0
+    }
+    for i in 0u64..n {
+        for j in (i+1u64)..n {
+            let d = b[j].r.sub(b[i].r)
+            let x = 1.0/std.f64.sqrt(d.length_sq())
+            w.inv[i*n+j] = x
+            w.inv[j*n+i] = x
+            let g = d.scale(x*x*x)
+            w.a[i] = w.a[i].add(g.scale(b[j].mu))
+            w.a[j] = w.a[j].sub(g.scale(b[i].mu))
+            w.u[i] += b[j].mu*x
+            w.u[j] += b[i].mu*x
+        }
+    }
+    for i in 0u64..n {
+        let ai = w.a[i]
+        let vi = b[i].v
+        for j in 0u64..n {
+            if i == j { continue }
+            let d = b[i].r.sub(b[j].r)
+            let x = w.inv[i*n+j]
+            let vj = b[j].v
+            let radial = d.dot(vj)*x
+            let scalar = -4.0*w.u[i]-w.u[j]+vi.length_sq()+2.0*vj.length_sq()-4.0*vi.dot(vj)-1.5*radial*radial-0.5*d.dot(w.a[j])
+            let f = b[j].mu*x*x*x/(C*C)
+            ai = ai.add(d.scale(-f*scalar))
+            ai = ai.add(vi.sub(vj).scale(f*d.dot(vi.scale(4.0).sub(vj.scale(3.0)))))
+            ai = ai.add(w.a[j].scale(3.5*b[j].mu*x/(C*C)))
+        }
+        w.out[i] = ai
+    }
+    w
+}
