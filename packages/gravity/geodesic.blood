@@ -1,0 +1,35 @@
+namespace gravity
+
+// Equatorial Schwarzschild geodesic, geometric units, proper time for
+// massive particles or affine parameter for photons. Exterior r>2m.
+// Conserved energy e and angular momentum l per unit mass (or affine scale).
+@derive(Copy)
+pub struct Orbit {
+    pub r: f64,
+    pub ur: f64,
+    pub phi: f64,
+    pub t: f64,
+}
+
+pub fn orbit_rhs(m: f64, e: f64, l: f64, kappa: f64, s: Orbit) -> Orbit {
+    let q = s.r*s.r
+    let f = 1.0-2.0*m/s.r
+    Orbit { r: s.ur, ur: -m*kappa/q+l*l/(q*s.r)*(1.0-3.0*m/s.r), phi: l/q, t: e/f }
+}
+
+priv fn orbit_add(s: Orbit, k: Orbit, h: f64) -> Orbit {
+    Orbit { r: s.r+h*k.r, ur: s.ur+h*k.ur, phi: s.phi+h*k.phi, t: s.t+h*k.t }
+}
+
+pub fn orbit_step(m: f64,e: f64,l: f64,kappa: f64,s: Orbit,h: f64) -> Orbit {
+    let a = orbit_rhs(m,e,l,kappa,s)
+    let b = orbit_rhs(m,e,l,kappa,orbit_add(s,a,h*0.5))
+    let c = orbit_rhs(m,e,l,kappa,orbit_add(s,b,h*0.5))
+    let d = orbit_rhs(m,e,l,kappa,orbit_add(s,c,h))
+    let sum = orbit_add(orbit_add(orbit_add(a,b,2.0),c,2.0),d,1.0)
+    orbit_add(s,sum,h/6.0)
+}
+
+pub fn orbit_residual(m: f64,e: f64,l: f64,kappa: f64,s: Orbit) -> f64 {
+    s.ur*s.ur+(1.0-2.0*m/s.r)*(kappa+l*l/(s.r*s.r))-e*e
+}
