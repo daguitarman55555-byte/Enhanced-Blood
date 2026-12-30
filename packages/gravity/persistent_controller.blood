@@ -1,0 +1,40 @@
+namespace gravity
+
+pub struct PersistentAdvance {
+    pub integrator: PersistentIntegrator,
+    pub elapsed: f64,
+    pub next_h: f64,
+    pub accepted: u64,
+    pub rejected: u64,
+    pub complete: bool,
+}
+
+pub fn advance_persistent(p: PersistentIntegrator, duration: f64, initial_h: f64, min_h: f64, max_h: f64, rtol: f64, atol_r: f64, atol_v: f64, budget: u64) -> PersistentAdvance {
+    let t = 0.0
+    let h = initial_h
+    let accepted = 0u64
+    let rejected = 0u64
+    if !std.f64.is_finite(duration) || !std.f64.is_finite(h) || !std.f64.is_finite(min_h) || !std.f64.is_finite(max_h) || !std.f64.is_finite(rtol) || !std.f64.is_finite(atol_r) || !std.f64.is_finite(atol_v) || duration < 0.0 || min_h <= 0.0 || max_h < min_h || h <= 0.0 || rtol <= 0.0 || atol_r <= 0.0 || atol_v <= 0.0 {
+        return PersistentAdvance { integrator:p,elapsed:t,next_h:h,accepted,rejected,complete:false }
+    }
+    h = std.f64.max(min_h,std.f64.min(max_h,h))
+    for k in 0u64..budget {
+        if t >= duration { break }
+        let dt = std.f64.min(h,duration-t)
+        if t+dt <= t { break }
+        p = persistent_trial(move p,dt,rtol,atol_r,atol_v)
+        let e = p.error
+        if std.f64.is_finite(e) && e <= 1.0 {
+            p = persistent_accept(move p)
+            t += dt
+            accepted += 1u64
+            let factor = if e < 0.03125 { 2.0 } else if e < 0.25 { 1.25 } else { 1.0 }
+            h = std.f64.max(min_h,std.f64.min(max_h,dt*factor))
+        } else {
+            rejected += 1u64
+            if dt <= min_h { break }
+            h = std.f64.max(min_h,dt*0.5)
+        }
+    }
+    PersistentAdvance { integrator:p,elapsed:t,next_h:h,accepted,rejected,complete:t>=duration }
+}
