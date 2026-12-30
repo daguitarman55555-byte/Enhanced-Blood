@@ -88,6 +88,13 @@ pub struct PersistentIntegrator {
     pub use_simd: bool,
     pub lanes: u64,
     priv major_count:u64,
+    priv tree_enabled:bool,
+    priv tree_tolerance:f64,
+    priv tree_accel_floor:f64,
+    priv tree_potential_floor:f64,
+    pub tree:MinorTree,
+    pub tree_peak_bound:f64,
+    pub tree_peak_potential:f64,
     priv rigid_on:bool,
     priv rigid_source:u64,
     priv inertia:math.DVec3,
@@ -107,11 +114,27 @@ pub struct PersistentIntegrator {
 }
 
 pub fn persistent_integrator(b: [Body]) -> PersistentIntegrator {
+    persistent_construct(b,stage_workspace(b.len()),false,0u64,0.0)
+}
+
+// O(N*major + N) memory, rather than a full distance matrix.
+pub fn persistent_tree_integrator(b:[Body],major:u64,tol:f64) -> Option<PersistentIntegrator> {
+    persistent_tree_with_floors(b,major,tol,0.0,0.0)
+}
+pub fn persistent_tree_with_floors(b:[Body],major:u64,tol:f64,accel_floor:f64,potential_floor:f64) -> Option<PersistentIntegrator> {
+    if b.len()==0u64 || major>b.len() || !tol.is_finite() || tol<0.0 || !accel_floor.is_finite() || accel_floor<0.0 || !potential_floor.is_finite() || potential_floor<0.0 {return .None}
+    let n=b.len()
+    let w=StageWorkspace {stages:Vec.with_capacity<Body>(7u64*n),derivatives:Vec.filled<math.DVec3>(7u64*n,math.DVec3.ZERO),force:sparse_force_workspace(n,major),n}
+    let p=persistent_construct(b,move w,true,major,tol)
+    p.tree_accel_floor=accel_floor;p.tree_potential_floor=potential_floor
+    .Some(p)
+}
+priv fn persistent_construct(b:[Body],move initial:StageWorkspace,tree_enabled:bool,major:u64,tol:f64) -> PersistentIntegrator {
     let base = Vec.with_capacity<Body>(b.len())
     let input = Vec.with_capacity<Body>(b.len())
     for p in b { base.push(p); input.push(p) }
-    let work = initialize_stages(b,stage_workspace(b.len()))
-    PersistentIntegrator { base,input,work,fsal_valid:false,trial_ready:false,use_simd:false,lanes:1u64,major_count:0u64,rigid_on:false,rigid_source:0u64,inertia:math.DVec3.ZERO,attitude:rigid_identity(),rigid_deriv:[rigid_identity();7],rigid_end:rigid_identity(),error:0.0,zonal:[],figures:[],tides:[],spin:math.DVec3.ZERO,radiation:[],rings:[],epoch_days:0.0,elapsed:0.0,trial_h:0.0 }
+    let work = initialize_stages(b,move initial)
+    PersistentIntegrator { base,input,work,fsal_valid:false,trial_ready:false,use_simd:false,lanes:1u64,major_count:major,tree_enabled,tree_tolerance:tol,tree_accel_floor:0.0,tree_potential_floor:0.0,tree:minor_tree(if tree_enabled {b.len()} else {0u64}),tree_peak_bound:0.0,tree_peak_potential:0.0,rigid_on:false,rigid_source:0u64,inertia:math.DVec3.ZERO,attitude:rigid_identity(),rigid_deriv:[rigid_identity();7],rigid_end:rigid_identity(),error:0.0,zonal:[],figures:[],tides:[],spin:math.DVec3.ZERO,radiation:[],rings:[],epoch_days:0.0,elapsed:0.0,trial_h:0.0 }
 }
 
 pub fn persistent_trial(move p: PersistentIntegrator, h: f64, rtol: f64, atol_r: f64, atol_v: f64) -> PersistentIntegrator {
@@ -126,7 +149,11 @@ pub fn persistent_trial(move p: PersistentIntegrator, h: f64, rtol: f64, atol_r:
         p.work = build_dp_stage(p.base.view_of(),k,h,move p.work)
         if k == 0u64 && p.fsal_valid { continue }
         for i in 0u64..n { p.input[i] = p.work.stages[k*n+i] }
-        if p.major_count>0u64 {
+        if p.tree_enabled {
+            if !evaluate_tree_prefix(p.input.view_of(),mut p.tree,mut p.work.force,p.major_count,p.tree_tolerance,p.tree_accel_floor,p.tree_potential_floor){return p}
+            p.tree_peak_bound=std.f64.max(p.tree_peak_bound,p.tree.max_accel_bound)
+            p.tree_peak_potential=std.f64.max(p.tree_peak_potential,p.tree.max_potential_bound)
+        } else if p.major_count>0u64 {
             p.work.force=evaluate_simd_prefix(p.input.view_of(),move p.work.force,p.major_count)
         } else if p.use_simd && p.lanes == 2u64 {
             p.work.force = evaluate_simd2(p.input.view_of(),move p.work.force)
@@ -217,7 +244,7 @@ pub fn persistent_lanes(move p: PersistentIntegrator, lanes: u64) -> PersistentI
 pub fn persistent_zonal(move p:PersistentIntegrator,zonal:[ZonalJ2]) -> Option<PersistentIntegrator> {
     let next=Vec.with_capacity<ZonalJ2>(zonal.len())
     for z in zonal {
-        if !valid_zonal_j2(z,p.base.len()) || p.base[z.source].mu<=0.0 {return .None}
+        if (p.tree_enabled && z.source>=p.major_count) || !valid_zonal_j2(z,p.base.len()) || p.base[z.source].mu<=0.0 {return .None}
         for existing in next {if existing.source==z.source{return .None}}
         for f in p.figures {if f.source==z.source{return .None}}
         next.push(z)
@@ -231,17 +258,17 @@ pub fn persistent_zonal(move p:PersistentIntegrator,zonal:[ZonalJ2]) -> Option<P
 // Attach a new physical force law at an accepted state. Time is TDB days
 // since J2000; time-dependent forces are evaluated at each RK stage.
 pub fn persistent_extended(move p:PersistentIntegrator,figures:[GravityFigure],tides:[TidalResponse],spin:math.DVec3,epoch_days:f64) -> Option<PersistentIntegrator> {
-    if !epoch_days.is_finite() || !spin.is_finite(){return .None}
+    if (p.tree_enabled && p.major_count==0u64 && spin.length_sq()>0.0) || !epoch_days.is_finite() || !spin.is_finite(){return .None}
     let fs=Vec.with_capacity<GravityFigure>(figures.len())
     let ts=Vec.with_capacity<TidalResponse>(tides.len())
     for f in figures {
-        if !valid_figure(f,p.base.len()) || p.base[f.source].mu<=0.0 {return .None}
+        if (p.tree_enabled && f.source>=p.major_count) || !valid_figure(f,p.base.len()) || p.base[f.source].mu<=0.0 {return .None}
         for z in fs {if z.source==f.source{return .None}}
         for z in p.zonal {if z.source==f.source{return .None}}
         fs.push(f)
     }
     for t in tides {
-        if !valid_tide(t,p.base.len()) || p.base[t.source].mu<=0.0 || p.base[t.raiser].mu<=0.0 {return .None}
+        if (p.tree_enabled && t.source>=p.major_count) || !valid_tide(t,p.base.len()) || p.base[t.source].mu<=0.0 || p.base[t.raiser].mu<=0.0 {return .None}
         for z in ts {if z.source==t.source && z.raiser==t.raiser{return .None}}
         ts.push(t)
     }
@@ -253,7 +280,7 @@ pub fn persistent_extended(move p:PersistentIntegrator,figures:[GravityFigure],t
 pub fn persistent_radiation(move p:PersistentIntegrator,radiation:[RadiationPressure]) -> Option<PersistentIntegrator> {
     let next=Vec.with_capacity<RadiationPressure>(radiation.len())
     for r in radiation {
-        if !valid_radiation(r,p.base.len()) || p.base[r.source].mu<=0.0{return .None}
+        if (p.tree_enabled && r.source>=p.major_count) || !valid_radiation(r,p.base.len()) || p.base[r.source].mu<=0.0{return .None}
         for q in next {if q.source==r.source && q.target==r.target{return .None}}
         next.push(r)
     }
@@ -270,7 +297,7 @@ pub fn persistent_rings(move p:PersistentIntegrator,rings:[CircularRing]) -> Opt
 
 // Explicit opt-in; zero restores complete EIH.
 pub fn persistent_major_count(move p:PersistentIntegrator,major:u64) -> Option<PersistentIntegrator> {
-    if major>p.base.len(){return .None}
+    if p.tree_enabled || major>p.base.len(){return .None}
     p.major_count=major;p.fsal_valid=false;p.trial_ready=false
     .Some(p)
 }

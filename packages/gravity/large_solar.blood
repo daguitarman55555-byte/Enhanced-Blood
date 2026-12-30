@@ -1,0 +1,72 @@
+namespace gravity
+
+// Deterministic synthetic belt population for stress testing. These extra
+// bodies are NOT observed asteroids; the 384 catalog bodies remain pinned.
+// The added total GM is 1e9 m³/s², distributed across the synthetic belt.
+pub fn large_solar_initial(n:u64) -> Option<Vec<Body>> {
+    large_solar_initial_mode(n,false)
+}
+pub fn large_solar_initial_mode(n:u64,tracers:bool) -> Option<Vec<Body>> {
+    if n<384u64 || n>20000u64 {return .None}
+    let b=solar_all_perturbers(false)
+    let extra=n-384u64
+    let au=149597870700.0;let sun=b[0u64]
+    for k in 0u64..extra {
+        let t=(k.to_f64()+0.5)/extra.to_f64()
+        let r=au*(2.05+1.35*t)
+        let angle=k.to_f64()*2.399963229728653
+        let tilt=0.13*std.f64.sin(k.to_f64()*0.671)
+        let c=std.f64.cos(angle);let s=std.f64.sin(angle)
+        let ct=std.f64.cos(tilt);let st=std.f64.sin(tilt)
+        let speed=std.f64.sqrt(sun.mu/r)
+        b.push(Body {mu:if tracers {0.0} else {1e9/extra.to_f64()},r:sun.r.add(math.DVec3.new(r*c,r*s*ct,r*s*st)),v:sun.v.add(math.DVec3.new(-speed*s,speed*c*ct,speed*c*st))})
+    }
+    .Some(b)
+}
+pub fn large_solar_sampler(n:u64,tolerance:f64) -> Option<TrajectorySampler> {
+    large_solar_sampler_mode(n,tolerance,false)
+}
+pub fn large_solar_sampler_mode(n:u64,tolerance:f64,tracers:bool) -> Option<TrajectorySampler> {
+    let .Some(b)=large_solar_initial_mode(n,tracers) else {return .None}
+    large_solar_sampler_from_state(b.view_of(),tolerance)
+}
+// Use this API with your own measured, same-epoch states appended to
+// the 384-body catalog. The first 11 bodies must retain their order.
+pub fn large_solar_sampler_from_state(b:[Body],tolerance:f64) -> Option<TrajectorySampler> {
+    if b.len()<384u64 || b.len()>20000u64 {return .None}
+    let .Some(p)=persistent_tree_integrator(b,11u64,tolerance) else {return .None}
+    let figures=solar_figures();let tides=solar_tides()
+    figures[2u64].orientation=3u64;tides[2u64].orientation=3u64
+    let .Some(p)=persistent_extended(move p,figures.view_of(),tides.view_of(),solar_spin(),2460676.5-2451545.0) else {return .None}
+    let rad:Vec<RadiationPressure>=[RadiationPressure {source:0u64,target:3u64,fraction:2e-14},RadiationPressure {source:0u64,target:4u64,fraction:1.44e-13}]
+    let .Some(p)=persistent_radiation(move p,rad.view_of()) else {return .None}
+    let rings:Vec<CircularRing>=[solar_circular_ring()]
+    let .Some(p)=persistent_rings(move p,rings.view_of()) else {return .None}
+    .Some(TrajectorySampler {integrator:move p,time:0.0,interval:0.0,next_h:1800.0,frame:0u64,accepted:0u64,rejected:0u64,complete:true})
+}
+pub fn large_solar_trajectory(n:u64,days:u64,tolerance:f64) -> Option<str> {
+    large_solar_trajectory_mode(n,days,tolerance,false)
+}
+pub fn large_solar_trajectory_mode(n:u64,days:u64,tolerance:f64,tracers:bool) -> Option<str> {
+    if n<384u64 || n>20000u64 || days>3660u64 || n*(days+1u64)>800000u64 {return .None}
+    let .Some(sampler)=large_solar_sampler_mode(n,tolerance,tracers) else {return .None}
+    let names=solar_catalog_names()
+    let out=std.text.with_capacity(72u64*n*(days+1u64)+100u64*n)
+    let mode=if tolerance==0.0 {"direct Newtonian"} else if tracers {"error-controlled minor tree + massless tracers"} else {"error-controlled minor tree"}
+    out.push("{\"epoch_jd_tdb\":\"2460676.5\",\"frame\":\"SSB ecliptic J2000\",\"units\":\"SI\",\"sample_seconds\":86400,\"model\":\"${mode}; major-pair EIH 1PN; DE440 figures, PA, tides, spin, radiation and ring\",\"integrated_body_count\":${n},\"catalog_body_count\":384,\"massless_tracers\":${tracers},\"synthetic_body_count\":${n-384u64},\"tree_relative_tolerance\":${tolerance},\"names\":[")
+    for i in 0u64..n {
+        if i>0u64 {out.push(",")}
+        if i<names.len() {out.push("\"${names[i]}\"")} else {out.push("\"Synthetic belt ${i-383u64}\"")}
+    }
+    out.push("],\"frames\":[")
+    let .Some(first)=frame_json(sampler.integrator.base.view_of()) else {return .None}
+    out.push(first)
+    for k in 0u64..days {
+        sampler=sample_next(move sampler,86400.0,1.0,7200.0,1e-13,0.0001,1e-8,20000u64)
+        if !sampler.complete {return .None}
+        let .Some(frame)=frame_json(sampler.integrator.base.view_of()) else {return .None}
+        out.push(",");out.push(frame)
+    }
+    out.push("],\"accepted_steps\":${sampler.accepted},\"rejected_steps\":${sampler.rejected},\"spatial_accel_bound_max_m_s2\":${sampler.integrator.tree_peak_bound},\"spatial_potential_bound_max_m2_s2\":${sampler.integrator.tree_peak_potential},\"last_direct_interactions\":${sampler.integrator.tree.direct},\"last_group_interactions\":${sampler.integrator.tree.groups}}")
+    .Some(out)
+}

@@ -1,0 +1,222 @@
+namespace gravity
+
+// Binary spatial tree over minor bodies. Every source has a nonnegative GM.
+// Each node stores an enclosing sphere around its center of mass. The
+// second-order Taylor remainder after dipole cancellation bounds the
+// Newtonian force error by 16*GM*R²/(d-R)^4 and potential error by
+// 2*GM*R²/(d-R)^3 (safety factors above analytic 12 and 1).
+// These are real-arithmetic spatial approximation bounds, not directed
+// FP64 certificates or bounds on PN truncation/time integration.
+@derive(Copy)
+priv struct MinorNode {
+    lo:u64, hi:u64, left:u64, right:u64, mass:f64, center:math.DVec3, radius:f64,
+}
+priv fn empty_minor_node() -> MinorNode {MinorNode {lo:0u64,hi:0u64,left:0u64,right:0u64,mass:0.0,center:math.DVec3.ZERO,radius:0.0}}
+pub struct MinorTree {
+    priv nodes:Vec<MinorNode>,
+    priv ids:Vec<u64>,
+    priv rank:Vec<u64>,
+    priv used:u64,
+    priv second_root:u64,
+    priv x:Vec<f64>,
+    priv y:Vec<f64>,
+    priv z:Vec<f64>,
+    priv mu:Vec<f64>,
+    pub direct:u64,
+    pub groups:u64,
+    pub max_accel_bound:f64,
+    pub max_potential_bound:f64,
+}
+pub fn minor_tree(n:u64) -> MinorTree {
+    MinorTree {nodes:Vec.filled<MinorNode>(2u64*n,empty_minor_node()),ids:Vec.filled<u64>(n,0u64),rank:Vec.filled<u64>(n,0u64),used:0u64,second_root:0u64,x:Vec.filled<f64>(n,0.0),y:Vec.filled<f64>(n,0.0),z:Vec.filled<f64>(n,0.0),mu:Vec.filled<f64>(n,0.0),direct:0u64,groups:0u64,max_accel_bound:0.0,max_potential_bound:0.0}
+}
+priv fn tree_component(v:math.DVec3,a:u64) -> f64 {if a==0u64 {v.x} else if a==1u64 {v.y} else {v.z}}
+priv fn build_minor(mut tree:MinorTree,b:[Body],lo:u64,hi:u64,depth:u64) -> u64 {
+    let id=tree.used;tree.used+=1u64
+    let base=b[tree.ids[lo]].r
+    let min=base;let max=base
+    let moment=math.DVec3.ZERO;let mass=0.0
+    for k in lo..hi {
+        let p=b[tree.ids[k]]
+        min=math.DVec3.new(std.f64.min(min.x,p.r.x),std.f64.min(min.y,p.r.y),std.f64.min(min.z,p.r.z))
+        max=math.DVec3.new(std.f64.max(max.x,p.r.x),std.f64.max(max.y,p.r.y),std.f64.max(max.z,p.r.z))
+        moment=moment.add(p.r.sub(base).scale(p.mu));mass+=p.mu
+    }
+    let center=if mass>0.0 {base.add(moment.scale(1.0/mass))} else {base}
+    let radius=0.0
+    for k in lo..hi {radius=std.f64.max(radius,b[tree.ids[k]].r.sub(center).length())}
+    radius*=1.00000000000001
+    let node=MinorNode {lo,hi,left:0u64,right:0u64,mass,center,radius}
+    if hi-lo>8u64 && depth<48u64 && mass>0.0 {
+        let extent=max.sub(min)
+        let axis=if extent.x>=extent.y && extent.x>=extent.z {0u64} else if extent.y>=extent.z {1u64} else {2u64}
+        let pivot=tree_component(min,axis)+0.5*tree_component(extent,axis)
+        let mid=lo
+        for k in lo..hi {
+            if tree_component(b[tree.ids[k]].r,axis)<pivot {
+                let tmp=tree.ids[mid];tree.ids[mid]=tree.ids[k];tree.ids[k]=tmp;mid+=1u64
+            }
+        }
+        if mid>lo && mid<hi {
+            node.left=build_minor(mut tree,b,lo,mid,depth+1u64)
+            node.right=build_minor(mut tree,b,mid,hi,depth+1u64)
+        }
+    }
+    tree.nodes[id]=node
+    id
+}
+@derive(Copy)
+priv struct MinorSample {a:math.DVec3,u:f64,ea:f64,eu:f64,direct:u64,groups:u64,valid:bool}
+priv fn tree_sample(tree:MinorTree,b:[Body],i:u64,atol:f64,utol:f64) -> MinorSample {
+    let s=MinorSample {a:math.DVec3.ZERO,u:0.0,ea:0.0,eu:0.0,direct:0u64,groups:0u64,valid:true}
+    if tree.used==0u64 || tree.nodes[0].mass==0.0 {return s}
+    let stack:[u64;64]=[0u64;64];let size=1u64
+    if tree.second_root>0u64 {stack[1u64]=tree.second_root;size=2u64}
+    let rank=tree.rank[i]
+    let sx=std.simd.f64x4.splat(0.0);let sy=sx;let sz=sx;let su=sx
+    let px=std.simd.f64x4.splat(b[i].r.x);let py=std.simd.f64x4.splat(b[i].r.y);let pz=std.simd.f64x4.splat(b[i].r.z)
+    let one=std.simd.f64x4.splat(1.0)
+    while size>0u64 {
+        size-=1u64;let node=tree.nodes[stack[size]]
+        if node.mass==0.0 {continue}
+        let d=node.center.sub(b[i].r);let r=d.length()
+        let contains=rank>=node.lo && rank<node.hi
+        if !contains && node.left!=0u64 && r>2.0*node.radius {
+            let gap=r-node.radius
+            let q=node.radius/gap;let q2=q*q
+            let ea=16.0*node.mass*q2/(gap*gap)
+            let eu=2.0*node.mass*q2/gap
+            // Accumulate a global per-target error budget. Unlike a
+            // mass-proportional allocation, low-mass distant groups can
+            // use otherwise unused budget. The remaining budget never
+            // goes negative; later groups automatically refine.
+            if ea<=atol-s.ea && eu<=utol-s.eu {
+                let inv=1.0/r
+                s.a=s.a.add(d.scale(node.mass*inv*inv*inv));s.u+=node.mass*inv
+                s.ea+=ea;s.eu+=eu;s.groups+=1u64
+                continue
+            }
+        }
+        if node.left!=0u64 {
+            stack[size]=node.left;stack[size+1u64]=node.right;size+=2u64
+        } else {
+            let k=node.lo
+            while k<node.hi {
+                if node.hi-k>=4u64 && (rank<k || rank-k>=4u64) {
+                    let dx=std.simd.f64x4.load_slice(tree.x.view_of(),k)-px
+                    let dy=std.simd.f64x4.load_slice(tree.y.view_of(),k)-py
+                    let dz=std.simd.f64x4.load_slice(tree.z.view_of(),k)-pz
+                    let inv=one/std.simd.f64x4.sqrt(dx*dx+dy*dy+dz*dz)
+                    let mu=std.simd.f64x4.load_slice(tree.mu.view_of(),k)
+                    let u=mu*inv;let f=u*inv*inv
+                    sx+=dx*f;sy+=dy*f;sz+=dz*f;su+=u
+                    s.direct+=4u64;k+=4u64
+                    continue
+                }
+                let j=tree.ids[k];k+=1u64
+                if i==j || b[j].mu==0.0 {continue}
+                let d=b[j].r.sub(b[i].r);let q=d.length_sq()
+                if q<=0.0 || !q.is_finite(){s.valid=false;return s}
+                let inv=1.0/std.f64.sqrt(q)
+                s.a=s.a.add(d.scale(b[j].mu*inv*inv*inv));s.u+=b[j].mu*inv;s.direct+=1u64
+            }
+        }
+    }
+    s.a=s.a.add(math.DVec3.new(std.simd.f64x4.reduce_add(sx),std.simd.f64x4.reduce_add(sy),std.simd.f64x4.reduce_add(sz)))
+    s.u+=std.simd.f64x4.reduce_add(su)
+    s.valid=s.a.is_finite() && s.u.is_finite()
+    s
+}
+
+// The sparse cache has only major*n entries. Existing extended-force
+// routines are supported when their source is in the major prefix.
+pub fn sparse_force_workspace(n:u64,major:u64) -> ForceWorkspace {
+    let w=force_workspace(0u64)
+    w.n=n;w.a=Vec.filled<math.DVec3>(n,math.DVec3.ZERO);w.out=Vec.filled<math.DVec3>(n,math.DVec3.ZERO)
+    w.u=Vec.filled<f64>(n,0.0);w.inv=Vec.filled<f64>(n*major,0.0)
+    w
+}
+// Relative tolerances reference the direct major acceleration magnitude
+// and potential, with optional absolute floors for general N-body scenes.
+// tolerance=0 evaluates even minor-minor Newtonian pairs directly.
+pub fn evaluate_tree_prefix(b:[Body],mut tree:MinorTree,mut w:ForceWorkspace,major:u64,tolerance:f64,accel_floor:f64,potential_floor:f64) -> bool {
+    let n=b.len()
+    if n==0u64 || major>n || w.n!=n || w.inv.len()!=major*n || tree.ids.len()!=n || !tolerance.is_finite() || tolerance<0.0 || !accel_floor.is_finite() || accel_floor<0.0 || !potential_floor.is_finite() || potential_floor<0.0 {return false}
+    tree.used=0u64;tree.second_root=0u64;tree.direct=0u64;tree.groups=0u64;tree.max_accel_bound=0.0;tree.max_potential_bound=0.0
+    for i in 0u64..n {
+        if !b[i].mu.is_finite() || b[i].mu<0.0 || !b[i].r.is_finite() || !b[i].v.is_finite(){return false}
+        w.a[i]=math.DVec3.ZERO;w.u[i]=0.0
+    }
+    // Symmetric exact major interactions, including reactions.
+    for i in 0u64..major {for j in (i+1u64)..n {
+        let d=b[j].r.sub(b[i].r);let q=d.length_sq()
+        if q<=0.0 || !q.is_finite(){return false}
+        let inv=1.0/std.f64.sqrt(q);let g=d.scale(inv*inv*inv)
+        w.inv[i*n+j]=inv
+        if j<major {w.inv[j*n+i]=inv}
+        w.a[i]=w.a[i].add(g.scale(b[j].mu));w.a[j]=w.a[j].sub(g.scale(b[i].mu))
+        w.u[i]+=b[j].mu*inv;w.u[j]+=b[i].mu*inv
+        tree.direct+=2u64
+    }}
+    if major<n {
+        if tolerance==0.0 && accel_floor==0.0 && potential_floor==0.0 {
+            for i in major..n {for j in (i+1u64)..n {
+                let d=b[j].r.sub(b[i].r);let q=d.length_sq()
+                if q<=0.0 || !q.is_finite(){return false}
+                let inv=1.0/std.f64.sqrt(q);let g=d.scale(inv*inv*inv)
+                w.a[i]=w.a[i].add(g.scale(b[j].mu));w.a[j]=w.a[j].sub(g.scale(b[i].mu))
+                w.u[i]+=b[j].mu*inv;w.u[j]+=b[i].mu*inv;tree.direct+=2u64
+            }}
+        } else {
+            // Mass-stratified forest: a few heavy sources must not force
+            // an otherwise cheap cloud of light sources to open. Skip
+            // zero-GM tracer sources; all tracers still receive forces.
+            let count=0u64;let maxmu=0.0
+            for i in major..n {tree.rank[i]=n;if b[i].mu>0.0 {tree.ids[count]=i;count+=1u64;maxmu=std.f64.max(maxmu,b[i].mu)}}
+            if count>0u64 {
+                let split=0u64
+                for k in 0u64..count {
+                    if b[tree.ids[k]].mu>=maxmu*1e-5 {let tmp=tree.ids[split];tree.ids[split]=tree.ids[k];tree.ids[k]=tmp;split+=1u64}
+                }
+                if split>=16u64 && count-split>=16u64 {
+                    let root=build_minor(mut tree,b,0u64,split,0u64)
+                    tree.second_root=build_minor(mut tree,b,split,count,0u64)
+                    if !tree.nodes[root].mass.is_finite() || !tree.nodes[tree.second_root].mass.is_finite() || !tree.nodes[tree.second_root].radius.is_finite(){return false}
+                } else {
+                    let root=build_minor(mut tree,b,0u64,count,0u64)
+                    if !tree.nodes[root].mass.is_finite(){return false}
+                }
+                if !tree.nodes[0u64].radius.is_finite(){return false}
+            }
+            for k in 0u64..count {
+                let j=tree.ids[k];tree.rank[j]=k
+                tree.x[k]=b[j].r.x;tree.y[k]=b[j].r.y;tree.z[k]=b[j].r.z;tree.mu[k]=b[j].mu
+            }
+            for i in major..n {
+                let a0=w.a[i].length();let u0=w.u[i]
+                let s=tree_sample(tree,b,i,accel_floor+tolerance*a0,potential_floor+tolerance*u0)
+                if !s.valid {return false}
+                w.a[i]=w.a[i].add(s.a);w.u[i]+=s.u
+                tree.max_accel_bound=std.f64.max(tree.max_accel_bound,s.ea);tree.max_potential_bound=std.f64.max(tree.max_potential_bound,s.eu)
+                tree.direct+=s.direct;tree.groups+=s.groups
+            }
+        }
+    }
+    // EIH direct major-major and major-minor pairs. Tree potentials and
+    // accelerations enter the PN expression; no minor-minor direct PN.
+    for i in 0u64..n {
+        let a=w.a[i];let vi=b[i].v
+        let limit=if i<major {n} else {major}
+        for j in 0u64..limit {
+            if i==j || b[j].mu==0.0 {continue}
+            let d=b[i].r.sub(b[j].r)
+            let x=if i<major {w.inv[i*n+j]} else {w.inv[j*n+i]}
+            let vj=b[j].v;let radial=d.dot(vj)*x
+            let scalar=-4.0*w.u[i]-w.u[j]+vi.length_sq()+2.0*vj.length_sq()-4.0*vi.dot(vj)-1.5*radial*radial-0.5*d.dot(w.a[j])
+            let f=b[j].mu*x*x*x/(C*C)
+            a=a.add(d.scale(-f*scalar)).add(vi.sub(vj).scale(f*d.dot(vi.scale(4.0).sub(vj.scale(3.0))))).add(w.a[j].scale(3.5*b[j].mu*x/(C*C)))
+        }
+        w.out[i]=a
+    }
+    valid_eih_stage(b,w)
+}

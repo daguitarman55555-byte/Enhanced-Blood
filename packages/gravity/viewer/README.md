@@ -1,36 +1,43 @@
-# Solar system trajectory viewer
+# Gravity Observatory
 
-From the repository root, build the native Blood solver and generate a trajectory:
+Offline, interactive visualization of native Blood trajectory outputs. No
+gravity calculations are performed in JavaScript: the page renders and
+linearly interpolates the saved positions. All coordinates remain in SI, and the
+camera and physical radius display can be adjusted independently.
+
+## Build and launch with real native output
+
+From the repository root:
 
 ```sh
 mkdir -p build
 blood build gravity.main -o "$PWD/build/gravity"
-./build/gravity --solar-system 365 > build/solar-system.json
-cd packages/gravity
-python3 viewer/fetch_textures.py
-python3 -m http.server 8000
+./build/gravity --solar-large 384 365 > build/catalog.json
+./build/gravity --solar-large 2048 14 > build/massive.json
+./build/gravity --solar-tracers 8192 14 > build/tracers.json
+python3 packages/gravity/viewer/build_observatory.py build/Gravity_Observatory.html \
+    "Catalog=build/catalog.json" "Massive 2048=build/massive.json" "Tracers 8192=build/tracers.json"
 ```
 
-Open http://localhost:8000/viewer/ and load the generated
-`build/solar-system.json` using the file picker. The bundled
-`viewer/initial_state.json` contains the JPL Horizons starting state
-(JD 2460676.5 TDB) and `initial_preview.json` is an immediate single-frame
-preview. The data script regenerates these snapshots from the pinned observation
-record. Optional `--refresh PATH` writes a separate candidate observation
-archive; update native `solar.blood` deliberately if changing initial
-conditions. The default native solver integrates Pluto, 40 asteroids and 30 Kuiper
-Belt objects as invisible perturbers, with a 36-point prescribed ring;
-the ten displayed bodies remain unchanged. The JSON records the
-integrated body count and model label. `--solar-system-fast` produces a
-lower-cost preview; `--solar-system-pa-integrated` integrates the ring
-particles themselves. See the gravity package README for limitations.
+Open the generated HTML directly in a modern browser. It embeds the complete
+gzip-compressed trajectory JSON without quantization and the repository's
+planet textures. No internet, local server, or Three.js CDN is needed.
+Use Import trajectory to load another native JSON file. The browser can
+display up to 20,000 bodies and one million body-frame records.
 
-Positions are in meters. Frames are one simulated day apart; playback is
-30 samples/sec, not physical real time. Planet radii are exaggerated.
-Orbit controls: drag, scroll, right-drag. The viewer only displays native
-solver trajectories; the WebGL renderer does not compute gravity.
-Internet is required for the Three.js CDN. Eleven realistic Solar System Scope
-textures are bundled locally; the verified manifest pins their bytes and the
-fetch script restores a missing or modified file from Wikimedia Commons.
-Saturn ring UVs follow radial distance, with the bundled transparent ring map.
-See `../textures/ATTRIBUTION.md` and the manifest for CC BY 4.0 attribution.
+Controls: drag to rotate, Shift-drag to pan, wheel to zoom, click a body or
+search by name to inspect it. Switch inner/outer system views, focus a body,
+play/pause, change playback speed, or scrub the timeline. Planet markers may
+be exaggerated; the physical-radius setting has a subpixel visibility floor.
+Recorded paths are only actual samples, not predicted full Keplerian orbits.
+
+All 384 catalog bodies are displayed in the new large-N exports, including
+Pluto, the 343 asteroids and 30 KBOs. Added stress-test bodies are clearly
+marked synthetic; the massless mode additionally has no tracer backreaction.
+To run the source viewer without embedding, serve packages/gravity with a
+local HTTP server and open viewer/observatory.html, then import a trajectory.
+The older Three.js viewer is retained at viewer/index.html.
+
+Planet textures: Solar System Scope, CC BY 4.0, as documented in
+../textures/ATTRIBUTION.md. The background stars are decorative, not a
+measured sky catalog. Saturn's displayed rings and lighting are illustrative.

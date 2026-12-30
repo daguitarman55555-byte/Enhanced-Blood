@@ -413,3 +413,60 @@ workflow run), asset checksums, external ephemeris/refinement comparison,
 nonlinear ADM benchmark, experimental vacuum BSSN tests, the legacy
 366-frame solar output contract and the high-fidelity 731-frame default,
 refined and independently integrated ring comparison; full-catalog external accuracy, prefix/full agreement, independent spin, and rational-input certificate checks.
+
+## Pass 6: large-N tree backend and offline observatory
+
+The previous dense distance cache requires N² binary64 entries. The new
+native sparse path stores only the M×N major-source rows plus linear-size
+tree, state and stage arrays (M=11 for solar scenes). Its mass-stratified
+binary spatial forest groups distant minor bodies; near interactions use
+four-lane SIMD. Major-source Newtonian interactions and their reaction
+forces are direct, and EIH includes all direct pairs having a major body.
+The DE440 figures, delayed tides, prescribed PA, solar spin,
+radiation and ring are retained via the sparse major-source cache.
+
+Each node has a GM-weighted center and enclosing radius R. For distance
+d>2R from its center, the acceleration and potential truncation estimates
+are 16 GM R²/(d-R)^4 and 2 GM R²/(d-R)^3. They conservatively bound the
+real-arithmetic Taylor remainder of a monopole with zero dipole;
+the per-target sum is limited to the specified relative/absolute budget.
+These are analytic spatial bounds evaluated in FP64, **not** directed
+interval certificates, not full EIH error bounds, and not a guarantee
+on trajectory error. Opening is disabled for nodes containing the target;
+near sources resolve directly, without gravitational softening. Grouped
+minor-minor forces are not exactly pairwise antisymmetric; a direct mode
+is available for conservation-critical validation.
+
+The tree has typical somewhat-subquadratic to near N log N work for
+well-distributed, weak minor-body populations; worst-case traversal is
+still quadratic. Small systems or tight tolerances can be slower than
+dense SIMD. Only the sparse backend has linear-in-N workspace for fixed M.
+
+```sh
+./build/gravity --solar-large 384 365 > build/catalog.json
+./build/gravity --solar-large 2048 14 > build/massive.json
+./build/gravity --solar-large-strict 4096 1 > build/strict.json
+./build/gravity --solar-large-direct 4096 1 > build/direct.json
+./build/gravity --solar-tracers 20000 1 > build/tracers.json
+```
+
+The CLI supports 384–20,000 bodies, one-day samples and up to 800,000
+body-frame records per export. The usual tree tolerance is 1e-9 of the
+direct major-body Newtonian acceleration magnitude/potential; strict
+selects 1e-12. The adaptive DP5(4) tolerance is 1e-13 with a 7200 s maximum
+step and independent position/velocity absolute tolerances. The 384 JPL
+catalog bodies are unchanged; additional massive bodies are deterministic
+synthetic main-belt initial conditions sharing 1e9 m³/s² of GM. Additional
+tracer bodies have zero GM, receive gravity, and exert none. Neither set
+represents thousands of observed asteroids. To integrate user-supplied
+same-epoch observations, append their SI `Body` states and GM values to
+the catalog and call `large_solar_sampler_from_state`. For general scenes
+use `persistent_tree_integrator` or `persistent_tree_with_floors`, supplying
+a major prefix length and (for the latter) absolute acceleration and
+potential floors. A zero major count gives Newtonian dynamics only.
+
+See `viewer/README.md` for an offline visualization with all exported
+bodies and embedded realistic textures, camera controls, focus/search,
+timeline and trajectory import. The physical engine remains Blood;
+JavaScript is presentation only. Benchmarks and direct-reference
+comparisons are recorded in `reference/large-n-results.json`.

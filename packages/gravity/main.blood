@@ -55,6 +55,16 @@ pub fn central_step(mu: f64, b: Body, h: f64) -> Body {
 
 pub fn main() needs { std.sys.Stdio, std.sys.Env } fails { std.sys.IoError } {
     let args=std.os.args()
+    if args.len()==3u64 && (args[0]=="--solar-large" || args[0]=="--solar-large-direct" || args[0]=="--solar-large-strict" || args[0]=="--solar-tracers") {
+        let result=try {
+            let n=std.bigint.BigInt.parse(args[1])?.to_u64_checked()?
+            let days=std.bigint.BigInt.parse(args[2])?.to_u64_checked()?
+            let tolerance=if args[0]=="--solar-large-direct" {0.0} else if args[0]=="--solar-large-strict" {1e-12} else {1e-9}
+            match large_solar_trajectory_mode(n,days,tolerance,args[0]=="--solar-tracers") {.Some(json)=>json,.None=>"FAILED large trajectory"}
+        } catch {std.Malformed {..} | std.Overflow {} => "INVALID arguments"}
+        std.sys.Stdio.write_out("${result}\n")?
+        return
+    }
     if args.len()==3u64 && args[0]=="--adm-benchmark" {
         let output=try {
             let n=std.bigint.BigInt.parse(args[1])?.to_u64_checked()?
