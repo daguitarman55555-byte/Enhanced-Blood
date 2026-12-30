@@ -2,12 +2,7 @@ namespace gravity
 
 // Synchronous RK4 stages; every body sees the same stage time.
 pub fn rhs(b: [Body]) -> Vec<math.DVec3> {
-    let u = potentials(b)
-    let an = Vec.with_capacity<math.DVec3>(b.len())
-    for i in 0u64..b.len() { an.push(acceleration(b,i)) }
-    let out = Vec.with_capacity<math.DVec3>(b.len())
-    for i in 0u64..b.len() { out.push(eih_acceleration(b,u.view_of(),an.view_of(),i)) }
-    out
+    rhs_pairwise(b)
 }
 
 priv fn stage(b: [Body], v: [Body], a: [math.DVec3], h: f64) -> Vec<Body> {
