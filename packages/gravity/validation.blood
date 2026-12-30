@@ -1,0 +1,45 @@
+namespace gravity
+
+pub struct ForceParity {
+    pub max_absolute: f64,
+    pub max_relative: f64,
+    pub passed: bool,
+}
+
+pub fn force_parity(b: [Body], lanes: u64, atol: f64, rtol: f64) -> ForceParity {
+    let n = b.len()
+    let ref_force = evaluate_workspace(b,force_workspace(n))
+    let candidate = if lanes == 4u64 { evaluate_simd(b,force_workspace(n)) } else if lanes == 2u64 { evaluate_simd2(b,force_workspace(n)) } else { evaluate_workspace(b,force_workspace(n)) }
+    let absolute = 0.0
+    let relative = 0.0
+    let passed = std.f64.is_finite(atol) && std.f64.is_finite(rtol) && atol > 0.0 && rtol >= 0.0
+    for i in 0u64..n {
+        let a = ref_force.out[i]
+        let v = candidate.out[i]
+        let err = a.sub(v).length()
+        let scale = std.f64.max(a.length(),v.length())
+        if !std.f64.is_finite(err) || !std.f64.is_finite(scale) {
+            passed = false
+        } else {
+            absolute = std.f64.max(absolute,err)
+            relative = std.f64.max(relative,err/std.f64.max(scale,atol))
+            if err > atol+rtol*scale { passed = false }
+        }
+    }
+    ForceParity { max_absolute:absolute,max_relative:relative,passed }
+}
+
+// Select by externally measured times only after numerical parity succeeds.
+// Timing is deliberately separate from the physics kernel.
+pub fn validated_lanes(b: [Body], scalar_time: f64, simd2_time: f64, simd4_time: f64, atol: f64, rtol: f64) -> u64 {
+    let lanes = 1u64
+    let best = scalar_time
+    if !std.f64.is_finite(best) || best <= 0.0 { return lanes }
+    if std.f64.is_finite(simd2_time) && simd2_time > 0.0 && simd2_time < best {
+        if force_parity(b,2u64,atol,rtol).passed { lanes = 2u64; best = simd2_time }
+    }
+    if std.f64.is_finite(simd4_time) && simd4_time > 0.0 && simd4_time < best {
+        if force_parity(b,4u64,atol,rtol).passed { lanes = 4u64 }
+    }
+    lanes
+}
