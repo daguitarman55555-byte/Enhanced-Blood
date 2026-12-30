@@ -19,11 +19,12 @@ p.add_argument("--timeout",type=int,default=120)
 p.add_argument("--max-batches",type=int,default=0,help="0 = no cap; set for long scans")
 p.add_argument("--resume",action="store_true")
 p.add_argument("--small-first",action="store_true",help="schedule smaller source files first, useful for expensive compiler-wide audits")
+p.add_argument("--coalesce",type=int,default=1,help="try clean groups of singleton batches, falling back to individual lint on any diagnostic or failure")
 p.add_argument("--compact",action="store_true",help="retain warning/error detail and aggregate advice by rule for portable checkpoints")
 a=p.parse_args()
 root=pathlib.Path(a.root).resolve()
 out=(root/a.out).resolve()
-if not root.is_dir() or not out.is_relative_to(root) or out.suffix!=".json" or not 1<=a.batch_size<=128 or not 1<=a.timeout<=1800 or a.max_batches<0:
+if not root.is_dir() or not out.is_relative_to(root) or out.suffix!=".json" or not 1<=a.batch_size<=128 or not 1<=a.timeout<=1800 or a.max_batches<0 or not 1<=a.coalesce<=16 or (a.coalesce>1 and a.batch_size!=1):
     p.error("invalid root, output, batch or timeout")
 files=set()
 for scope in a.scope:
@@ -73,10 +74,8 @@ attempted=0
 previous={b["index"] for b in report["batches"]}
 pending=[i for i in range(len(batches)) if i not in done]
 pending.sort(key=lambda i:(i in previous,i))
-for i in pending:
+def run_batch(i):
     batch=batches[i]
-    if a.max_batches and attempted>=a.max_batches:break
-    attempted+=1
     item={"index":i,"files":batch,"completed":False}
     try:
         r=subprocess.run([compiler,"--json","lint",*batch],cwd=root,text=True,capture_output=True,timeout=a.timeout)
@@ -92,9 +91,52 @@ for i in pending:
         else:item["error"]=str(data)[:2000]
     except (subprocess.TimeoutExpired,OSError,ValueError) as err:
         item["error"]=type(err).__name__
-    report["batches"]=[x for x in report["batches"] if x["index"]!=i]+[item]
+    return item
+
+def record(items):
+    indices={item["index"] for item in items}
+    report["batches"]=[x for x in report["batches"] if x["index"] not in indices]+items
     report["batches"].sort(key=lambda x:x["index"])
     save()
+
+def try_clean_group(indices):
+    paths=[batches[i][0] for i in indices]
+    try:
+        r=subprocess.run([compiler,"--json","lint",*paths],cwd=root,text=True,capture_output=True,timeout=a.timeout)
+        data=json.loads(r.stdout)
+        # Never split a nonempty diagnostic report or infer per-file findings.
+        # Only a successful all-zero group may credit each constituent file.
+        if (r.returncode==0 and isinstance(data,dict) and
+            all(data.get(k)==0 for k in ("count","errors","warnings","advice")) and
+            data.get("findings")==[]):
+            if a.compact:data["advice_by_rule"]={}
+            return [{"index":i,"files":batches[i],"completed":True,"exit_code":0,
+                     "result":data,"coalesced_indices":indices} for i in indices]
+    except (subprocess.TimeoutExpired,OSError,ValueError):
+        pass
+    return None
+
+pos=0
+group_misses=0
+while pos<len(pending):
+    remaining=(a.max_batches-attempted) if a.max_batches else len(pending)-pos
+    if remaining<=0:break
+    size=min(a.coalesce,remaining,len(pending)-pos) if group_misses<2 else 1
+    indices=pending[pos:pos+size]
+    # Only coalesce fresh work. Failed old batches get individual retries.
+    if any(i in previous for i in indices):indices=indices[:1]
+    if len(indices)>1:
+        result=try_clean_group(indices)
+        if result is not None:
+            record(result)
+            group_misses=0
+        else:
+            group_misses+=1
+            for i in indices:record([run_batch(i)])
+    else:
+        record([run_batch(indices[0])])
+    attempted+=len(indices)
+    pos+=len(indices)
 save()
 print(json.dumps({k:report[k] for k in ("files","completed_files","complete")}))
 sys.exit(0 if report["complete"] else 2)

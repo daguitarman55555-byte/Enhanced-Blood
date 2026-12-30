@@ -49,14 +49,16 @@ jobs:
         run: |
           set -euo pipefail
           blood --version
+          python3 tests/audit_resume_contract.py
+          python3 tests/audit_coalesce_contract.py
           free -h
           bash scripts/apply-patches.sh
           mkdir -p upstream/build
-          cp docs/audits/compiler-small-v6.json upstream/build/compiler-small-v5.json
+          cp docs/audits/compiler-small-v9.json upstream/build/compiler-small-v5.json
           # Try staging a fresh store. Do not bypass accepted-head or drift checks.
           (cd upstream && timeout 120 blood load --stage-only .) || echo "stage-only unavailable; using normal lint route"
           set +e
-          timeout 660 python3 scripts/audit-source.py --root upstream --scope compiler --batch-size 1 --small-first --timeout 45 --max-batches 80 --compact --out build/compiler-small-v5.json --resume
+          timeout 660 python3 scripts/audit-source.py --root upstream --scope compiler --batch-size 1 --small-first --timeout 45 --max-batches 240 --coalesce 4 --compact --out build/compiler-small-v5.json --resume
           status=$?
           set -e
           echo "AUDIT_COMMAND_EXIT=$status"
