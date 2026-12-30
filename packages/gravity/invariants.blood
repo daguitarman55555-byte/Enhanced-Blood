@@ -1,0 +1,41 @@
+namespace gravity
+
+// EIH conserved quantities through O(c^-2), scaled by G.
+// Assumes isolated, nonspinning point masses in harmonic coordinates.
+// Higher PN terms and radiation reaction are not included.
+pub struct Invariants1PN {
+    pub g_energy: f64,
+    pub g_momentum: math.DVec3,
+    pub g_angular_momentum: math.DVec3,
+}
+
+pub fn invariants_1pn(b: [Body]) -> Invariants1PN {
+    let e = 0.0
+    let p = math.DVec3.ZERO
+    let l = math.DVec3.ZERO
+    let ic2 = 1.0/(C*C)
+    for i in 0u64..b.len() {
+        let bi = b[i]
+        let vi2 = bi.v.length_sq()
+        let ui = 0.0
+        let pi = bi.v.scale(bi.mu*(1.0+0.5*vi2*ic2))
+        e += bi.mu*(0.5*vi2+0.375*vi2*vi2*ic2)
+        for j in 0u64..b.len() {
+            if i == j { continue }
+            let bj = b[j]
+            let d = bi.r.sub(bj.r)
+            let r = d.length()
+            let nij = d.scale(1.0/r)
+            let pair = bi.mu*bj.mu/r
+            ui += bj.mu/r
+            let vv = bi.v.dot(bj.v)
+            let radial = nij.dot(bi.v)*nij.dot(bj.v)
+            e += 0.5*pair*(-1.0+ic2*(1.5*(vi2+bj.v.length_sq())-3.5*vv-0.5*radial))
+            pi = pi.add(bi.v.scale(3.0*pair*ic2)).sub(bj.v.scale(3.5*pair*ic2)).sub(nij.scale(0.5*pair*ic2*nij.dot(bj.v)))
+        }
+        e += 0.5*bi.mu*ui*ui*ic2
+        p = p.add(pi)
+        l = l.add(math.DVec3.new(bi.r.y*pi.z-bi.r.z*pi.y,bi.r.z*pi.x-bi.r.x*pi.z,bi.r.x*pi.y-bi.r.y*pi.x))
+    }
+    Invariants1PN { g_energy:e,g_momentum:p,g_angular_momentum:l }
+}
