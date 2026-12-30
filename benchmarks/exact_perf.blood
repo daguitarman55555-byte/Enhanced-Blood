@@ -1,0 +1,51 @@
+namespace exactbench
+
+priv fn bench_expression(value: str, n: u64) -> (u64, u64, u64) fails { exact.EvalError, std.Malformed, std.DivByZero, std.Overflow } {
+    let _warm = exact.evaluate(value)?
+    let alloc_before = std.perf.heap_allocs()
+    let time_before = std.perf.now_ns()
+    let sum = 0u64
+    for _ in 0u64..n {
+        let x = exact.evaluate(value)?
+        sum += x.num().bit_len().black_box()
+    }
+    (std.perf.now_ns() - time_before, std.perf.heap_allocs() - alloc_before, sum)
+}
+
+priv fn bench_matrix(dense: bool, n: u64) -> (u64, u64, u64) fails { exact.EvalError, std.DivByZero } {
+    let size = 12u64
+    let input = Vec.with_capacity<rational.Rational>(size*(size+1u64))
+    for i in 0u64..size {
+        let sum = 0i64
+        for j in 0u64..size {
+            let val = if i==j { 20i64 } else if dense { ((i+j)%5u64).to_i64() } else { 0i64 }
+            input.push(rational.Rational.from_i64(val))
+            sum += val
+        }
+        input.push(rational.Rational.from_i64(sum))
+    }
+    let _warm = exact.solve_linear(input.view_of(),size,size)?
+    let start = std.perf.now_ns()
+    let before = std.perf.heap_allocs()
+    let correct = 0u64
+    for _ in 0u64..n {
+        let x = exact.solve_linear(input.view_of(),size,size)?
+        if exact.verify_linear(input.view_of(),size,size,x)? {
+            correct += 1u64.black_box()
+        }
+    }
+    (std.perf.now_ns()-start,std.perf.heap_allocs()-before,correct)
+}
+
+pub fn main() needs { std.sys.Stdio } fails { std.sys.IoError, exact.EvalError, std.Malformed, std.DivByZero, std.Overflow } {
+    for _ in 0u64..9u64 {
+        for (label,expr,count) in [("rational-small","(1/3+2/7)*5/11-1/4",5000u64),("rational-large","(2^1024+7)/(2^1023+9)+1/17",1000u64)] {
+            let (ns,alloc,sum)=bench_expression(expr,count)?
+            std.sys.Stdio.write_out("${label},${count},${ns},${alloc},${sum}\n")?
+        }
+        for (label,dense,count) in [("linear-sparse",false,50u64),("linear-dense",true,25u64)] {
+            let (ns,alloc,sum)=bench_matrix(dense,count)?
+            std.sys.Stdio.write_out("${label},${count},${ns},${alloc},${sum}\n")?
+        }
+    }
+}

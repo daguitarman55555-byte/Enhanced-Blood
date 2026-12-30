@@ -26,8 +26,9 @@ priv fn format_pivots(values: [u64]) -> str {
 
 priv fn small_nat(s: str) -> u64 fails { EvalError, std.Malformed, std.DivByZero, std.Overflow } {
     let x = evaluate(s)?
-    if x.den().bit_len() != 1u64 || x.num().bit_len() > 10u64 { fail EvalError.Limit {} }
-    let n = x.num().to_i64_checked()?
+    let (nb, db) = x.bit_lengths()
+    if db != 1u64 || nb > 10u64 { fail EvalError.Limit {} }
+    let (n, _) = x.to_ratio_i64()?
     if n < 0i64 { fail EvalError.Limit {} }
     n.to_u64()
 }

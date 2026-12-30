@@ -2,16 +2,19 @@
 
 Experimental extension of the Blood language for rigorous scientific computing and AI-assisted programming. The complete upstream source is pinned as a Git submodule; enhancements are maintained as reviewable patches until their test and release gates pass.
 
-## Current scope (0.0.2, development)
+## Current scope (0.0.3, development)
 
 - Blood 0.0.26 baseline, upstream commit `5e39bf1df33b6f948a10ad29dc8060682bf0233d`.
 - Native Blood exact rational expression evaluator; uses upstream `rational` and `std.bigint` rather than floating point.
 - Measured signed power-of-two BigInt exponentiation optimization (8.78–481.22x on three targeted workloads; non-dyadic controls within 3.5%).
 - Exact polynomial calculus, rational rectangular linear systems, and independently checkable certificates.
-- AI-friendly JSON result protocol and an inspector for compiler diagnostics, lints, module maps and source outlines.
+- AI-friendly JSON result protocol, batched compiler inspection, and a compiler-resolved code map with an offline interactive viewer.
+- Allocation-free rational size checks and sparse linear-algebra fast paths.
 - Native tests and an independent deterministic Python Fraction oracle.
 
 This is not a finished compiler or general-purpose mathematical solver. The supported arithmetic subset is evaluated exactly; other forms must not be presented as proven answers. See [roadmap](docs/ROADMAP.md), [validation](docs/VALIDATION.md), [benchmarks](docs/BENCHMARKS.md), and [certificate protocol](docs/EXACT_API.md).
+
+See [v0.0.3 audit and benchmarks](docs/AUDIT_003.md) for the latest audit.
 
 ## Getting started
 
@@ -76,3 +79,22 @@ bash scripts/test-enhanced-toolchain.sh
 ~~~
 
 It stages a new sealed standard-library store and runs the exact library tests using that store. Full self-hosting of the compiler is still a separate release gate.
+
+
+## Code map
+
+~~~sh
+./blood-map --html
+# Open build/code-map.html; AI-readable graph is build/code-map.json.
+./blood-map --focus exact.solve_linear --depth 1
+~~~
+
+The map uses Blood compiler bindings, includes private functions and tests, labels conservative call candidates, and provides source paths, signatures, file/module dependencies and compiler hotspot hints. Focus queries read the existing graph snapshot instantly without another compiler invocation. See [code map usage and scope](docs/CODE_MAP.md).
+
+For a resumable compiler-lint audit with per-file coverage counts:
+
+~~~sh
+python3 scripts/audit-source.py
+~~~
+
+See the audit document for full upstream batch options and execution limits.

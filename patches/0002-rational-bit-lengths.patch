@@ -1,0 +1,44 @@
+diff --git a/pkg/rational/rational.blood b/pkg/rational/rational.blood
+index 0b09d19..623f84d 100644
+--- a/pkg/rational/rational.blood
++++ b/pkg/rational/rational.blood
+@@ -278,6 +278,19 @@ pub fn Rational.signum(x: Rational) -> i64 {
+     }
+ }
+ 
++/// Significant bits of the absolute numerator and positive denominator.
++/// Does not allocate or construct temporary BigInts.
++@inline
++pub fn Rational.bit_lengths(x: Rational) -> (u64, u64) {
++    match x.repr {
++        Repr.Small { num, den } => {
++            let n = std.i64.unsigned_abs(num)
++            (64u64 - n.leading_zeros(), 64u64 - den.leading_zeros())
++        },
++        Repr.Big { num, den } => (num.bit_len(), den.bit_len()),
++    }
++}
++
+ /// Returns the canonical signed numerator as a `BigInt`.
+ pub fn Rational.num(x: Rational) -> std.bigint.BigInt {
+     match x.repr {
+diff --git a/pkg/rational/rational_tests.blood b/pkg/rational/rational_tests.blood
+index b6cc885..c694a22 100644
+--- a/pkg/rational/rational_tests.blood
++++ b/pkg/rational/rational_tests.blood
+@@ -558,3 +558,15 @@ test "rem avoids allocating oversized quotients and reduces 128-bit intermediate
+     assert (try rational.Rational.from_i64(std.i64.MAX).rem(rational.Rational.zero())) is .Err
+     assert (try rational.Rational.zero().rem(rational.Rational.zero())) is .Err
+ }
++
++test "bit_lengths matches canonical bigint sizes without allocation" {
++    for text in ["0", "1", "-1", "-9223372036854775808", "1/18446744073709551615", "340282366920938463463374607431768211455/3", "-1/340282366920938463463374607431768211455"] {
++        let x = rational.Rational.parse(text)?
++        let expected = (x.num().bit_len(), x.den().bit_len())
++        let before = std.perf.heap_allocs()
++        let actual = x.bit_lengths()
++        let after = std.perf.heap_allocs()
++        assert actual == expected
++        assert after == before
++    }
++}

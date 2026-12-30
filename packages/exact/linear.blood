@@ -19,6 +19,7 @@ pub enum LinearSolution {
 priv fn dot_row(matrix: [rational.Rational], vector: [rational.Rational], row: u64, width: u64, cols: u64) -> rational.Rational fails { EvalError } {
     let sum = rational.Rational.zero()
     for c in 0u64..cols {
+        if matrix[row * width + c].is_zero() || vector[c].is_zero() { continue }
         let term = bounded(move matrix[row * width + c].mul(vector[c]))?
         sum = bounded(move sum.add(term))?
     }
@@ -28,6 +29,7 @@ priv fn dot_row(matrix: [rational.Rational], vector: [rational.Rational], row: u
 priv fn column_mix(matrix: [rational.Rational], weights: [rational.Rational], width: u64, col: u64) -> rational.Rational fails { EvalError } {
     let sum = rational.Rational.zero()
     for r in 0u64..weights.len() {
+        if weights[r].is_zero() || matrix[r * width + col].is_zero() { continue }
         let term = bounded(move weights[r].mul(matrix[r * width + col]))?
         sum = bounded(move sum.add(term))?
     }
@@ -39,12 +41,12 @@ pub fn verify_linear(input: [rational.Rational], rows: u64, cols: u64, result: L
     if rows == 0u64 || cols == 0u64 || rows > 16u64 || cols > 16u64 || input.len() != rows * (cols + 1u64) {
         return false
     }
-    for v in input { let _v = bounded(move v.clone())? }
+    for v in input { check_bound(v)? }
     let width = cols + 1u64
     match result {
         .Inconsistent { witness } => {
             if witness.len() != rows { return false }
-            for v in witness { let _v = bounded(move v.clone())? }
+            for v in witness { check_bound(v)? }
             let w = witness.view_of()
             for c in 0u64..cols {
                 if !column_mix(input, w, width, c)?.is_zero() { return false }
@@ -56,9 +58,9 @@ pub fn verify_linear(input: [rational.Rational], rows: u64, cols: u64, result: L
             if rank > rows || rank > cols || value.particular.len() != cols || value.basis.len() != (cols - rank) * cols || value.witness.len() != rank * rows {
                 return false
             }
-            for v in value.particular { let _v = bounded(move v.clone())? }
-            for v in value.basis { let _v = bounded(move v.clone())? }
-            for v in value.witness { let _v = bounded(move v.clone())? }
+            for v in value.particular { check_bound(v)? }
+            for v in value.basis { check_bound(v)? }
+            for v in value.witness { check_bound(v)? }
             for i in 0u64..rank {
                 let p = value.pivots[i]
                 if p >= cols || (i > 0u64 && p <= value.pivots[i - 1u64]) { return false }
@@ -140,14 +142,18 @@ pub fn solve_linear(input: [rational.Rational], rows: u64, cols: u64) -> LinearS
             }
         }
         let pivot = a[rank * width + c].clone()
-        for j in c..width {
-            a[rank * width + j] = bounded(move a[rank * width + j].div(pivot)?)?
+        if !pivot.is_one() {
+            for j in c..width {
+                a[rank * width + j] = bounded(move a[rank * width + j].div(pivot)?)?
+            }
         }
         for r in 0u64..rows {
             if r == rank { continue }
             let scale = a[r * width + c].clone()
             if scale.is_zero() { continue }
-            for j in c..width {
+            a[r * width + c] = rational.Rational.zero()
+            for j in (c + 1u64)..width {
+                if a[rank * width + j].is_zero() { continue }
                 let term = bounded(move scale.mul(a[rank * width + j]))?
                 a[r * width + j] = bounded(move a[r * width + j].sub(term))?
             }

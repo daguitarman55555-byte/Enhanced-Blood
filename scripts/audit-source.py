@@ -1,0 +1,88 @@
+#!/usr/bin/env python3
+"""Bounded, resumable compiler lint batches with explicit source-file coverage."""
+import argparse
+import hashlib
+import json
+import os
+import pathlib
+import subprocess
+import sys
+import tempfile
+
+p=argparse.ArgumentParser()
+p.add_argument("--root",default=".")
+p.add_argument("--scope",nargs="+",default=["packages/exact","upstream/pkg/rational"])
+p.add_argument("--out",default="build/source-audit.json")
+p.add_argument("--batch-size",type=int,default=32)
+p.add_argument("--timeout",type=int,default=120)
+p.add_argument("--max-batches",type=int,default=0,help="0 = no cap; set for long scans")
+p.add_argument("--resume",action="store_true")
+a=p.parse_args()
+root=pathlib.Path(a.root).resolve()
+out=(root/a.out).resolve()
+if not root.is_dir() or not out.is_relative_to(root) or out.suffix!=".json" or not 1<=a.batch_size<=128 or not 1<=a.timeout<=1800 or a.max_batches<0:
+    p.error("invalid root, output, batch or timeout")
+files=set()
+for scope in a.scope:
+    path=(root/scope).resolve()
+    if not path.is_relative_to(root) or not path.exists():
+        p.error("scope must be an existing path inside root")
+    for f in (path.rglob("*.blood") if path.is_dir() else [path]):
+        if f.is_file() and f.suffix==".blood" and f.resolve().is_relative_to(root) and not f.is_symlink():
+            rel=str(f.relative_to(root))
+            # These are manifest data files, not lintable definitions.
+            if f.name not in {"workspace.blood","package.blood"}:
+                files.add(rel)
+if not files:p.error("no Blood source files selected")
+compiler=os.environ.get("BLOOD_BIN","blood")
+def digest():
+    # Hash the complete selected input set, not just the current batch, because
+    # cross-file dependencies can affect diagnostics. Outside-scope changes are
+    # not covered by this fingerprint, so resume is only for unchanged workspaces.
+    h=hashlib.sha256()
+    h.update(subprocess.check_output([compiler,"--version"],cwd=root,timeout=10))
+    h.update(os.environ.get("BLOOD_STD_STORE","").encode())
+    for name in sorted(files):
+        h.update(name.encode()+b"\0")
+        h.update(hashlib.sha256((root/name).read_bytes()).digest())
+    return h.hexdigest()
+fingerprint=digest()
+ordered=sorted(files)
+batches=[ordered[i:i+a.batch_size] for i in range(0,len(ordered),a.batch_size)]
+report={"schema_version":1,"fingerprint":fingerprint,"scope":a.scope,"files":len(ordered),
+        "batch_size":a.batch_size,"batches":[]}
+if a.resume and out.exists():
+    old=json.loads(out.read_text())
+    if old.get("fingerprint")!=fingerprint or old.get("batch_size")!=a.batch_size:
+        p.error("audit inputs changed; restart without --resume")
+    report=old
+def save():
+    report["completed_files"]=sum(len(b["files"]) for b in report["batches"] if b.get("completed"))
+    report["complete"]=report["completed_files"]==len(ordered)
+    out.parent.mkdir(parents=True,exist_ok=True)
+    with tempfile.NamedTemporaryFile("w",encoding="utf-8",dir=out.parent,delete=False) as f:
+        tmp=pathlib.Path(f.name);json.dump(report,f,separators=(",",":"));f.write("\n")
+    tmp.replace(out)
+done={b["index"]:b for b in report["batches"] if b.get("completed")}
+attempted=0
+for i,batch in enumerate(batches):
+    if i in done:continue
+    if a.max_batches and attempted>=a.max_batches:break
+    attempted+=1
+    item={"index":i,"files":batch,"completed":False}
+    try:
+        r=subprocess.run([compiler,"--json","lint",*batch],cwd=root,text=True,capture_output=True,timeout=a.timeout)
+        item["exit_code"]=r.returncode
+        data=json.loads(r.stdout)
+        # A warning exit is still a completed analysis with actionable findings.
+        if r.returncode in (0,1) and isinstance(data,dict) and "findings" in data:
+            item["result"]=data;item["completed"]=True
+        else:item["error"]=str(data)[:2000]
+    except (subprocess.TimeoutExpired,OSError,ValueError) as err:
+        item["error"]=type(err).__name__
+    report["batches"]=[x for x in report["batches"] if x["index"]!=i]+[item]
+    report["batches"].sort(key=lambda x:x["index"])
+    save()
+save()
+print(json.dumps({k:report[k] for k in ("files","completed_files","complete")}))
+sys.exit(0 if report["complete"] else 2)

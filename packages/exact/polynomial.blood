@@ -6,7 +6,8 @@ pub fn differentiate(coeffs: [rational.Rational], order: u64) -> Vec<rational.Ra
     if coeffs.len() == 0u64 || coeffs.len() > 257u64 || order > 256u64 {
         fail EvalError.Limit {}
     }
-    let out = Vec.with_capacity<rational.Rational>(coeffs.len())
+    for c in coeffs { check_bound(c)? }
+    let out = Vec.with_capacity<rational.Rational>(if order >= coeffs.len() { 1u64 } else { coeffs.len() - order })
     if order >= coeffs.len() {
         out.push(rational.Rational.zero())
         return out
@@ -43,7 +44,7 @@ pub fn integrate(coeffs: [rational.Rational], order: u64) -> Vec<rational.Ration
 /// Horner evaluation is exact over Q, with an explicit intermediate size budget.
 pub fn polynomial_at(coeffs: [rational.Rational], x: rational.Rational) -> rational.Rational fails { EvalError } {
     if coeffs.len() == 0u64 || coeffs.len() > 257u64 { fail EvalError.Limit {} }
-    let _x = bounded(move x.clone())?
+    check_bound(x)?
     let a = rational.Rational.zero()
     let i = coeffs.len()
     while i > 0u64 {

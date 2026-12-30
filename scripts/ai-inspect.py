@@ -23,9 +23,9 @@ if args.entry.startswith("-") or rel.startswith("-"):
     parser.error("entry and path cannot be flags")
 compiler = os.environ.get("BLOOD_BIN", "blood")
 
-def query(verb, target):
+def query(verb, target, *flags):
     try:
-        p = subprocess.run([compiler, "--json", verb, target], cwd=root, capture_output=True,
+        p = subprocess.run([compiler, "--json", verb, *flags, target], cwd=root, capture_output=True,
                            text=True, timeout=args.timeout, check=False)
     except (OSError, subprocess.TimeoutExpired) as exc:
         return {"available":False,"error":type(exc).__name__}
@@ -38,14 +38,19 @@ def query(verb, target):
 check = query("check", args.entry)
 lint = query("lint", rel)
 module_map = query("map", rel)
-files = sorted(path.rglob("*.blood")) if path.is_dir() else [path]
-if len(files)>64:
-    parser.error("inspect at most 64 Blood source files per invocation")
-outlines = {str(f.relative_to(root)):query("map",str(f.relative_to(root))) for f in files
-            if f.resolve().is_relative_to(root) and not f.is_symlink()}
+# The compiler can emit all symbol outlines in one query, including private
+# definitions and tests. Group by source file instead of spawning N processes.
+outline = query("map", rel, "--outline", "--all")
+outlines = {}
+if outline.get("available") and isinstance(outline.get("data"),list):
+    for row in outline["data"]:
+        file = row["file"]
+        outlines.setdefault(file,{"available":True,"exit_code":0,"data":[]})["data"].append(row)
+else:
+    outline["available"] = False
 ok = all(item.get("available") and item.get("exit_code")==0
-         for item in (check,lint,module_map,*outlines.values()))
+         for item in (check,lint,module_map,outline))
 print(json.dumps({"schema_version":1,"ok":ok,"check":check,"lint":lint,
-                  "module_map":module_map,"outlines":outlines},
+                  "module_map":module_map,"outline_query":{k:v for k,v in outline.items() if k!="data"},"outlines":outlines},
                  separators=(",",":")))
 sys.exit(0 if ok else 1)

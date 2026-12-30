@@ -21,14 +21,19 @@ priv fn peek(src: [u8], mut p: Parser) -> u8 {
     0u8
 }
 
-priv fn bounded(move x: rational.Rational) -> rational.Rational fails { EvalError } {
-    if x.num().bit_len() > 8192u64 || x.den().bit_len() > 8192u64 {
+priv fn check_bound(x: rational.Rational) fails { EvalError } {
+    let (n, d) = x.bit_lengths()
+    if n > 8192u64 || d > 8192u64 {
         fail EvalError.Limit {}
     }
+}
+
+priv fn bounded(move x: rational.Rational) -> rational.Rational fails { EvalError } {
+    check_bound(x)?
     x
 }
 
-priv fn number(src: [u8], mut p: Parser) -> rational.Rational fails { EvalError, std.Malformed, std.DivByZero } {
+priv fn number(src: [u8], mut p: Parser, syntax_only: bool) -> rational.Rational fails { EvalError, std.Malformed, std.DivByZero } {
     let start = p.at
     while p.at < src.len() {
         let c = src[p.at]
@@ -37,25 +42,34 @@ priv fn number(src: [u8], mut p: Parser) -> rational.Rational fails { EvalError,
     }
     if p.at == start { fail EvalError.Syntax { at: p.at } }
     if p.at - start > 256u64 { fail EvalError.Limit {} }
+    if syntax_only {
+        let dots = 0u64
+        let digits = 0u64
+        for i in start..p.at {
+            if src[i] == 46u8 { dots += 1u64 } else { digits += 1u64 }
+        }
+        if dots > 1u64 || digits == 0u64 { fail EvalError.Syntax { at: start } }
+        return rational.Rational.zero()
+    }
     bounded(move rational.Rational.parse_bytes(src[start..p.at])?)?
 }
 
 // Pratt parser. Powers associate right; unary signs bind below powers.
-priv fn expression(src: [u8], mut p: Parser, min_bp: u64, depth: u64) -> rational.Rational fails { EvalError, std.Malformed, std.DivByZero, std.Overflow } {
+priv fn expression(src: [u8], mut p: Parser, min_bp: u64, depth: u64, syntax_only: bool) -> rational.Rational fails { EvalError, std.Malformed, std.DivByZero, std.Overflow } {
     if depth > 64u64 { fail EvalError.Limit {} }
     let c = peek(src, mut p)
     let lhs: rational.Rational = if c == 40u8 {
         p.at += 1u64
-        let x = expression(src, mut p, 0u64, depth + 1u64)?
+        let x = expression(src, mut p, 0u64, depth + 1u64, syntax_only)?
         if peek(src, mut p) != 41u8 { fail EvalError.Syntax { at: p.at } }
         p.at += 1u64
         x
     } else if c == 43u8 || c == 45u8 {
         p.at += 1u64
-        let x = expression(src, mut p, 5u64, depth + 1u64)?
+        let x = expression(src, mut p, 5u64, depth + 1u64, syntax_only)?
         if c == 45u8 { x.neg() } else { x }
     } else {
-        number(src, mut p)?
+        number(src, mut p, syntax_only)?
     }
     while true {
         let op = peek(src, mut p)
@@ -70,7 +84,8 @@ priv fn expression(src: [u8], mut p: Parser, min_bp: u64, depth: u64) -> rationa
         }
         if lb < min_bp { break }
         p.at += 1u64
-        let rhs = expression(src, mut p, rb, depth + 1u64)?
+        let rhs = expression(src, mut p, rb, depth + 1u64, syntax_only)?
+        if syntax_only { continue }
         lhs = if op == 43u8 {
             lhs.add(rhs)
         } else if op == 45u8 {
@@ -80,12 +95,14 @@ priv fn expression(src: [u8], mut p: Parser, min_bp: u64, depth: u64) -> rationa
         } else if op == 47u8 {
             lhs.div(rhs)?
         } else {
-            if rhs.den().bit_len() != 1u64 { fail EvalError.NonIntegerExponent {} }
-            if rhs.num().bit_len() > 11u64 { fail EvalError.Limit {} }
-            let exp = rhs.num().to_i64_checked()?
+            if !rhs.is_int() { fail EvalError.NonIntegerExponent {} }
+            let (bits, _) = rhs.bit_lengths()
+            if bits > 11u64 { fail EvalError.Limit {} }
+            let (exp, _) = rhs.to_ratio_i64()?
             if exp < -1024i64 || exp > 1024i64 { fail EvalError.Limit {} }
             let mag = if exp < 0i64 { -exp } else { exp }
-            if lhs.num().bit_len() * mag.to_u64() > 8192u64 || lhs.den().bit_len() * mag.to_u64() > 8192u64 {
+            let (nb, db) = lhs.bit_lengths()
+            if nb * mag.to_u64() > 8192u64 || db * mag.to_u64() > 8192u64 {
                 fail EvalError.Limit {}
             }
             lhs.pow(exp.to_i32())?
@@ -95,13 +112,35 @@ priv fn expression(src: [u8], mut p: Parser, min_bp: u64, depth: u64) -> rationa
     lhs
 }
 
-/// Evaluate integer and finite decimal arithmetic without floating point.
-pub fn evaluate(input: str) -> rational.Rational fails { EvalError, std.Malformed, std.DivByZero, std.Overflow } {
+priv fn evaluate_mode(input: str, syntax_only: bool) -> rational.Rational fails { EvalError, std.Malformed, std.DivByZero, std.Overflow } {
     let src: [u8] = input
     if src.len() > 1024u64 { fail EvalError.Limit {} }
     let p = Parser { at: 0u64 }
-    let result = expression(src, mut p, 0u64, 0u64)?
+    let result = expression(src, mut p, 0u64, 0u64, syntax_only)?
     let _c = peek(src, mut p)
     if p.at != src.len() { fail EvalError.Syntax { at: p.at } }
     result
+}
+
+// A successful expression only traverses the parser once. If arithmetic fails,
+// check the remaining grammar without doing arithmetic before reporting a
+// mathematical status. Invalid syntax is never labelled as division by zero.
+pub fn evaluate(input: str) -> rational.Rational fails { EvalError, std.Malformed, std.DivByZero, std.Overflow } {
+    evaluate_mode(input, false) catch {
+        EvalError.Syntax { at } => { fail EvalError.Syntax { at } },
+        EvalError.Limit {} => { fail EvalError.Limit {} },
+        EvalError.NonIntegerExponent {} => {
+            let _valid = evaluate_mode(input, true)?
+            fail EvalError.NonIntegerExponent {}
+        },
+        std.DivByZero {} => {
+            let _valid = evaluate_mode(input, true)?
+            fail std.DivByZero {}
+        },
+        std.Overflow {} => {
+            let _valid = evaluate_mode(input, true)?
+            fail std.Overflow {}
+        },
+        std.Malformed { at } => { fail std.Malformed { at } },
+    }
 }

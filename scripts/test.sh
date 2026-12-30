@@ -1,6 +1,7 @@
 #!/usr/bin/env bash
 set -euo pipefail
 cd "$(dirname "$0")/.."
+bash scripts/apply-patches.sh
 mkdir -p build
 blood check exact.main
 blood test packages/exact
@@ -8,3 +9,5 @@ blood build exact.main -o "$PWD/build/exact"
 python3 tests/differential.py "$PWD/build/exact"
 python3 tests/algebra_differential.py "$PWD/build/exact"
 python3 tests/json_contract.py "$PWD/build/exact"
+python3 tests/audit_boundaries.py "$PWD/build/exact"
+python3 tests/code_map_contract.py

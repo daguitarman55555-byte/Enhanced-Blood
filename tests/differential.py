@@ -48,6 +48,9 @@ fixed = {
     "("*70 + "1" + ")"*70: "RESOURCE_LIMIT",
     "9"*1025: "RESOURCE_LIMIT",
     "1 2": "INVALID syntax at byte 2",
+    "1/0+": "INVALID syntax at byte 4",
+    "1/0+1..2": "INVALID syntax at byte 4",
+    "2^(1/2)+": "INVALID syntax at byte 8",
 }
 for s, expected in fixed.items():
     assert run(s) == expected, (s, run(s), expected)
