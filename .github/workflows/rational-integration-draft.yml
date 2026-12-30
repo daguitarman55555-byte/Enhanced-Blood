@@ -18,7 +18,6 @@ jobs:
     timeout-minutes: 20
     env:
       BLOOD_JOBS: '1'
-      BLOOD_CACHE_DIR: ${{ runner.temp }}/blood-cache
     steps:
       - name: Check out exact draft revision and pinned upstream
         shell: bash
@@ -44,6 +43,7 @@ jobs:
           bin="$(find "$RUNNER_TEMP/blood-bootstrap" -type f -name blood -perm -u=x -print -quit)"
           test -n "$bin"
           printf '%s\n' "$(dirname "$bin")" /usr/lib/llvm-19/bin >> "$GITHUB_PATH"
+          printf 'BLOOD_CACHE_DIR=%s\n' "$RUNNER_TEMP/blood-cache" >> "$GITHUB_ENV"
       - name: Verify compiler and run the exact package gate
         shell: bash
         run: |
