@@ -1,0 +1,105 @@
+namespace exact
+
+pub enum EvalError {
+    Syntax { at: u64 },
+    Limit {},
+    NonIntegerExponent {},
+}
+
+priv struct Parser {
+    priv at: u64,
+}
+
+priv fn peek(src: [u8], mut p: Parser) -> u8 {
+    while p.at < src.len() {
+        let c = src[p.at]
+        if c != 32u8 && c != 9u8 && c != 10u8 && c != 13u8 { return c }
+        p.at += 1u64
+    }
+    0u8
+}
+
+priv fn bounded(move x: rational.Rational) -> rational.Rational fails { EvalError } {
+    if x.num().bit_len() > 8192u64 || x.den().bit_len() > 8192u64 {
+        fail EvalError.Limit {}
+    }
+    x
+}
+
+priv fn number(src: [u8], mut p: Parser) -> rational.Rational fails { EvalError, std.Malformed, std.DivByZero } {
+    let start = p.at
+    while p.at < src.len() {
+        let c = src[p.at]
+        if (c < 48u8 || c > 57u8) && c != 46u8 { break }
+        p.at += 1u64
+    }
+    if p.at == start { fail EvalError.Syntax { at: p.at } }
+    if p.at - start > 256u64 { fail EvalError.Limit {} }
+    bounded(move rational.Rational.parse_bytes(src[start..p.at])?)?
+}
+
+// Pratt parser. Powers associate right; unary signs bind below powers.
+priv fn expression(src: [u8], mut p: Parser, min_bp: u64, depth: u64) -> rational.Rational fails { EvalError, std.Malformed, std.DivByZero, std.Overflow } {
+    if depth > 64u64 { fail EvalError.Limit {} }
+    let c = peek(src, mut p)
+    let lhs: rational.Rational = if c == 40u8 {
+        p.at += 1u64
+        let x = expression(src, mut p, 0u64, depth + 1u64)?
+        if peek(src, mut p) != 41u8 { fail EvalError.Syntax { at: p.at } }
+        p.at += 1u64
+        x
+    } else if c == 43u8 || c == 45u8 {
+        p.at += 1u64
+        let x = expression(src, mut p, 5u64, depth + 1u64)?
+        if c == 45u8 { x.neg() } else { x }
+    } else {
+        number(src, mut p)?
+    }
+    while true {
+        let op = peek(src, mut p)
+        let (lb, rb) = if op == 43u8 || op == 45u8 {
+            (1u64, 2u64)
+        } else if op == 42u8 || op == 47u8 {
+            (3u64, 4u64)
+        } else if op == 94u8 {
+            (6u64, 5u64)
+        } else {
+            break
+        }
+        if lb < min_bp { break }
+        p.at += 1u64
+        let rhs = expression(src, mut p, rb, depth + 1u64)?
+        lhs = if op == 43u8 {
+            lhs.add(rhs)
+        } else if op == 45u8 {
+            lhs.sub(rhs)
+        } else if op == 42u8 {
+            lhs.mul(rhs)
+        } else if op == 47u8 {
+            lhs.div(rhs)?
+        } else {
+            if rhs.den().bit_len() != 1u64 { fail EvalError.NonIntegerExponent {} }
+            if rhs.num().bit_len() > 11u64 { fail EvalError.Limit {} }
+            let exp = rhs.num().to_i64_checked()?
+            if exp < -1024i64 || exp > 1024i64 { fail EvalError.Limit {} }
+            let mag = if exp < 0i64 { -exp } else { exp }
+            if lhs.num().bit_len() * mag.to_u64() > 8192u64 || lhs.den().bit_len() * mag.to_u64() > 8192u64 {
+                fail EvalError.Limit {}
+            }
+            lhs.pow(exp.to_i32())?
+        }
+        lhs = bounded(move lhs)?
+    }
+    lhs
+}
+
+/// Evaluate integer and finite decimal arithmetic without floating point.
+pub fn evaluate(input: str) -> rational.Rational fails { EvalError, std.Malformed, std.DivByZero, std.Overflow } {
+    let src: [u8] = input
+    if src.len() > 1024u64 { fail EvalError.Limit {} }
+    let p = Parser { at: 0u64 }
+    let result = expression(src, mut p, 0u64, 0u64)?
+    let _c = peek(src, mut p)
+    if p.at != src.len() { fail EvalError.Syntax { at: p.at } }
+    result
+}

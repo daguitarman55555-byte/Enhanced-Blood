@@ -1,0 +1,7 @@
+Package {
+    name: "exact"
+    entry: "exact.main"
+    deps: [Dep { name: "rational", caps: [] }]
+    caps: [.Stdio, .Env]
+    test_caps: []
+}

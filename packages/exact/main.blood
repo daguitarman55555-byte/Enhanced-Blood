@@ -1,0 +1,21 @@
+namespace exact
+
+pub fn main() needs { std.sys.Stdio, std.sys.Env } fails { std.sys.IoError } {
+    let args = std.os.args()
+    if args.len() != 1u64 {
+        std.sys.Stdio.write_out("USAGE exact 'expression'\n")?
+        return
+    }
+    let output = try {
+        let value = evaluate(args[0])?
+        "EXACT ${value.to_str()}"
+    } catch {
+        EvalError.Syntax { at } => "INVALID syntax at byte ${at}",
+        EvalError.Limit {} => "RESOURCE_LIMIT",
+        EvalError.NonIntegerExponent {} => "UNSUPPORTED non-integer exponent",
+        std.Malformed { .. } => "INVALID numeric literal",
+        std.DivByZero {} => "UNDEFINED division by zero",
+        std.Overflow {} => "RESOURCE_LIMIT",
+    }
+    std.sys.Stdio.write_out("${output}\n")?
+}

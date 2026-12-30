@@ -1,0 +1,48 @@
+diff --git a/std/bigint/arith.blood b/std/bigint/arith.blood
+index 1566e46..190ac7d 100644
+--- a/std/bigint/arith.blood
++++ b/std/bigint/arith.blood
+@@ -542,8 +542,20 @@ pub fn BigInt.pow(base: BigInt, exp: u32) -> BigInt
+     if base.limbs.len() == 1u64 && base.limbs[0u64] == 1u64 {
+         return if base.neg && (exp & 1) != 0 { BigInt.from_i64(-1) } else { BigInt.one() }
+     }
++    if exp == 1 { return base.clone() }
++    // A signed power of two has exactly one set bit in its magnitude.
++    // The existing pow contract also bounds the shift below MAX_LIMBS * 64.
++    let top = base.limbs[base.limbs.len() - 1u64]
++    if (top & (top - 1u64)) == 0u64 {
++        let bits = base.bit_len() - 1u64
++        if base.trailing_zeros() is .Some(zeros) {
++            if zeros == bits {
++                let result = BigInt.one().shl(bits * exp.to_u64())
++                return if base.neg && (exp & 1u32) != 0u32 { result.neg() } else { result }
++            }
++        }
++    }
+     let b: BigInt = base.clone()
+-    if exp == 1 { return b }
+     let result: BigInt = BigInt.one()
+     let e: u32 = exp
+     while e > 0 {
+diff --git a/std/bigint_tests.blood b/std/bigint_tests.blood
+index 494d802..9e13098 100644
+--- a/std/bigint_tests.blood
++++ b/std/bigint_tests.blood
+@@ -2121,3 +2121,17 @@ test "is_power_of_two and trailing_zeros cover zero, signs, and multi-limb bound
+         assert inspect_pow2_tz_zero_alloc(cases[i].0.neg()) == (false, .Some(cases[i].1))
+     }
+ }
++
++
++test "signed dyadic powers equal a single exact shift" {
++    for k in [1u64, 2u64, 63u64, 64u64, 65u64, 129u64, 1024u64] {
++        let b = std.bigint.BigInt.one().shl(k)
++        for e in [1u32, 2u32, 3u32, 17u32, 128u32] {
++            let expected = std.bigint.BigInt.one().shl(k * e.to_u64())
++            assert b.pow(e) == expected
++            let n = b.neg()
++            let signed = if (e & 1u32) != 0u32 { expected.neg() } else { expected.clone() }
++            assert n.pow(e) == signed
++        }
++    }
++}

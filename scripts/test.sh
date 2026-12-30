@@ -1,0 +1,8 @@
+#!/usr/bin/env bash
+set -euo pipefail
+cd "$(dirname "$0")/.."
+mkdir -p build
+blood check exact.main
+blood test packages/exact
+blood build exact.main -o "$PWD/build/exact"
+python3 tests/differential.py "$PWD/build/exact"

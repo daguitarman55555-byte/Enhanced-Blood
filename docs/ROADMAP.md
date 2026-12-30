@@ -1,0 +1,32 @@
+# Release gates and roadmap
+
+## Phase 0 — reproducible baseline
+- Pinned source and bootstrap version.
+- Record native compiler and standard library test results; self-hosted build and stage-two verification must succeed before a compiler release.
+- Run upstream correctness, ownership, capability, lint and performance ratchets.
+
+## Phase 1 — language and numerical runtime
+- Validate BigInt power specialization against general arithmetic; benchmark dense and sparse inputs, signs, and allocation pressure.
+- Profile actual compiler frontend, incremental dependency invalidation, IR optimization, vectorization, memory layout and parallel scheduling; ship only measured improvements with differential tests.
+- Preserve overflow, ownership, effect and capability checks. Never silently approximate exact arithmetic.
+- Cross-target native and WebAssembly test matrices, repeatable compiler builds, fuzzing and minimized regression witnesses.
+
+## Phase 2 — AI-oriented developer tooling
+- Structured compiler diagnostics, stable source ranges, machine-readable type/effect information, programmatic symbol search, deterministic builds and incremental edit/check.
+- Capability-constrained execution and resource budgets for generated code.
+- Agent-friendly documentation, API contracts and regression fixtures.
+- Evaluate on frozen code-generation and repair tasks; measure correctness and end-to-end latency, not marketing claims.
+
+## Phase 3 — exact mathematical substrate
+- Canonical rationals, polynomials, algebraic numbers and isolating intervals, symbolic expressions with explicit domains, exact matrices.
+- Exact polynomial division/GCD, fraction-free linear algebra and verified simplification.
+- Independent result checking, including residuals, polynomial certificates and interval/sign certificates.
+- Benchmark against established mathematics systems on equivalent workloads.
+
+## Phase 4 — solver
+- Exact algebra and equation solving, multivariable derivatives, integrals for supported classes, limits, linear differential equations, and provable inequalities.
+- Separate answers, assumptions, domain restrictions, certificates and unsupported cases.
+- Status taxonomy: EXACT, UNDEFINED, INVALID, UNSUPPORTED, RESOURCE_LIMIT; future PROVEN_UNSAT, CONDITIONAL and UNKNOWN.
+- Never claim a universal solver. General theorem proving and arbitrary equation solving have undecidable domains; elementary closed forms do not always exist. Exact representations may require unevaluated integrals or special functions, with proofs and explicit conventions.
+
+Release criteria: documented supported semantics, independent differential and property tests, compiler bootstrap, bounded failure modes, performance evidence, and a reproducible build. The current milestone is a development snapshot, not completion.

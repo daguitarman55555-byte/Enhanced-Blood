@@ -1,0 +1,28 @@
+namespace exact
+
+test "exact arithmetic and precedence" {
+    assert evaluate("0.1 + 0.2")?.to_str() == "3/10"
+    assert evaluate("2^3^2")?.to_str() == "512"
+    assert evaluate("-2^2")?.to_str() == "-4"
+    assert evaluate("(-2)^2")?.to_str() == "4"
+    assert evaluate("2^-3")?.to_str() == "1/8"
+    assert evaluate("1/(2+3) + 7/10")?.to_str() == "9/10"
+    assert evaluate("1/3/4")?.to_str() == "1/12"
+    assert evaluate("9007199254740993+1")?.to_str() == "9007199254740994"
+    assert evaluate("0^0")?.to_str() == "1"
+}
+
+test "reject invalid expressions" {
+    for input in ["", "1+", "1 2", "2(3)", "2^", "(1", "1)", "1..2", "sqrt(2)"] {
+        let rejected = false
+        let _value = evaluate(input) catch {
+            EvalError.Syntax { .. } => { rejected = true; rational.Rational.zero() },
+            std.Malformed { .. } => { rejected = true; rational.Rational.zero() },
+            EvalError.Limit {} => rational.Rational.zero(),
+            EvalError.NonIntegerExponent {} => rational.Rational.zero(),
+            std.DivByZero {} => rational.Rational.zero(),
+            std.Overflow {} => rational.Rational.zero(),
+        }
+        assert rejected
+    }
+}
