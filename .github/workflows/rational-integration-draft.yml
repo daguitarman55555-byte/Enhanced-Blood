@@ -2,7 +2,7 @@ name: Validate native exact draft
 
 on:
   push:
-    branches: [draft/rational-integration-v006, draft/root-details-v007, draft/hermite-opt-v008]
+    branches: [draft/rational-integration-v006, draft/root-details-v007, draft/hermite-opt-v008, draft/symbolic-details-v009]
   workflow_dispatch:
 
 permissions:

@@ -32,3 +32,21 @@ test "symbolic solve filters removable holes from zero set" {
     assert polynomial_at(p.view_of(),rational.Rational.from_i64(-2))?.is_zero()
     assert !polynomial_at(p.view_of(),rational.Rational.one())?.is_zero()
 }
+
+test "symbolic solve details removes every excluded multiplicity" {
+    let f=symbolic("(x-1)^4*(x+2)^3*(x-1)/(x-1)")?
+    let p=symbolic_zero_polynomial_details(f)?
+    assert p.len()==4u64 && p[0]==rational.Rational.from_i64(8)
+    assert p[1]==rational.Rational.from_i64(12) && p[2]==rational.Rational.from_i64(6) && p[3].is_one()
+    let w=detailed_real_roots(p.view_of(),32u64)?
+    assert verify_detailed_real_roots(p.view_of(),w,32u64)?
+    assert w.multiplicities.len()==1u64 && w.multiplicities[0]==3u64
+}
+test "symbolic solve details removes excluded irrational roots" {
+    let f=symbolic("(x^2-2)^3*(x^2-3)^2*(x^2-2)/(x^2-2)")?
+    let p=symbolic_zero_polynomial_details(f)?
+    let w=detailed_real_roots(p.view_of(),16u64)?
+    assert verify_detailed_real_roots(p.view_of(),w,16u64)?
+    assert p.len()==5u64 && w.multiplicities.len()==2u64
+    assert w.multiplicities[0]==2u64 && w.multiplicities[1]==2u64
+}

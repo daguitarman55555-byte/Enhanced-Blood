@@ -138,4 +138,71 @@ got=cli("symbolic-diff",30,"1/x^10")
 assert got["status"]=="EXACT" and trim(got["numerator"])==[prod(range(10,40))] and trim(got["denominator"])==[F(0)]*40+[F(1)]
 assert domain([trim(p) for p in got["excluded_polynomials"]])==[0,1]
 count+=1
+
+# Exact zeros of the reduced numerator retain multiplicity unless excluded by
+# the original domain. Use independent factored generators and Sturm checks.
+def variation(chain,x):
+    signs=[(v>0)-(v<0) for p in chain if (v:=at(p,x))]
+    return sum(a!=b for a,b in zip(signs,signs[1:]))
+def compare_root(x,r):
+    sign,k=r
+    if sign==0:return (x>k)-(x<k)
+    if sign<0:return -compare_root(-x,(1,k))
+    if x<0:return -1
+    return (x*x>k)-(x*x<k)
+for _ in range(72):
+    # Rational, irrational and purely nonreal factors, independently selected.
+    candidates=[(f"(x-({r}))",[-r,1],[(0,F(r))]) for r in range(-4,5)]
+    candidates += [(f"(x^2-{k})",[-k,0,1],[(-1,F(k)),(1,F(k))]) for k in (2,3,5)]
+    candidates += [(f"(x^2+{k})",[k,0,1],[]) for k in (1,2)]
+    selected=rng.sample(candidates,rng.randrange(1,6))
+    holes=rng.sample(candidates,rng.randrange(0,5))
+    excluded={item[0] for item in holes}
+    numerator=[F(1)];expected=[F(1)];known={};terms=[]
+    for name,q,roots in selected:
+        m=rng.randrange(1,5)
+        terms.append(f"{name}^{m}")
+        numerator=mul(numerator,power(q,m))
+        if name not in excluded:
+            expected=mul(expected,power(q,m))
+            known.update({r:m for r in roots})
+    hole_expr="*".join(x[0] for x in holes) or "1"
+    expr=f"({'*'.join(terms)})*({hole_expr})/({hole_expr})"
+    bits=rng.choice([0,8,24,48])
+    got=cli("symbolic-solve-details",bits,expr)
+    assert got["status"]==("EXACT" if known else "PROVEN_UNSAT"),(expr,got)
+    assert trim(got["numerator"])==numerator and trim(got["denominator"])==[1]
+    assert got["precision_bits"]==bits and trim(got["allowed_polynomial"])==expected
+    reconstructed=[F(got["leading"])];squarefree=[F(1)];previous=0
+    for f in got["factors"]:
+        q,m=trim(f["coefficients"]),f["multiplicity"]
+        assert len(q)>1 and q[-1]==1 and m>previous
+        assert gcd(q,deriv(q))==[1] and gcd(q,squarefree)==[1]
+        reconstructed=mul(reconstructed,power(q,m));squarefree=mul(squarefree,q);previous=m
+    assert reconstructed==expected
+    domain_expected=[F(1)]
+    for _,q,_ in holes:domain_expected=mul(domain_expected,q)
+    assert domain([trim(q) for q in got["excluded_polynomials"]])==monic(sf(domain_expected))
+    cert=got["root_certificate"];chain=[trim(c) for c in cert["sturm_chain"]]
+    assert monic(chain[0])==squarefree and len(chain[-1])==1 and chain[-1][0]
+    if len(chain)>1:assert chain[1]==deriv(chain[0])
+    for a,b,c in zip(chain,chain[1:],chain[2:]):
+        assert len(c)<len(b) and c==[-v for v in divide(a,b)[1]]
+    bound=F(cert["bound"]);intervals=[tuple(map(F,c)) for c in cert["intervals"]]
+    assert len(intervals)==len(got["multiplicities"])==len(known)==variation(chain,-bound)-variation(chain,bound)
+    seen=set();prior=-bound
+    for (lo,hi),m in zip(intervals,got["multiplicities"]):
+        assert prior<=lo<hi<=bound and hi-lo<=F(1,2**bits)
+        assert variation(chain,lo)-variation(chain,hi)==1
+        matches=[r for r in known if compare_root(lo,r)<0 and compare_root(hi,r)>=0]
+        assert len(matches)==1 and matches[0] not in seen and known[matches[0]]==m
+        seen.add(matches[0]);prior=hi
+    assert seen==set(known)
+    count+=1
+for expr,bits,expected_status in [("x^65",8,"RESOURCE_LIMIT"),("x",257,"RESOURCE_LIMIT"),("x^x",8,"UNSUPPORTED"),("1/(x-x)",8,"UNDEFINED"),("x+",8,"INVALID")]:
+    assert cli("symbolic-solve-details",bits,expr)["status"]==expected_status
+    count+=1
+got=cli("symbolic-solve-details",32,"(x-x)/x")
+assert got["solution"]=="ALL_DOMAIN" and domain([trim(p) for p in got["excluded_polynomials"]])==[0,1]
+count+=1
 print(f"PASS: {count} symbolic rational algebra, derivative, domain and equation-solving comparisons")

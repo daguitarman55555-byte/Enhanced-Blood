@@ -110,6 +110,41 @@ priv fn dispatch(args: [str], json: bool) -> str fails { EvalError, std.Malforme
             "{\"status\":\"EXACT\",\"kind\":\"rational_antiderivative\",\"numerator\":${n},\"denominator\":${d},\"polynomial\":${p},\"rational_numerator\":${u},\"rational_denominator\":${v},\"squarefree_denominator\":${s},\"simple_numerator\":${r},\"residue_polynomial\":${c},\"excluded_polynomials\":${exclusions}}"
         } else { "EXACT polynomial=${p} rational=${u}/${v} root_sum_polynomial=${s} residue_polynomial=${c} excluded_polynomials=${exclusions}" }
     }
+    if args.len()==3u64 && args[0]=="symbolic-solve-details" {
+        let bits=small_nat(args[1])?
+        if bits>256u64 { fail EvalError.Limit {} }
+        let f=symbolic(args[2])?
+        let allowed=symbolic_zero_polynomial_details(f)?
+        let n=format_values(f.numerator.view_of(),json)
+        let d=format_values(f.denominator.view_of(),json)
+        let restrictions=std.text.with_capacity(64u64)
+        restrictions.push("[")
+        for i in 0u64..f.excluded.len() {
+            if i!=0u64 { restrictions.push(",") }
+            restrictions.push(format_values(f.excluded[i].view_of(),json))
+        }
+        restrictions.push("]")
+        if poly_zero(allowed.view_of()) {
+            return if json { "{\"status\":\"EXACT\",\"kind\":\"detailed_symbolic_zeros\",\"solution\":\"ALL_DOMAIN\",\"excluded_polynomials\":${restrictions}}" } else { "EXACT all real numbers except roots of ${restrictions}" }
+        }
+        let w=detailed_real_roots(allowed.view_of(),bits)?
+        if !verify_detailed_real_roots(allowed.view_of(),w,bits)? { fail EvalError.Certificate {} }
+        let label=if w.roots.intervals.len()==0u64 { "PROVEN_UNSAT" } else { "EXACT" }
+        let a=format_values(allowed.view_of(),json)
+        let lead=w.leading.to_str()
+        let labels=format_pivots(w.multiplicities.view_of())
+        let roots=format_real_root_result(w.roots,json)
+        let factors=std.text.with_capacity(64u64)
+        factors.push("[")
+        for i in 0u64..w.factors.len() {
+            if i!=0u64 { factors.push(",") }
+            let c=format_values(w.factors[i].factor.view_of(),json)
+            let m=w.factors[i].multiplicity
+            if json { factors.push("{\"multiplicity\":${m},\"coefficients\":${c}}") } else { factors.push("(${m}:${c})") }
+        }
+        factors.push("]")
+        return if json { "{\"status\":\"${label}\",\"kind\":\"detailed_symbolic_zeros\",\"solution\":\"ISOLATED\",\"numerator\":${n},\"denominator\":${d},\"excluded_polynomials\":${restrictions},\"allowed_polynomial\":${a},\"precision_bits\":${bits},\"leading\":\"${lead}\",\"multiplicities\":${labels},\"factors\":${factors},\"root_certificate\":${roots}}" } else { "${label} allowed_polynomial=${a} precision_bits=${bits} multiplicities=${labels} factors=${factors} ${roots}" }
+    }
     if args.len()==2u64 && args[0]=="symbolic-solve" {
         let f=symbolic(args[1])?
         let allowed=symbolic_zero_polynomial(f)?
@@ -295,7 +330,7 @@ priv fn dispatch(args: [str], json: bool) -> str fails { EvalError, std.Malforme
         }
     }
     if json { return status("INVALID", "usage", true) }
-    "USAGE exact 'expression' | poly-diff order c0 c1 ... | poly-integrate order c0 c1 ... | poly-at x c0 c1 ... | poly-div countA a0 ... b0 ... | poly-gcd countA a0 ... b0 ... | rational-simplify countA a0 ... b0 ... | quadratic a b c | real-roots c0 c1 ... | real-roots-details bits c0 c1 ... | symbolic expression | symbolic-integrate expression | symbolic-solve expression | symbolic-diff order expression | symbolic-at x expression | linear rows cols augmented-row-major"
+    "USAGE exact 'expression' | poly-diff order c0 c1 ... | poly-integrate order c0 c1 ... | poly-at x c0 c1 ... | poly-div countA a0 ... b0 ... | poly-gcd countA a0 ... b0 ... | rational-simplify countA a0 ... b0 ... | quadratic a b c | real-roots c0 c1 ... | real-roots-details bits c0 c1 ... | symbolic expression | symbolic-integrate expression | symbolic-solve expression | symbolic-solve-details bits expression | symbolic-diff order expression | symbolic-at x expression | linear rows cols augmented-row-major"
 }
 
 pub fn main() needs { std.sys.Stdio, std.sys.Env } fails { std.sys.IoError } {
