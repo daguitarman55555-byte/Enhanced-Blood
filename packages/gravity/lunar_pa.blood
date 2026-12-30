@@ -1,0 +1,30 @@
+namespace gravity
+
+// Type 2 PCK angles are phi=RA+pi/2, theta=pi/2-DEC, psi=W.
+// Evaluate original Chebyshev records using Clenshaw recurrence.
+priv fn lunar_pa_cheb(a:[f64;30],offset:u64,x:f64) -> f64 {
+    let b=0.0;let c=0.0
+    for k in 0u64..9u64 {
+        let j=9u64-k
+        let q=2.0*x*b-c+a[offset+j]
+        c=b;b=q
+    }
+    x*b-c+a[offset]
+}
+pub fn lunar_pa_axes(tdb_days:f64) -> Option<GravityAxes> {
+    let t=tdb_days*86400.0
+    let f=(t-PA_START)/PA_INTERVAL
+    if !f.is_finite() || f<0.0 || f>=PA_COUNT.to_f64(){return .None}
+    let index=f.to_u64()
+    let x=2.0*(f-index.to_f64())-1.0
+    let a=lunar_pa_record(index)
+    let ra=lunar_pa_cheb(a,0u64,x)-std.f64.PI/2.0
+    let dec=std.f64.PI/2.0-lunar_pa_cheb(a,10u64,x)
+    let w=lunar_pa_cheb(a,20u64,x)
+    let sa=std.f64.sin(ra);let ca=std.f64.cos(ra)
+    let sd=std.f64.sin(dec);let cd=std.f64.cos(dec)
+    let sw=std.f64.sin(w);let cw=std.f64.cos(w)
+    let z=math.DVec3.new(cd*ca,cd*sa,sd)
+    let e=math.DVec3.new(-sa,ca,0.0);let q=gravity_cross(z,e)
+    .Some(GravityAxes {x:eq_to_ecliptic(e.scale(cw).add(q.scale(sw))),y:eq_to_ecliptic(q.scale(cw).sub(e.scale(sw))),z:eq_to_ecliptic(z)})
+}

@@ -18,8 +18,12 @@ Open http://localhost:8000/viewer/ and load the generated
 preview. The data script regenerates these snapshots from the pinned observation
 record. Optional `--refresh PATH` writes a separate candidate observation
 archive; update native `solar.blood` deliberately if changing initial
-conditions. The solver integrates Pluto and seven asteroids as invisible
-perturbers; the ten displayed bodies remain unchanged.
+conditions. The default native solver integrates Pluto, 40 asteroids and 30 Kuiper
+Belt objects as invisible perturbers, with a 36-point prescribed ring;
+the ten displayed bodies remain unchanged. The JSON records the
+integrated body count and model label. `--solar-system-fast` produces a
+lower-cost preview; `--solar-system-pa-integrated` integrates the ring
+particles themselves. See the gravity package README for limitations.
 
 Positions are in meters. Frames are one simulated day apart; playback is
 30 samples/sec, not physical real time. Planet radii are exaggerated.

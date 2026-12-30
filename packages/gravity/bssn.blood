@@ -1,0 +1,191 @@
+namespace gravity
+
+// Experimental vacuum BSSN, periodic Cartesian grid, zero shift, 1+log lapse.
+// Independently evolved contracted conformal connection with optional
+// constraint damping. No moving punctures, matter, AMR, or radiation boundary.
+@derive(Copy)
+pub struct BssnCell {
+    pub g:[f64;9],
+    pub a:[f64;9],
+    pub phi:f64,
+    pub k:f64,
+    pub alpha:f64,
+    pub gamma:math.DVec3,
+}
+pub struct BssnWorkspace {
+    priv physical:AdmWorkspace,
+    priv conformal:AdmWorkspace,
+    priv p:Vec<AdmCell>,
+    priv c:Vec<AdmCell>,
+    priv delta:Vec<math.DVec3>,
+    priv stage:Vec<BssnCell>,
+    priv rhs:Vec<BssnCell>,
+    priv sum:Vec<BssnCell>,
+    pub steps:u64,
+    pub hamiltonian:f64,
+    pub momentum:f64,
+    pub connection:f64,
+    pub damping:f64,
+}
+priv fn bssn_zero() -> BssnCell {
+    BssnCell {g:[0.0;9],a:[0.0;9],phi:0.0,k:0.0,alpha:0.0,gamma:math.DVec3.ZERO}
+}
+priv fn bssn_det(g:[f64;9]) -> f64 {
+    g[0]*(g[4]*g[8]-g[5]*g[7])+g[1]*(g[2]*g[7]-g[1]*g[8])+g[2]*(g[1]*g[5]-g[2]*g[4])
+}
+pub fn bssn_from_adm(a:AdmCell,alpha:f64) -> Option<BssnCell> {
+    if a.phi!=0.0 || a.pi!=0.0 || !alpha.is_finite() || alpha<=0.0 {return .None}
+    let .Some(inv)=adm_inverse(a) else {return .None}
+    let phi=std.f64.ln(bssn_det(a.g))/12.0
+    let x=std.f64.exp(-4.0*phi)
+    let k=adm_trace(adm_mixed(inv,a.k))
+    let b=bssn_zero();b.phi=phi;b.k=k;b.alpha=alpha
+    for i in 0u64..9u64 {b.g[i]=x*a.g[i];b.a[i]=x*(a.k[i]-a.g[i]*k/3.0)}
+    .Some(b)
+}
+pub fn bssn_to_adm(b:BssnCell) -> Option<AdmCell> {
+    if !b.phi.is_finite() || !b.k.is_finite() || !b.alpha.is_finite() || b.alpha<=0.0 || !b.gamma.is_finite(){return .None}
+    let x=std.f64.exp(4.0*b.phi)
+    let a=adm_minkowski()
+    for i in 0u64..9u64 {a.g[i]=x*b.g[i];a.k[i]=x*(b.a[i]+b.k*b.g[i]/3.0)}
+    let .Some(_)=adm_inverse(a) else {return .None}
+    .Some(a)
+}
+// Normalize determinant while preserving physical metric; remove trace of A.
+pub fn bssn_project(b:BssnCell) -> Option<BssnCell> {
+    let c=AdmCell {g:b.g,k:b.a,phi:0.0,pi:0.0}
+    let .Some(inv)=adm_inverse(c) else {return .None}
+    let q=std.f64.ln(bssn_det(b.g))/12.0
+    let scale=std.f64.exp(-4.0*q)
+    let tr=adm_trace(adm_mixed(inv,b.a))
+    let out=b;out.phi+=q
+    for i in 0u64..9u64 {out.g[i]=scale*b.g[i];out.a[i]=scale*(b.a[i]-tr*b.g[i]/3.0)}
+    let .Some(_)=bssn_to_adm(out) else {return .None}
+    .Some(out)
+}
+pub fn bssn_workspace(grid:AdmGrid) -> Option<BssnWorkspace> {
+    let .Some(p)=adm_workspace(grid) else {return .None}
+    let .Some(c)=adm_workspace(grid) else {return .None}
+    let n=grid.nx*grid.ny*grid.nz
+    .Some(BssnWorkspace {physical:move p,conformal:move c,p:Vec.filled<AdmCell>(n,adm_minkowski()),c:Vec.filled<AdmCell>(n,adm_minkowski()),delta:Vec.filled<math.DVec3>(n,math.DVec3.ZERO),stage:Vec.filled<BssnCell>(n,bssn_zero()),rhs:Vec.filled<BssnCell>(n,bssn_zero()),sum:Vec.filled<BssnCell>(n,bssn_zero()),steps:0u64,hamiltonian:0.0,momentum:0.0,connection:0.0,damping:0.1})
+}
+priv fn bssn_contracted(geo:AdmGeometry) -> math.DVec3 {
+    let v:[f64;3]=[0.0;3]
+    for i in 0u64..3u64 {for j in 0u64..9u64 {v[i]+=geo.inv[j]*geo.gamma[9u64*i+j]}}
+    math.DVec3.new(v[0],v[1],v[2])
+}
+priv fn bssn_prepare(mut w:BssnWorkspace,data:[BssnCell],h:f64) -> bool {
+    if data.len()!=w.p.len() || !w.damping.is_finite() || w.damping<0.0 || h*w.damping>1.0{return false}
+    let gauge_speed=1.0
+    for i in 0u64..data.len() {
+        let .Some(a)=bssn_to_adm(data[i]) else {return false}
+        w.p[i]=a;w.p[i].phi=data[i].alpha
+        // ADM workspace's scalar gradient machinery stores grad lapse/phi.
+        w.c[i]=AdmCell {g:data[i].g,k:data[i].a,phi:data[i].phi,pi:0.0}
+        gauge_speed=std.f64.max(gauge_speed,std.f64.max(data[i].alpha,std.f64.sqrt(2.0*data[i].alpha)))
+    }
+    if !adm_prepare(mut w.physical,w.p.view_of(),h*gauge_speed) || !adm_prepare(mut w.conformal,w.c.view_of(),0.0){return false}
+    for i in 0u64..data.len(){w.delta[i]=data[i].gamma.sub(bssn_contracted(w.conformal.geometry[i]))}
+    true
+}
+pub fn bssn_initialize_connections(mut w:BssnWorkspace,mut data:Vec<BssnCell>) -> bool {
+    if !bssn_prepare(mut w,data.view_of(),0.0){return false}
+    for i in 0u64..data.len(){data[i].gamma=bssn_contracted(w.conformal.geometry[i])}
+    true
+}
+priv fn bssn_dk(data:[BssnCell],s:AdmStencil) -> f64 {
+    (8.0*(data[s.p1].k-data[s.m1].k)-(data[s.p2].k-data[s.m2].k))*s.inv12h
+}
+priv fn bssn_dvec(data:[math.DVec3],s:AdmStencil) -> math.DVec3 {
+    data[s.p1].sub(data[s.m1]).scale(8.0).sub(data[s.p2].sub(data[s.m2])).scale(s.inv12h)
+}
+priv fn bssn_eval(mut w:BssnWorkspace,data:[BssnCell],h:f64) -> bool {
+    if !bssn_prepare(mut w,data,h){return false}
+    adm_curvature(mut w.physical)
+    for p in 0u64..data.len() {
+        let b=data[p];let pg=w.physical.geometry[p];let cg=w.conformal.geometry[p]
+        let st=w.physical.stencils[p]
+        let am=adm_mixed(cg.inv,b.a)
+        let aa=adm_mixed(am,cg.inv)
+        let al=adm_mixed(b.a,am)
+        let gradk:[f64;3]=[bssn_dk(data,st[0]),bssn_dk(data,st[1]),bssn_dk(data,st[2])]
+        let dd:[math.DVec3;3]=[bssn_dvec(w.delta.view_of(),st[0]),bssn_dvec(w.delta.view_of(),st[1]),bssn_dvec(w.delta.view_of(),st[2])]
+        let delta=w.delta[p];let dv:[f64;3]=[delta.x,delta.y,delta.z]
+        let da=bssn_zero()
+        da.phi=-b.alpha*b.k/6.0;da.alpha=-2.0*b.alpha*b.k
+        let lap=0.0;let tensor:[f64;9]=[0.0;9]
+        for i in 0u64..3u64 {
+            for j in i..3u64 {
+                let m=3u64*i+j
+                let hess=0.5*(adm_ddphi(w.physical.geometry.view_of(),st[i],j)+adm_ddphi(w.physical.geometry.view_of(),st[j],i))
+                for l in 0u64..3u64 {hess-=pg.gamma[9u64*l+m]*pg.dphi[l]}
+                lap+=pg.inv[m]*hess*if i==j {1.0} else {2.0}
+                // Ricci calculated from physical metric, replacing its
+                // conformal contracted connection by the independent field.
+                // Difference: gtilde_k(i partial_j) deltaGamma^k
+                // + 1/2 deltaGamma^k partial_k gtilde_ij.
+                let ri=math.DVec3.new(b.g[3u64*i],b.g[3u64*i+1u64],b.g[3u64*i+2u64])
+                let rj=math.DVec3.new(b.g[3u64*j],b.g[3u64*j+1u64],b.g[3u64*j+2u64])
+                let corr=0.5*(ri.dot(dd[j])+rj.dot(dd[i]))
+                for l in 0u64..3u64 {corr+=0.5*dv[l]*adm_dg(w.c.view_of(),st[l],m)}
+                let z=-hess+b.alpha*(w.physical.ricci[p][m]+corr)
+                tensor[m]=z;tensor[3u64*j+i]=z
+                da.g[m]=-2.0*b.alpha*b.a[m];da.g[3u64*j+i]=da.g[m]
+            }
+        }
+        let tr=adm_trace(adm_mixed(pg.inv,tensor))
+        let x=std.f64.exp(-4.0*b.phi)
+        for i in 0u64..3u64 {for j in i..3u64 {
+            let m=3u64*i+j
+            let z=x*tensor[m]-b.g[m]*tr/3.0+b.alpha*(b.k*b.a[m]-al[m]-al[3u64*j+i])
+            da.a[m]=z;da.a[3u64*j+i]=z
+        }}
+        da.k=-lap+b.alpha*(adm_trace(adm_mixed(am,am))+b.k*b.k/3.0)
+        let gam:[f64;3]=[0.0;3]
+        for i in 0u64..3u64 {
+            for j in 0u64..3u64 {
+                let m=3u64*i+j
+                gam[i]+=-2.0*aa[m]*pg.dphi[j]+2.0*b.alpha*(6.0*aa[m]*cg.dphi[j]-2.0*cg.inv[m]*gradk[j]/3.0)
+                for k in 0u64..3u64 {gam[i]+=2.0*b.alpha*cg.gamma[9u64*i+3u64*j+k]*aa[3u64*j+k]}
+            }
+        }
+        da.gamma=math.DVec3.new(gam[0],gam[1],gam[2]).sub(delta.scale(w.damping))
+        if !da.k.is_finite() || !da.phi.is_finite() || !da.alpha.is_finite() || !da.gamma.is_finite(){return false}
+        for i in 0u64..9u64 {if !da.g[i].is_finite() || !da.a[i].is_finite(){return false}}
+        w.rhs[p]=da
+    }
+    true
+}
+priv fn bssn_add(a:BssnCell,b:BssnCell,h:f64) -> BssnCell {
+    let v=a
+    for i in 0u64..9u64 {v.g[i]+=h*b.g[i];v.a[i]+=h*b.a[i]}
+    v.phi+=h*b.phi;v.k+=h*b.k;v.alpha+=h*b.alpha;v.gamma=v.gamma.add(b.gamma.scale(h))
+    v
+}
+pub fn bssn_step(mut w:BssnWorkspace,mut data:Vec<BssnCell>,h:f64) -> bool {
+    if !h.is_finite() || h<=0.0 || !bssn_eval(mut w,data.view_of(),h){return false}
+    for p in 0u64..data.len(){w.sum[p]=w.rhs[p];w.stage[p]=bssn_add(data[p],w.rhs[p],h*0.5)}
+    let stage=move w.stage;w.stage=Vec.new<BssnCell>()
+    if !bssn_eval(mut w,stage.view_of(),h){w.stage=move stage;return false}
+    for p in 0u64..data.len(){w.sum[p]=bssn_add(w.sum[p],w.rhs[p],2.0);stage[p]=bssn_add(data[p],w.rhs[p],h*0.5)}
+    if !bssn_eval(mut w,stage.view_of(),h){w.stage=move stage;return false}
+    for p in 0u64..data.len(){w.sum[p]=bssn_add(w.sum[p],w.rhs[p],2.0);stage[p]=bssn_add(data[p],w.rhs[p],h)}
+    if !bssn_eval(mut w,stage.view_of(),h){w.stage=move stage;return false}
+    for p in 0u64..data.len(){
+        let .Some(v)=bssn_project(bssn_add(data[p],bssn_add(w.sum[p],w.rhs[p],1.0),h/6.0)) else {w.stage=move stage;return false}
+        stage[p]=v
+    }
+    if !bssn_prepare(mut w,stage.view_of(),h){w.stage=move stage;return false}
+    let connection=0.0
+    for p in 0u64..data.len(){connection=std.f64.max(connection,w.delta[p].length());w.p[p].phi=0.0}
+    if !adm_ricci(mut w.physical,w.p.view_of()){w.stage=move stage;return false}
+    let ham=0.0;let mom=0.0
+    for p in 0u64..data.len(){
+        let c=adm_constraint_at(w.physical,w.p.view_of(),p)
+        if !c.hamiltonian.is_finite() || !c.momentum.is_finite(){w.stage=move stage;return false}
+        ham=std.f64.max(ham,c.hamiltonian.abs());mom=std.f64.max(mom,c.momentum.length())
+    }
+    for p in 0u64..data.len(){data[p]=stage[p]}
+    w.stage=move stage;w.steps+=1u64;w.hamiltonian=ham;w.momentum=mom;w.connection=connection
+    true
+}

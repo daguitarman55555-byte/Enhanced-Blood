@@ -1,0 +1,247 @@
+{
+  "source": "JPL Horizons geometric state vectors, https://ssd.jpl.nasa.gov/api/horizons.api",
+  "mass_source": "https://naif.jpl.nasa.gov/pub/naif/generic_kernels/pck/gm_de440.tpc",
+  "epoch_jd_tdb": "2460676.5",
+  "frame": "SSB ecliptic J2000",
+  "units": "SI",
+  "bodies": [
+    {
+      "name": "Juno",
+      "target_id": "3;",
+      "naif_id": 2000003,
+      "mu": "1920570700.2025889000000000",
+      "r": [
+        "-397485873030.1146000",
+        "-276347847962.0879000",
+        "78739261237.37262000"
+      ],
+      "v": [
+        "6943.060131739426000",
+        "-12482.03012952322000",
+        "2549.908579461633000"
+      ],
+      "query": "https://ssd.jpl.nasa.gov/api/horizons.api?format=json&COMMAND=%273%3B%27&CENTER=%27500%400%27&EPHEM_TYPE=%27VECTORS%27&TLIST=%272460676.5%27&OUT_UNITS=%27KM-S%27&REF_PLANE=%27ECLIPTIC%27&VEC_CORR=%27NONE%27&VEC_TABLE=%272%27&CSV_FORMAT=%27YES%27&OBJ_DATA=%27NO%27"
+    },
+    {
+      "name": "Iris",
+      "target_id": "7;",
+      "naif_id": 2000007,
+      "mu": "1139872323.2184107000000000",
+      "r": [
+        "283906200605.0948000",
+        "26214260332.29743000",
+        "26608747672.75995000"
+      ],
+      "v": [
+        "-5010.474181420530000",
+        "22931.65338933228000",
+        "-881.4088733904839000"
+      ],
+      "query": "https://ssd.jpl.nasa.gov/api/horizons.api?format=json&COMMAND=%277%3B%27&CENTER=%27500%400%27&EPHEM_TYPE=%27VECTORS%27&TLIST=%272460676.5%27&OUT_UNITS=%27KM-S%27&REF_PLANE=%27ECLIPTIC%27&VEC_CORR=%27NONE%27&VEC_TABLE=%272%27&CSV_FORMAT=%27YES%27&OBJ_DATA=%27NO%27"
+    },
+    {
+      "name": "Eunomia",
+      "target_id": "15;",
+      "naif_id": 2000015,
+      "mu": "2023020987.1098284000000000",
+      "r": [
+        "13332238527.59066000",
+        "342593711716.5788000",
+        "30533989732.95355000"
+      ],
+      "v": [
+        "-20113.62851904837000",
+        "4038.934999081085000",
+        "-3532.176427123852000"
+      ],
+      "query": "https://ssd.jpl.nasa.gov/api/horizons.api?format=json&COMMAND=%2715%3B%27&CENTER=%27500%400%27&EPHEM_TYPE=%27VECTORS%27&TLIST=%272460676.5%27&OUT_UNITS=%27KM-S%27&REF_PLANE=%27ECLIPTIC%27&VEC_CORR=%27NONE%27&VEC_TABLE=%272%27&CSV_FORMAT=%27YES%27&OBJ_DATA=%27NO%27"
+    },
+    {
+      "name": "Psyche",
+      "target_id": "16;",
+      "naif_id": 2000016,
+      "mu": "1589658244.1709424000000000",
+      "r": [
+        "377178214394.9835000",
+        "-71978051776.38820000",
+        "-6855898260.909818000"
+      ],
+      "v": [
+        "2455.208713474728000",
+        "19470.74427446472000",
+        "-979.1589907028699000"
+      ],
+      "query": "https://ssd.jpl.nasa.gov/api/horizons.api?format=json&COMMAND=%2716%3B%27&CENTER=%27500%400%27&EPHEM_TYPE=%27VECTORS%27&TLIST=%272460676.5%27&OUT_UNITS=%27KM-S%27&REF_PLANE=%27ECLIPTIC%27&VEC_CORR=%27NONE%27&VEC_TABLE=%272%27&CSV_FORMAT=%27YES%27&OBJ_DATA=%27NO%27"
+    },
+    {
+      "name": "Euphrosyne",
+      "target_id": "31;",
+      "naif_id": 2000031,
+      "mu": "1079371457.7033560000000000",
+      "r": [
+        "-438531256447.5627000",
+        "-234171883273.3467000",
+        "11702192703.19301000"
+      ],
+      "v": [
+        "3484.656675844192000",
+        "-13994.16944427837000",
+        "-6822.576161613052000"
+      ],
+      "query": "https://ssd.jpl.nasa.gov/api/horizons.api?format=json&COMMAND=%2731%3B%27&CENTER=%27500%400%27&EPHEM_TYPE=%27VECTORS%27&TLIST=%272460676.5%27&OUT_UNITS=%27KM-S%27&REF_PLANE=%27ECLIPTIC%27&VEC_CORR=%27NONE%27&VEC_TABLE=%272%27&CSV_FORMAT=%27YES%27&OBJ_DATA=%27NO%27"
+    },
+    {
+      "name": "Cybele",
+      "target_id": "65;",
+      "naif_id": 2000065,
+      "mu": "938105756.39151328000000000",
+      "r": [
+        "-215135240272.7021000",
+        "517721250734.4905000",
+        "-23641650661.98924000"
+      ],
+      "v": [
+        "-12985.29148262687000",
+        "-6579.517330534621000",
+        "711.4755606218226000"
+      ],
+      "query": "https://ssd.jpl.nasa.gov/api/horizons.api?format=json&COMMAND=%2765%3B%27&CENTER=%27500%400%27&EPHEM_TYPE=%27VECTORS%27&TLIST=%272460676.5%27&OUT_UNITS=%27KM-S%27&REF_PLANE=%27ECLIPTIC%27&VEC_CORR=%27NONE%27&VEC_TABLE=%272%27&CSV_FORMAT=%27YES%27&OBJ_DATA=%27NO%27"
+    },
+    {
+      "name": "Sylvia",
+      "target_id": "87;",
+      "naif_id": 2000087,
+      "mu": "2168232073.6996910000000000",
+      "r": [
+        "403654302064.9924000",
+        "268608320623.7377000",
+        "-59204319290.31682000"
+      ],
+      "v": [
+        "-7978.783945262374000",
+        "14756.67571660021000",
+        "2297.943327165981000"
+      ],
+      "query": "https://ssd.jpl.nasa.gov/api/horizons.api?format=json&COMMAND=%2787%3B%27&CENTER=%27500%400%27&EPHEM_TYPE=%27VECTORS%27&TLIST=%272460676.5%27&OUT_UNITS=%27KM-S%27&REF_PLANE=%27ECLIPTIC%27&VEC_CORR=%27NONE%27&VEC_TABLE=%272%27&CSV_FORMAT=%27YES%27&OBJ_DATA=%27NO%27"
+    },
+    {
+      "name": "Thisbe",
+      "target_id": "88;",
+      "naif_id": 2000088,
+      "mu": "1189807708.8121908000000000",
+      "r": [
+        "-62590027686.03154000",
+        "460370477565.5581000",
+        "-940705884.2952847000"
+      ],
+      "v": [
+        "-15739.84447549262000",
+        "-368.6336618572458000",
+        "-1435.507495240521000"
+      ],
+      "query": "https://ssd.jpl.nasa.gov/api/horizons.api?format=json&COMMAND=%2788%3B%27&CENTER=%27500%400%27&EPHEM_TYPE=%27VECTORS%27&TLIST=%272460676.5%27&OUT_UNITS=%27KM-S%27&REF_PLANE=%27ECLIPTIC%27&VEC_CORR=%27NONE%27&VEC_TABLE=%272%27&CSV_FORMAT=%27YES%27&OBJ_DATA=%27NO%27"
+    },
+    {
+      "name": "Camilla",
+      "target_id": "107;",
+      "naif_id": 2000107,
+      "mu": "1443738403.1866001000000000",
+      "r": [
+        "434755430797.4715000",
+        "270803817123.9027000",
+        "-57388758113.08464000"
+      ],
+      "v": [
+        "-9498.785098004030000",
+        "12836.52411870421000",
+        "-2029.733538023971000"
+      ],
+      "query": "https://ssd.jpl.nasa.gov/api/horizons.api?format=json&COMMAND=%27107%3B%27&CENTER=%27500%400%27&EPHEM_TYPE=%27VECTORS%27&TLIST=%272460676.5%27&OUT_UNITS=%27KM-S%27&REF_PLANE=%27ECLIPTIC%27&VEC_CORR=%27NONE%27&VEC_TABLE=%272%27&CSV_FORMAT=%27YES%27&OBJ_DATA=%27NO%27"
+    },
+    {
+      "name": "Quaoar",
+      "target_id": "50000;",
+      "naif_id": 20050000,
+      "mu": "95650000000.00",
+      "r": [
+        "1024469886371.830000",
+        "-6236870523217.515000",
+        "887225392836.8893000"
+      ],
+      "v": [
+        "4510.235170010416000",
+        "894.9352799736805000",
+        "-26.02071420560897000"
+      ],
+      "query": "https://ssd.jpl.nasa.gov/api/horizons.api?format=json&COMMAND=%2750000%3B%27&CENTER=%27500%400%27&EPHEM_TYPE=%27VECTORS%27&TLIST=%272460676.5%27&OUT_UNITS=%27KM-S%27&REF_PLANE=%27ECLIPTIC%27&VEC_CORR=%27NONE%27&VEC_TABLE=%272%27&CSV_FORMAT=%27YES%27&OBJ_DATA=%27NO%27"
+    },
+    {
+      "name": "Orcus",
+      "target_id": "90482;",
+      "naif_id": 20090482,
+      "mu": "42030000000.00",
+      "r": [
+        "-6539947518945.559000",
+        "1655611509874.043000",
+        "-2468587120165.301000"
+      ],
+      "v": [
+        "-743.0861029721877000",
+        "-3710.881894041791000",
+        "-244.3140593715354000"
+      ],
+      "query": "https://ssd.jpl.nasa.gov/api/horizons.api?format=json&COMMAND=%2790482%3B%27&CENTER=%27500%400%27&EPHEM_TYPE=%27VECTORS%27&TLIST=%272460676.5%27&OUT_UNITS=%27KM-S%27&REF_PLANE=%27ECLIPTIC%27&VEC_CORR=%27NONE%27&VEC_TABLE=%272%27&CSV_FORMAT=%27YES%27&OBJ_DATA=%27NO%27"
+    },
+    {
+      "name": "Salacia",
+      "target_id": "120347;",
+      "naif_id": 20120347,
+      "mu": "32910000000.00",
+      "r": [
+        "6094008633213.764000",
+        "1079193855011.416000",
+        "2746462749329.862000"
+      ],
+      "v": [
+        "-456.7977499431070000",
+        "4229.766146044637000",
+        "129.2238253349509000"
+      ],
+      "query": "https://ssd.jpl.nasa.gov/api/horizons.api?format=json&COMMAND=%27120347%3B%27&CENTER=%27500%400%27&EPHEM_TYPE=%27VECTORS%27&TLIST=%272460676.5%27&OUT_UNITS=%27KM-S%27&REF_PLANE=%27ECLIPTIC%27&VEC_CORR=%27NONE%27&VEC_TABLE=%272%27&CSV_FORMAT=%27YES%27&OBJ_DATA=%27NO%27"
+    },
+    {
+      "name": "Haumea",
+      "target_id": "136108;",
+      "naif_id": 20136108,
+      "mu": "265600000000.0",
+      "r": [
+        "-5613941096780.878000",
+        "-3436253392528.883000",
+        "3529888294557.144000"
+      ],
+      "v": [
+        "2348.355152395003000",
+        "-3069.490640335981000",
+        "-197.6431936493808000"
+      ],
+      "query": "https://ssd.jpl.nasa.gov/api/horizons.api?format=json&COMMAND=%27136108%3B%27&CENTER=%27500%400%27&EPHEM_TYPE=%27VECTORS%27&TLIST=%272460676.5%27&OUT_UNITS=%27KM-S%27&REF_PLANE=%27ECLIPTIC%27&VEC_CORR=%27NONE%27&VEC_TABLE=%272%27&CSV_FORMAT=%27YES%27&OBJ_DATA=%27NO%27"
+    },
+    {
+      "name": "Eris",
+      "target_id": "136199;",
+      "naif_id": 20136199,
+      "mu": "1098900000000.0",
+      "r": [
+        "12772826632813.18000",
+        "5855865853830.841000",
+        "-2669017948651.180000"
+      ],
+      "v": [
+        "-797.4939700834536000",
+        "1493.388375853740000",
+        "1619.088120975451000"
+      ],
+      "query": "https://ssd.jpl.nasa.gov/api/horizons.api?format=json&COMMAND=%27136199%3B%27&CENTER=%27500%400%27&EPHEM_TYPE=%27VECTORS%27&TLIST=%272460676.5%27&OUT_UNITS=%27KM-S%27&REF_PLANE=%27ECLIPTIC%27&VEC_CORR=%27NONE%27&VEC_TABLE=%272%27&CSV_FORMAT=%27YES%27&OBJ_DATA=%27NO%27"
+    }
+  ]
+}

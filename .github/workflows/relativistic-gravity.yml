@@ -57,14 +57,18 @@ jobs:
           grep -q 'steps=100000 .*target_pass=true' build/newtonian-precision.txt
           ./build/gravity --precision-1pn-benchmark 100000 | tee build/1pn-precision.txt
           grep -q 'steps=100000 .*target_pass=true' build/1pn-precision.txt
-          ./build/gravity --solar-system 365 > build/solar-system.json
-          python3 -c 'import json,math; d=json.load(open("build/solar-system.json")); assert len(d["frames"])==366 and len(d["names"])==10; assert all(len(f)==10 and all(len(p)==3 and all(math.isfinite(x) for x in p) for p in f) for f in d["frames"])'
+          ./build/gravity --solar-system-legacy 365 > build/solar-system-legacy.json
+          python3 -c 'import json,math; d=json.load(open("build/solar-system-legacy.json")); assert len(d["frames"])==366 and len(d["names"])==10; assert all(len(f)==10 and all(len(p)==3 and all(math.isfinite(x) for x in p) for p in f) for f in d["frames"])'
       - name: Check external ephemeris accuracy and nonlinear Einstein regression
         shell: bash
         run: |
           set -euo pipefail
-          ./build/gravity --solar-system-refined 365 > build/solar-system-refined.json
-          python3 packages/gravity/reference/validate_ephemeris.py build/solar-system.json build/solar-system-refined.json
+          ./build/gravity --solar-system-legacy-refined 365 > build/solar-system-legacy-refined.json
+          python3 packages/gravity/reference/validate_ephemeris.py build/solar-system-legacy.json build/solar-system-legacy-refined.json
+          ./build/gravity --solar-system 730 > build/solar-system.json
+          ./build/gravity --solar-system-refined 730 > build/solar-system-refined.json
+          ./build/gravity --solar-system-pa-integrated 730 > build/solar-system-integrated-ring.json
+          python3 packages/gravity/reference/validate_physical_ephemeris.py build/solar-system.json build/solar-system-refined.json build/solar-system-integrated-ring.json
           ./build/gravity --adm-benchmark 12 30 | tee build/adm-benchmark.txt
           python3 -c 'import pathlib; d=dict(x.split("=") for x in pathlib.Path("build/adm-benchmark.txt").read_text().split()); assert int(d["steps"])==30 and float(d["max_error"])<1e-10 and float(d["hamiltonian"])<1e-9'
       - name: Validate certified trajectories and bundled textures

@@ -20,45 +20,83 @@ blood build gravity.main -o "$PWD/build/gravity"
 ./build/gravity --solar-system 365 > build/solar-system.json
 ```
 
-The solar-system command emits a complete 366-frame JSON trajectory for
-the web viewer. The solver integrates **18 bodies**: Sun, eight planets,
-Moon, Pluto, Ceres, Vesta, Pallas, Hygiea, Davida, Interamnia and Europa.
-The first ten remain visible in the existing viewer output. Mars, giant
-planets and Pluto use system barycenters. Initial vectors are geometric
-SSB ecliptic J2000, JD 2460676.5 TDB, SI units, from JPL Horizons. Planetary
-GM values use the published DE440 table, and asteroid GM values use the
-NAIF `gm_de440.tpc` kernel. Pinned decimal records with source queries
-are in `reference/horizons-validation.json` and `reference/perturbers.json`.
+The default solar-system command emits one frame per simulated day for the
+existing ten-body viewer. It integrates **81 bodies**: the Sun, eight
+planetary systems, the Earth-specific Moon, Pluto, the 40 largest DE440
+main-belt mass parameters, and the 30 individually represented DE440
+Kuiper Belt objects. A 36-point prescribed rotating ring represents the
+remaining Kuiper Belt mass. The independent ring-body mode integrates
+**117 bodies** instead. Mars, giant planets and Pluto are represented by
+system barycenters, not individual resolved satellites.
 
-The extended FP64 model includes Sun and Earth exterior zonal J2 forces
-with equal/opposite translational reaction, a fixed mean Earth pole
-precessed to the initial epoch, and a fixed solar spin pole. The solar
-quadrupole is approximate (2.2e-7); Earth uses the DE430 reference
-J2=0.00108262545. These are finite physical models, not DE440 itself.
+Initial vectors are geometric SSB ecliptic J2000, JD 2460676.5 TDB, SI,
+from JPL Horizons. The model includes:
 
-Command options (the optional final argument is SIMD width 1, 2 or 4):
+- Harmonic-coordinate EIH 1PN gravity with GR parameters beta=gamma=1.
+- DE440 exterior Sun J2; Earth J2--J5; lunar degree/order 2--6
+  unnormalized spherical harmonics. Cartesian solid harmonics remain
+  regular at the poles; a separate Legendre recurrence accelerates
+  zonal-only fields. All figure forces include translational reactions.
+- Earth degree-two tides from Moon and Sun in three response orders,
+  each with its own orbital and rotational lag; lunar tide from Earth.
+  Relative retarded positions are approximated by local second-order
+  extrapolation, not a solved time-delay differential equation.
+- Leading solar Lense--Thirring correction and solar radiation pressure
+  on Earth and Moon, with the small DE440 radiation fractions.
+- Lunar principal-axis attitude from the official DE440 type-2 binary
+  PCK, evaluated in native Blood with Clenshaw recurrence and converted
+  to the ecliptic frame. The 459 embedded eight-day records cover the
+  supported 3660-day simulation window. Attitude is prescribed, **not**
+  dynamically evolved. The IAU analytic lunar attitude remains available
+  for independently propagated or generic models.
+
+The constants are pinned in `reference/de440-physical-constants.json`,
+`reference/main-belt-40.json`, `reference/kuiper-perturbers.json`,
+`reference/lunar-pa-manifest.json` and the previous initial-state archives.
+The native PA data can be regenerated from the original kernel with
+`python3 packages/gravity/reference/extract_lunar_pa.py /path/to/moon_pa_de440_200625.bpc`.
+The source hash is recorded; the generator copies binary64 coefficients
+without curve fitting. Future Horizons position samples are never used
+as trajectory input.
+
+Command options (optional final argument selects SIMD width 1, 2 or 4):
 
 ```sh
-./build/gravity --solar-system 365 2 > build/solar-system.json
-./build/gravity --solar-system-refined 365 2 > build/solar-refined.json
-./build/gravity --solar-system-fast 365 2 > build/solar-fast.json
-./build/gravity --solar-system-point 365 2 > build/solar-point.json
-./build/gravity --solar-system-no-asteroids 365 2 > build/solar-no-asteroids.json
-python3 packages/gravity/reference/validate_ephemeris.py build/solar-system.json build/solar-refined.json
+./build/gravity --solar-system 730 > build/solar-system.json
+./build/gravity --solar-system-refined 730 > build/solar-refined.json
+./build/gravity --solar-system-pa-integrated 730 > build/solar-integrated-ring.json
+python3 packages/gravity/reference/validate_physical_ephemeris.py build/solar-system.json build/solar-refined.json build/solar-integrated-ring.json
+./build/gravity --solar-system-fast 365 > build/solar-fast.json
+./build/gravity --solar-system-legacy 365 > build/solar-legacy.json
+./build/gravity --solar-system-legacy-refined 365 > build/solar-legacy-refined.json
+python3 packages/gravity/reference/validate_ephemeris.py build/solar-legacy.json build/solar-legacy-refined.json
 ./build/gravity --adm-benchmark 16 100
 ```
 
-Default: 1e-12 relative tolerance, max timestep 3600 s, two-lane SIMD
-(the fastest median on this host). Refined: 1e-14, 1800 s. Fast preview:
-1e-12, 10800 s. Point mode disables J2. No-asteroids mode excludes seven
-perturbers but retains Pluto. These mode names describe the model, not
-accuracy guarantees. The planetary point-mass acceleration follows
-[Park et al. 2021 DE440/441, Eq. (27)](https://doi.org/10.3847/1538-3881/abd414)
-with GR parameters beta=gamma=1 and Newtonian order reduction of source
-accelerations. The physical model is not the full DE440 force model.
-Sources: [JPL GM table](https://ssd.jpl.nasa.gov/astro_par.html),
-[NAIF GM kernel](https://naif.jpl.nasa.gov/pub/naif/generic_kernels/pck/gm_de440.tpc),
-[DE430/431 extended-body parameters](https://naif.jpl.nasa.gov/pub/naif/generic_kernels/spk/planets/de430_and_de431.pdf).
+Default: 1e-12 relative tolerance, max timestep 3600 s, four-lane SIMD.
+Refined: 1e-14, 1800 s. Fast preview: 32 integrated bodies, approximate
+IAU orientation, 1e-12, 10800 s maximum; it omits the full Kuiper ring.
+Legacy and legacy-refined preserve the previous 18-body Sun/Earth J2
+model and two-lane default. Point and no-asteroids retain their former
+legacy semantics. Other diagnostic profiles: `--solar-system-figures`
+(18 bodies), `--solar-system-physical` (32), `--solar-system-more-bodies`
+(32, legacy forces), `--solar-system-kuiper` (57), `--solar-system-ring`
+(93), `--solar-system-large-belt` (81), `--solar-system-large-ring`
+(117), `--solar-system-prescribed-ring` (81), with IAU lunar attitudes
+rather than the PA kernel. The `--solar-system-pa` alias selects the
+new default explicitly.
+
+All force-law changes invalidate FSAL; time-varying forces use the
+accepted TDB clock plus each RK stage's fractional time. Rejected
+trials never advance that clock. Harmonic round-invisibility screening
+uses conservative recurrence bounds and is regression-tested against
+explicit FP64 additions. It is not an arbitrary accuracy cutoff or
+an interval certificate.
+
+Sources: [DE440/441 dynamics (Park et al. 2021)](https://doi.org/10.3847/1538-3881/abd414),
+[DE440 raw constants](https://ssd.jpl.nasa.gov/ftp/eph/planets/ascii/de440/header.440),
+[NAIF PCK documentation](https://naif.jpl.nasa.gov/pub/naif/toolkit_docs/C/req/pck.html),
+[NAIF lunar PA kernel](https://naif.jpl.nasa.gov/pub/naif/generic_kernels/pck/moon_pa_de440_200625.bpc).
 
 ## Numerical paths
 
@@ -223,13 +261,13 @@ not certified physical error estimates. New regression tests compare EIH
 tangent mechanics to a centered independent difference and verify the
 leading relativistic perihelion advance of an eccentric test orbit.
 
-### Independent Horizons comparison
+### Historical pass-3 Horizons comparison (legacy profile)
 
 These position errors at day 365 use the same geometric barycentric
 TDB epoch and frame; the later Horizons observations are not used as
 integration input or fitted to the model. During development they were
 used for validation and model selection; they are not a blind final test.
-The default model is compared with a more finely stepped run at every
+The then-default 18-body model is compared with a more finely stepped run at every
 daily output epoch. Their maximum separation was 0.471 m, much smaller
 than the remaining physical-model discrepancies.
 
@@ -266,6 +304,30 @@ The renderer is the existing JavaScript/Three.js frontend; all new
 physics kernels are written in Blood. The asset recovery script is tooling,
 not a second physics implementation.
 
+## Pass 4: higher-fidelity solar model and vacuum BSSN
+
+The new default, in addition to the 2025 start epoch and days 1, 30, and
+365, was tested against new independent Horizons position observations
+on days 7, 90, 180, and 730. These dates were consulted during physics
+model selection; do not call them a blind holdout after development.
+Representative results (unweighted RMS, meters) are in
+`reference/physical-pass-results.json`. The PA attitude data come from
+JPL independently of the propagated translational state, so this is
+not a self-contained lunar rotational integration.
+
+A separate experimental 3D nonlinear vacuum BSSN solver in
+`bssn.blood` evolves conformal metric, trace-free extrinsic curvature,
+conformal factor, trace K, independent contracted connection and 1+log
+lapse in a zero-shift periodic chart. It includes connection-constraint
+damping, determinant/trace projection, reusable RK4 buffers, a lapse
+and light-speed CFL guard, and ADM Hamiltonian/momentum plus connection
+diagnostics. Native tests cover non-diagonal ADM/BSSN round-trip,
+algebraic projection, Minkowski, nonlinear Kasner, static nonuniform
+flat chart, and a weak transverse-traceless wave. There is no shift
+driver, matter coupling, open boundary, mesh refinement, puncture data
+or strong-field merger validation. The implementation is experimental,
+not production-grade numerical relativity.
+
 ## Limits and remaining validation gates
 
 - No universal 10^-100 guarantee for arbitrary chaotic N-body trajectories.
@@ -274,22 +336,27 @@ not a second physics implementation.
   limit long integrations. Arbitrary real initial conditions and parameter
   uncertainties are not covered by silently rounding them to a dyadic grid.
 - No finite PN order or finite-precision ephemeris gives exact physical
-  accuracy; full spin dynamics, higher multipoles, lunar libration, tides,
-  radiation, and remaining small-body perturbations are omitted. General N-body 2PN/2.5PN, higher radiation-reaction orders, and
+  accuracy. Full coupled spin/mantle/core evolution, additional multipoles,
+  detailed Earth orientation and tide history, the remaining 303 DE440
+  asteroids, unresolved satellite dynamics and exact ring geometry are
+  outstanding. General N-body 2PN/2.5PN, higher radiation-reaction orders, and
   relativistic close encounters remain unimplemented.
 - ADM is weakly hyperbolic in the implemented gauge. Its CFL guard is not
   a theorem of stability; long-running strong-field simulations need a
   well-posed formulation such as BSSN/CCZ4, constraint-satisfying compact
   object initial data, gauge control, mesh refinement and boundary handling.
-  Gowdy has two Killing symmetries. Neither solver is a production merger
-  simulator or a validated 3D Einstein–point-mass coupled solver.
+  Gowdy has two Killing symmetries. The experimental BSSN solver is a
+  meaningful additional formulation but has not been established as
+  production-grade. None is a validated 3D Einstein–point-mass coupled solver.
 - Field discretization error is FP64 and fourth order on tested solutions;
   the 448-bit particle certificates are not transferred to the PDEs.
 - The real solar system remains an FP64 trajectory initialized from a
-  finite-accuracy Horizons snapshot. Validate against withheld ephemeris
-  epochs beyond the three validation dates before navigation-grade use.
+  finite-accuracy Horizons snapshot. Eight position dates over two years
+  are not a universal error guarantee or navigation-grade certification.
 
 Branch-only CI validates native tests, the two 100,000-step point gates,
 short certified regressions (full circular certificate gates on a manual
 workflow run), asset checksums, external ephemeris/refinement comparison,
-nonlinear ADM benchmark and the 366-frame solar output contract.
+nonlinear ADM benchmark, experimental vacuum BSSN tests, the legacy
+366-frame solar output contract and the high-fidelity 731-frame default,
+refined and independently integrated ring comparison.

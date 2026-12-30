@@ -1,0 +1,122 @@
+namespace gravity
+
+// Degree-two tidal deformation, three independently delayed azimuthal orders.
+// Orbit lag uses a local quadratic extrapolation (not an exact DDE history).
+// Spin rate is prescribed, hence no closed spin/orbit energy budget.
+@derive(Copy)
+pub struct TidalResponse {
+    pub source:u64,
+    pub raiser:u64,
+    pub radius:f64,
+    pub pole:math.DVec3,
+    pub orientation:u64,
+    pub spin:f64,
+    pub love:[f64;3],
+    pub orbit_lag:[f64;3],
+    pub rotation_lag:[f64;3],
+}
+pub fn valid_tide(t:TidalResponse,n:u64) -> bool {
+    if t.source>=n || t.raiser>=n || t.source==t.raiser || !t.radius.is_finite() || t.radius<=0.0 || !t.spin.is_finite() || !t.pole.is_finite() || (t.pole.length_sq()-1.0).abs()>1e-12 || t.orientation>3u64 {return false}
+    for i in 0u64..3u64 {
+        if !t.love[i].is_finite() || t.love[i]<0.0 || !t.orbit_lag[i].is_finite() || !t.rotation_lag[i].is_finite(){return false}
+    }
+    true
+}
+priv fn rotate_pole(v:math.DVec3,p:math.DVec3,angle:f64) -> math.DVec3 {
+    let c=std.f64.cos(angle);let s=std.f64.sin(angle)
+    v.scale(c).add(gravity_cross(p,v).scale(s)).add(p.scale((1.0-c)*p.dot(v)))
+}
+// Decomposition of P2(n dot b) into m=0,1,2 solid harmonics.
+// All three orders sum exactly to the conventional equilibrium tide.
+pub fn tide_order(n:math.DVec3,b:math.DVec3,k:math.DVec3,m:u64) -> math.DVec3 {
+    let nz=k.dot(n);let bz=k.dot(b)
+    let np=n.sub(k.scale(nz));let bp=b.sub(k.scale(bz))
+    let q=np.dot(bp)
+    let h=0.0
+    let d=math.DVec3.ZERO
+    if m==0u64 {
+        let p=0.5*(3.0*bz*bz-1.0)
+        h=0.5*(3.0*nz*nz-1.0)*p
+        d=k.scale(3.0*nz).sub(n).scale(p)
+    } else if m==1u64 {
+        h=3.0*nz*bz*q
+        d=k.scale(q).add(bp.scale(nz)).scale(3.0*bz)
+    } else {
+        let s=bp.length_sq()
+        h=1.5*(q*q-0.5*np.length_sq()*s)
+        d=bp.scale(2.0*q).sub(np.scale(s)).scale(1.5)
+    }
+    d.sub(n.scale(5.0*h))
+}
+pub fn apply_tide(b:[Body],t:TidalResponse,tdb_days:f64,mut w:ForceWorkspace) -> bool {
+    if !valid_tide(t,b.len()) || b[t.source].mu<=0.0 || b[t.raiser].mu<=0.0 {return false}
+    let k=if t.orientation==1u64 {earth_axes(tdb_days).z} else if t.orientation==2u64 {lunar_axes(tdb_days).z} else {t.pole}
+    if t.orientation==3u64 {
+        let .Some(axes)=lunar_pa_axes(tdb_days) else {return false}
+        k=axes.z
+    }
+    let i=t.source;let q=t.raiser
+    let r=b[q].r.sub(b[i].r);let v=b[q].v.sub(b[i].v)
+    let a=w.a[q].sub(w.a[i])
+    let dirs:[math.DVec3;3]=[math.DVec3.ZERO;3]
+    let scales:[f64;3]=[0.0;3]
+    for m in 0u64..3u64 {
+        let lag=t.orbit_lag[m]
+        let lagged=r.sub(v.scale(lag)).add(a.scale(0.5*lag*lag))
+        let rlag=lagged.length()
+        if !rlag.is_finite() || rlag<=t.radius {return false}
+        dirs[m]=rotate_pole(lagged.scale(1.0/rlag),k,t.spin*t.rotation_lag[m])
+        let ratio=t.radius/rlag
+        scales[m]=t.love[m]*b[q].mu*ratio*ratio*ratio
+    }
+    for j in 0u64..b.len() {
+        if i==j {continue}
+        let inv=w.inv[i*w.n+j]
+        if !inv.is_finite() || inv<=0.0 || inv*t.radius>=1.0 {return false}
+        let n=b[j].r.sub(b[i].r).scale(inv)
+        let f=math.DVec3.ZERO
+        for m in 0u64..3u64 {f=f.add(tide_order(n,dirs[m],k,m).scale(scales[m]))}
+        let ratio=t.radius*inv
+        f=f.scale(ratio*ratio*inv*inv)
+        w.out[j]=w.out[j].add(f)
+        w.out[i]=w.out[i].sub(f.scale(b[j].mu/b[i].mu))
+        if !w.out[j].is_finite() || !w.out[i].is_finite(){return false}
+    }
+    true
+}
+// Leading spin-orbit (Lense-Thirring) correction in weak field.
+// spin_length = J*G/mu, units m^2/s. The spin is prescribed.
+pub fn apply_frame_dragging(b:[Body],source:u64,spin_length:math.DVec3,mut w:ForceWorkspace) -> bool {
+    if source>=b.len() || b[source].mu<=0.0 || !spin_length.is_finite(){return false}
+    for j in 0u64..b.len(){
+        if j==source {continue}
+        let inv=w.inv[source*w.n+j]
+        if !inv.is_finite() || inv<=0.0 {return false}
+        let n=b[j].r.sub(b[source].r).scale(inv)
+        let omega=n.scale(3.0*spin_length.dot(n)).sub(spin_length).scale(2.0*b[source].mu*inv*inv*inv/(C*C))
+        let a=gravity_cross(omega,b[j].v.sub(b[source].v))
+        w.out[j]=w.out[j].add(a)
+        w.out[source]=w.out[source].sub(a.scale(b[j].mu/b[source].mu))
+        if !w.out[j].is_finite() || !w.out[source].is_finite(){return false}
+    }
+    true
+}
+
+@derive(Copy)
+pub struct RadiationPressure {
+    pub source:u64,
+    pub target:u64,
+    pub fraction:f64,
+}
+pub fn valid_radiation(p:RadiationPressure,n:u64) -> bool {
+    p.source<n && p.target<n && p.source!=p.target && p.fraction.is_finite() && p.fraction>=0.0
+}
+// Outward acceleration due to isotropically emitted radiation; radiation
+// is an external momentum flux, not an equal-and-opposite gravity pair.
+pub fn apply_radiation(b:[Body],p:RadiationPressure,mut w:ForceWorkspace) -> bool {
+    if !valid_radiation(p,b.len()) || b[p.source].mu<=0.0{return false}
+    let inv=w.inv[p.source*w.n+p.target]
+    if !inv.is_finite() || inv<=0.0{return false}
+    w.out[p.target]=w.out[p.target].add(b[p.target].r.sub(b[p.source].r).scale(p.fraction*b[p.source].mu*inv*inv*inv))
+    w.out[p.target].is_finite()
+}

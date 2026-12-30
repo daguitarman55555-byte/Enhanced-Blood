@@ -1,0 +1,16 @@
+namespace gravity
+
+priv const PA_START:f64=788616000.0
+priv const PA_INTERVAL:f64=691200.0
+priv const PA_COUNT:u64=459u64
+priv fn lunar_pa_record(index:u64) -> [f64;30] {
+    if index<64u64 {return lunar_pa_group_0(index)}
+    if index<128u64 {return lunar_pa_group_1(index)}
+    if index<192u64 {return lunar_pa_group_2(index)}
+    if index<256u64 {return lunar_pa_group_3(index)}
+    if index<320u64 {return lunar_pa_group_4(index)}
+    if index<384u64 {return lunar_pa_group_5(index)}
+    if index<448u64 {return lunar_pa_group_6(index)}
+    if index<512u64 {return lunar_pa_group_7(index)}
+    [0.0;30]
+}

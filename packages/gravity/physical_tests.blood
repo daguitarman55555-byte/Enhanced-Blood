@@ -1,0 +1,221 @@
+namespace gravity
+
+test "degree two solid harmonics agree with independent quadrupole formula at generic directions and poles" {
+    let f=GravityFigure {source:0u64,radius:2.0,degree:2u64,c:[0.0;49],s:[0.0;49],axes:gravity_axes(),orientation:0u64}
+    f.c[14]=-0.012;f.c[16]=0.005
+    let ns:Vec<math.DVec3>=[math.DVec3.new(0.0,0.0,1.0),math.DVec3.new(1.0,0.0,0.0),math.DVec3.new(0.36,0.48,0.8)]
+    for n in ns {
+        let k=f.axes.z
+        let inv=0.1;let mu=100.0
+        let q=k.dot(n)
+        let j2=n.scale(5.0*q*q-1.0).sub(k.scale(2.0*q)).scale(1.5*0.012*mu*4.0*inv*inv*inv*inv)
+        let xy=math.DVec3.new(n.x,-n.y,0.0)
+        let c22=xy.scale(2.0).sub(n.scale(5.0*(n.x*n.x-n.y*n.y))).scale(3.0*0.005*mu*4.0*inv*inv*inv*inv)
+        let a=figure_acceleration(f,f.axes,n,inv,mu)
+        assert a.sub(j2.add(c22)).length()<1e-15
+    }
+}
+test "fast zonal Legendre recurrence matches solid polynomial through degree six" {
+    let f=GravityFigure {source:0u64,radius:2.0,degree:6u64,c:[0.0;49],s:[0.0;49],axes:gravity_axes(),orientation:0u64}
+    for l in 2u64..7u64 {f.c[7u64*l]=0.001*l.to_f64()}
+    for i in 0u64..21u64 {
+        let q=(i.to_f64()-10.0)*0.1
+        let n=math.DVec3.new(std.f64.sqrt(std.f64.max(0.0,1.0-q*q)),0.0,q)
+        let exact=figure_acceleration(f,f.axes,n,0.2,100.0)
+        let fast=zonal_figure_acceleration(f,f.axes.z,n,0.2,100.0)
+        assert exact.sub(fast).length()<1e-15
+    }
+}
+test "three tide orders sum to equilibrium quadrupole and give outward angular momentum transfer" {
+    let k=math.DVec3.new(0.0,0.0,1.0)
+    let n=math.DVec3.new(0.36,0.48,0.8)
+    let b=math.DVec3.new(0.6,0.0,0.8)
+    let p=n.dot(b)
+    let reference=b.scale(3.0*p).sub(n.scale(1.5*(5.0*p*p-1.0)))
+    let sum=tide_order(n,b,k,0u64).add(tide_order(n,b,k,1u64)).add(tide_order(n,b,k,2u64))
+    assert reference.sub(sum).length()<1e-14
+    let x=math.DVec3.new(1.0,0.0,0.0)
+    let ahead=math.DVec3.new(std.f64.cos(0.01),std.f64.sin(0.01),0.0)
+    let f=tide_order(x,ahead,k,0u64).add(tide_order(x,ahead,k,1u64)).add(tide_order(x,ahead,k,2u64))
+    assert f.y>0.0 && f.x<0.0
+    let aligned=tide_order(x,x,k,0u64).add(tide_order(x,x,k,1u64)).add(tide_order(x,x,k,2u64))
+    assert aligned.sub(x.scale(-3.0)).length()<1e-15
+}
+test "tidal and permanent quadrupole reactions conserve translational force" {
+    let b:Vec<Body>=[Body {mu:1000.0,r:math.DVec3.ZERO,v:math.DVec3.ZERO},Body {mu:100.0,r:math.DVec3.new(10.0,0.0,0.0),v:math.DVec3.new(0.0,2.0,0.0)}]
+    let w=prepare_workspace(b.view_of(),force_workspace(2u64))
+    let f=GravityFigure {source:0u64,radius:2.0,degree:2u64,c:[0.0;49],s:[0.0;49],axes:gravity_axes(),orientation:0u64}
+    f.c[14]=-0.1;f.c[16]=0.01
+    assert apply_figure(b.view_of(),f,0.0,mut w)
+    let t=TidalResponse {source:0u64,raiser:1u64,radius:2.0,pole:f.axes.z,orientation:0u64,spin:1.0,love:[0.3;3],orbit_lag:[0.01;3],rotation_lag:[0.01;3]}
+    assert apply_tide(b.view_of(),t,0.0,mut w)
+    assert w.out[0].scale(b[0].mu).add(w.out[1].scale(b[1].mu)).length()<1e-12
+    assert w.out[1].y>0.0
+}
+test "time dependent body figures use accepted stage clock and orthonormal axes" {
+    for i in 0u64..20u64 {
+        assert valid_axes(lunar_axes(9131.5+17.0*i.to_f64()))
+        assert valid_axes(earth_axes(9131.5+17.0*i.to_f64()))
+    }
+    let b=solar_model_initial_state()
+    let p=persistent_integrator(b.view_of())
+    let .Some(p)=persistent_extended(move p,solar_figures().view_of(),solar_tides().view_of(),solar_spin(),9131.5) else {assert false;return}
+    let p=persistent_trial(move p,3600.0,1e-16,1e-8,1e-12)
+    assert p.elapsed==0.0
+    let p=persistent_accept(move p)
+    assert p.elapsed==0.0
+    let p=persistent_trial(move p,30.0,1e-10,0.01,1e-6)
+    assert p.trial_ready && p.error<=1.0
+    let p=persistent_accept(move p)
+    assert p.elapsed==30.0
+}
+test "vacuum BSSN roundtrips metric and projects algebraic constraints" {
+    let a=adm_minkowski()
+    a.g=[2.0,0.1,0.0,0.1,1.4,0.1,0.0,0.1,0.8]
+    a.k=[0.1,0.03,0.0,0.03,-0.02,0.0,0.0,0.0,0.08]
+    let .Some(b)=bssn_from_adm(a,1.0) else {assert false;return}
+    let .Some(q)=bssn_to_adm(b) else {assert false;return}
+    for i in 0u64..9u64 {assert (q.g[i]-a.g[i]).abs()<1e-14;assert (q.k[i]-a.k[i]).abs()<1e-14}
+    let bad=b;bad.g[0]*=1.0002;bad.a[0]+=0.001
+    let .Some(r)=bssn_project(bad) else {assert false;return}
+    let .Some(inv)=adm_inverse(AdmCell {g:r.g,k:r.a,phi:0.0,pi:0.0}) else {assert false;return}
+    assert (bssn_det(r.g)-1.0).abs()<1e-14
+    assert adm_trace(adm_mixed(inv,r.a)).abs()<1e-14
+}
+test "BSSN Minkowski preserves vacuum and rejects invalid CFL transactionally" {
+    let grid=AdmGrid {nx:5u64,ny:5u64,nz:5u64,dx:1.0,dy:1.0,dz:1.0}
+    let .Some(w)=bssn_workspace(grid) else {assert false;return}
+    let .Some(b)=bssn_from_adm(adm_minkowski(),1.0) else {assert false;return}
+    let data=Vec.filled<BssnCell>(125u64,b)
+    assert bssn_initialize_connections(mut w,mut data)
+    assert !bssn_step(mut w,mut data,1.0)
+    assert w.steps==0u64 && data[0].alpha==1.0
+    for k in 0u64..5u64 {assert bssn_step(mut w,mut data,0.02)}
+    assert w.hamiltonian==0.0 && w.momentum==0.0 && w.connection==0.0
+    assert data[0].g[0]==1.0 && data[0].alpha==1.0
+}
+test "nonlinear vacuum BSSN Kasner exact homogeneous solution in evolved lapse" {
+    let grid=AdmGrid {nx:5u64,ny:5u64,nz:5u64,dx:1.0,dy:1.0,dz:1.0}
+    let .Some(w)=bssn_workspace(grid) else {assert false;return}
+    let a=adm_minkowski();a.k[0]=1.0/3.0;a.k[4]=-2.0/3.0;a.k[8]=-2.0/3.0
+    let .Some(b)=bssn_from_adm(a,1.0) else {assert false;return}
+    let data=Vec.filled<BssnCell>(125u64,b)
+    assert bssn_initialize_connections(mut w,mut data)
+    for i in 0u64..20u64 {assert bssn_step(mut w,mut data,0.005)}
+    let q=data[0];let proper=-1.0/q.k
+    let .Some(z)=bssn_to_adm(q) else {assert false;return}
+    assert (q.alpha-1.0-2.0*std.f64.ln(proper)).abs()<1e-9
+    assert (z.g[0]-std.f64.exp(-2.0/3.0*std.f64.ln(proper))).abs()<1e-9
+    assert (z.g[4]-std.f64.exp(4.0/3.0*std.f64.ln(proper))).abs()<1e-9
+    assert w.hamiltonian<1e-8 && w.momentum<1e-14 && w.connection<1e-14
+}
+
+test "BSSN static nonuniform flat chart has zero numerical curvature" {
+    let grid=AdmGrid {nx:12u64,ny:5u64,nz:5u64,dx:0.1,dy:0.1,dz:0.1}
+    let .Some(w)=bssn_workspace(grid) else {assert false;return}
+    let data=Vec.with_capacity<BssnCell>(300u64)
+    for p in 0u64..300u64 {
+        let x=2.0*std.f64.PI*(p%12u64).to_f64()/12.0
+        let a=adm_minkowski();let g=1.0+0.05*std.f64.cos(x);a.g[0]=g*g
+        let .Some(b)=bssn_from_adm(a,1.0) else {assert false;return}
+        data.push(b)
+    }
+    assert bssn_initialize_connections(mut w,mut data)
+    assert data[1].gamma.length()>1e-3
+    let before=data[1]
+    for j in 0u64..4u64 {assert bssn_step(mut w,mut data,0.005)}
+    assert w.hamiltonian<1e-10 && w.momentum<1e-10 && w.connection<1e-10
+    assert (data[1].g[0]-before.g[0]).abs()<1e-12
+}
+
+test "weak TT wave evolves at light speed to linear order in BSSN" {
+    let grid=AdmGrid {nx:24u64,ny:5u64,nz:5u64,dx:1.0/24.0,dy:1.0/24.0,dz:1.0/24.0}
+    let .Some(w)=bssn_workspace(grid) else {assert false;return}
+    let data=Vec.with_capacity<BssnCell>(600u64)
+    let amp=1e-5
+    for p in 0u64..600u64 {
+        let x=2.0*std.f64.PI*(p%24u64).to_f64()/24.0
+        let a=adm_minkowski();a.g[4]=1.0+amp*std.f64.cos(x);a.g[8]=1.0-amp*std.f64.cos(x)
+        let .Some(b)=bssn_from_adm(a,1.0) else {assert false;return}
+        data.push(b)
+    }
+    assert bssn_initialize_connections(mut w,mut data)
+    for j in 0u64..10u64 {assert bssn_step(mut w,mut data,0.005)}
+    let .Some(a)=bssn_to_adm(data[0]) else {assert false;return}
+    let exact=amp*std.f64.cos(2.0*std.f64.PI*0.05)
+    assert ((a.g[4]-a.g[8])*0.5-exact).abs()<1e-8
+    assert w.hamiltonian<1e-7 && w.momentum<1e-7
+}
+
+test "invisible harmonic fast path exactly matches explicit floating additions" {
+    let b=solar_kuiper_state(true,true)
+    let f=solar_figures()[2u64]
+    let w=evaluate_workspace(b.view_of(),force_workspace(b.len()))
+    let before=w.out.clone()
+    let exact=before.clone()
+    let axes=lunar_axes(9131.5)
+    let skips=0u64
+    let bounds=harmonic_bounds(f)
+    for j in 0u64..b.len() {
+        if j==f.source {continue}
+        let i=f.source
+        let inv=w.inv[i*w.n+j]
+        if invisible_figure(bounds,f.degree,f.radius,inv,b[i].mu,b[j].mu,exact[i],exact[j]) {skips+=1u64}
+        let n=b[j].r.sub(b[i].r).scale(inv)
+        let unit=figure_acceleration(f,axes,n,inv,1.0)
+        exact[j]=exact[j].add(unit.scale(b[i].mu))
+        exact[i]=exact[i].sub(unit.scale(b[j].mu))
+    }
+    assert skips>0u64
+    assert apply_figure(b.view_of(),f,9131.5,mut w)
+    for j in 0u64..b.len() {assert exact[j]==w.out[j]}
+}
+
+test "circular ring on its symmetry axis matches exact axial gravity" {
+    let b:Vec<Body>=[Body {mu:1e10,r:math.DVec3.ZERO,v:math.DVec3.ZERO},Body {mu:0.0,r:math.DVec3.new(0.0,0.0,3.0),v:math.DVec3.ZERO}]
+    let w=force_workspace(2u64)
+    let r=CircularRing {center:0u64,radius:4.0,mu:10.0,rate:0.1,phase:0.8,axes:gravity_axes()}
+    assert apply_ring(b.view_of(),r,1234.0,mut w)
+    assert w.out[0]==math.DVec3.ZERO
+    assert w.out[1].sub(math.DVec3.new(0.0,0.0,-30.0/125.0)).length()<1e-14
+}
+
+test "DE440 PA Clenshaw orientation agrees with independent raw PCK matrix evaluation" {
+    let .Some(a)=lunar_pa_axes(9131.5) else {assert false;return}
+    assert valid_axes(a)
+    assert a.x.sub(math.DVec3.new(-0.4733548724290408,0.88052568608911,-0.024691716930756218)).length()<2e-11
+    assert a.y.sub(math.DVec3.new(-0.8808710298287585,-0.473206010198492,0.01192898656412809)).length()<2e-11
+    assert a.z.sub(math.DVec3.new(-0.0011804897750270333,0.027396862034305997,0.999623938486151)).length()<2e-11
+    let .Some(a)=lunar_pa_axes(9138.5) else {assert false;return}
+    assert valid_axes(a)
+    assert a.x.sub(math.DVec3.new(-0.8617548695116742,-0.5071628910411622,0.012819782513267272)).length()<2e-11
+    assert a.y.sub(math.DVec3.new(0.5073244296718505,-0.8614448373102409,0.02312391250770753)).length()<2e-11
+    assert a.z.sub(math.DVec3.new(-0.0006840548580976445,0.026430933057739373,0.9996504078159767)).length()<2e-11
+    let .Some(a)=lunar_pa_axes(9496.5) else {assert false;return}
+    assert valid_axes(a)
+    assert a.x.sub(math.DVec3.new(-0.380591638741266,-0.9243767669024786,0.026030699782343722)).length()<2e-11
+    assert a.y.sub(math.DVec3.new(0.9247079818272959,-0.38067203365573576,0.0019877467886579253)).length()<2e-11
+    assert a.z.sub(math.DVec3.new(0.008071732473706298,0.024827315668981286,0.9996591676824385)).length()<2e-11
+    let .Some(a)=lunar_pa_axes(9861.5) else {assert false;return}
+    assert valid_axes(a)
+    assert a.x.sub(math.DVec3.new(0.9561582553732602,0.29196637335322595,-0.02273823899355444)).length()<2e-11
+    assert a.y.sub(math.DVec3.new(-0.29234225899254357,0.9561897162700256,-0.015402276019616173)).length()<2e-11
+    assert a.z.sub(math.DVec3.new(0.017245123620894153,0.02137436152058163,0.9996228000505428)).length()<2e-11
+    let .Some(a)=lunar_pa_axes(12791.5) else {assert false;return}
+    assert valid_axes(a)
+    assert a.x.sub(math.DVec3.new(-0.2373874872541138,0.9711125015418189,0.02424232341110769)).length()<2e-11
+    assert a.y.sub(math.DVec3.new(-0.9713976785013879,-0.23716010968135565,-0.011900948619403126)).length()<2e-11
+    assert a.z.sub(math.DVec3.new(-0.005807847905400044,-0.026374072971730233,0.9996352720755654)).length()<2e-11
+    let .None=lunar_pa_axes(0.0) else {assert false;return}
+}
+
+test "solar high fidelity populations are distinct and cover documented counts" {
+    let a=solar_kuiper_state(false,true)
+    let b=solar_kuiper_state(true,true)
+    assert a.len()==81u64 && b.len()==117u64
+    for i in 0u64..b.len(){
+        assert b[i].mu>0.0 && b[i].r.is_finite() && b[i].v.is_finite()
+        for j in i+1u64..b.len(){assert b[i].r.sub(b[j].r).length_sq()>0.0}
+    }
+    assert gravity_diagnostics(b.view_of()).finite
+}

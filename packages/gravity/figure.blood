@@ -1,0 +1,216 @@
+namespace gravity
+
+// Unnormalized exterior spherical harmonics, no Condon-Shortley phase.
+// Coefficient index 7*l+m, degrees 2..6. Positive C_lm multiplies
+// the attractive potential -mu/r. Thus C_l0 = -J_l.
+// Solid polynomial recurrence avoids longitude singularities at the poles.
+@derive(Copy)
+pub struct GravityAxes {
+    pub x:math.DVec3,
+    pub y:math.DVec3,
+    pub z:math.DVec3,
+}
+@derive(Copy)
+pub struct GravityFigure {
+    pub source:u64,
+    pub radius:f64,
+    pub degree:u64,
+    pub c:[f64;49],
+    pub s:[f64;49],
+    pub axes:GravityAxes,
+    // 0 fixed; 1 IAU76 Earth pole; 2 IAU lunar ME; 3 DE440 PA kernel.
+    pub orientation:u64,
+}
+pub fn gravity_cross(a:math.DVec3,b:math.DVec3) -> math.DVec3 {
+    math.DVec3.new(a.y*b.z-a.z*b.y,a.z*b.x-a.x*b.z,a.x*b.y-a.y*b.x)
+}
+pub fn gravity_axes() -> GravityAxes {
+    GravityAxes {x:math.DVec3.new(1.0,0.0,0.0),y:math.DVec3.new(0.0,1.0,0.0),z:math.DVec3.new(0.0,0.0,1.0)}
+}
+pub fn pole_axes(z:math.DVec3) -> GravityAxes {
+    let a=if z.z.abs()<0.9 {math.DVec3.new(0.0,0.0,1.0)} else {math.DVec3.new(1.0,0.0,0.0)}
+    let x=gravity_cross(a,z)
+    let x=x.scale(1.0/x.length())
+    GravityAxes {x,y:gravity_cross(z,x),z}
+}
+priv fn valid_axes(a:GravityAxes) -> bool {
+    a.x.is_finite() && a.y.is_finite() && a.z.is_finite() && (a.x.length_sq()-1.0).abs()<1e-12 && (a.y.length_sq()-1.0).abs()<1e-12 && (a.z.length_sq()-1.0).abs()<1e-12 && gravity_cross(a.x,a.y).sub(a.z).length()<1e-12
+}
+pub fn valid_figure(f:GravityFigure,n:u64) -> bool {
+    if f.source>=n || f.degree<2u64 || f.degree>6u64 || !f.radius.is_finite() || f.radius<=0.0 || !valid_axes(f.axes) || f.orientation>3u64 {return false}
+    for i in 0u64..49u64 {if !f.c[i].is_finite() || !f.s[i].is_finite(){return false}}
+    true
+}
+priv fn eq_to_ecliptic(a:math.DVec3) -> math.DVec3 {
+    let e=84381.448*std.f64.PI/648000.0
+    math.DVec3.new(a.x,a.y*std.f64.cos(e)+a.z*std.f64.sin(e),-a.y*std.f64.sin(e)+a.z*std.f64.cos(e))
+}
+pub fn earth_axes(tdb_days:f64) -> GravityAxes {
+    let t=tdb_days/36525.0
+    let sec=std.f64.PI/648000.0
+    let zeta=((2306.2181+0.30188*t+0.017998*t*t)*t)*sec
+    let theta=((2004.3109-0.42665*t-0.041833*t*t)*t)*sec
+    pole_axes(eq_to_ecliptic(math.DVec3.new(std.f64.sin(theta)*std.f64.cos(zeta),-std.f64.sin(theta)*std.f64.sin(zeta),std.f64.cos(theta))))
+}
+// NAIF pck00011.tpc IAU model, approximate; not integrated DE440 PA frame.
+pub fn lunar_axes(tdb_days:f64) -> GravityAxes {
+    let t=tdb_days/36525.0
+    let d=std.f64.PI/180.0
+    let a:[f64;13]=[125.045,250.089,260.008,176.625,357.529,311.589,134.963,276.617,34.226,15.134,119.743,239.961,25.053]
+    let rate:[f64;13]=[-1935.5364525,-3871.072905,475263.3328725,487269.629985,35999.0509575,964468.49931,477198.869325,12006.300765,63863.5132425,-5806.6093575,131.84064,6003.1503825,473327.79642]
+    let ca:[f64;13]=[-3.8787,-0.1204,0.0700,-0.0172,0.0,0.0072,0.0,0.0,0.0,-0.0052,0.0,0.0,0.0043]
+    let cd:[f64;13]=[1.5419,0.0239,-0.0278,0.0068,0.0,-0.0029,0.0009,0.0,0.0,0.0008,0.0,0.0,-0.0009]
+    let cw:[f64;13]=[3.5610,0.1208,-0.0642,0.0158,0.0252,-0.0066,-0.0047,-0.0046,0.0028,0.0052,0.0040,0.0019,-0.0044]
+    let ra=269.9949+0.0031*t
+    let dec=66.5392+0.0130*t
+    let w=38.3213+13.17635815*tdb_days-1.4e-12*tdb_days*tdb_days
+    for i in 0u64..13u64 {
+        let angle=(a[i]+rate[i]*t)*d
+        let sn=std.f64.sin(angle)
+        ra+=ca[i]*sn;dec+=cd[i]*std.f64.cos(angle);w+=cw[i]*sn
+    }
+    let sa=std.f64.sin(ra*d);let caa=std.f64.cos(ra*d)
+    let sd=std.f64.sin(dec*d);let cdd=std.f64.cos(dec*d)
+    let sw=std.f64.sin(w*d);let cww=std.f64.cos(w*d)
+    let z=math.DVec3.new(cdd*caa,cdd*sa,sd)
+    let e=math.DVec3.new(-sa,caa,0.0);let q=gravity_cross(z,e)
+    GravityAxes {x:eq_to_ecliptic(e.scale(cww).add(q.scale(sw))),y:eq_to_ecliptic(q.scale(cww).sub(e.scale(sw))),z:eq_to_ecliptic(z)}
+}
+priv fn figure_axes(f:GravityFigure,tdb_days:f64) -> Option<GravityAxes> {
+    if f.orientation==1u64 {return .Some(earth_axes(tdb_days))}
+    if f.orientation==2u64 {return .Some(lunar_axes(tdb_days))}
+    if f.orientation==3u64 {return lunar_pa_axes(tdb_days)}
+    .Some(f.axes)
+}
+@derive(Copy)
+priv struct SolidHarmonic {v:f64,d:math.DVec3}
+priv fn solid_zero() -> SolidHarmonic {SolidHarmonic {v:0.0,d:math.DVec3.ZERO}}
+priv fn solid_scale(a:SolidHarmonic,k:f64) -> SolidHarmonic {SolidHarmonic {v:a.v*k,d:a.d.scale(k)}}
+priv fn solid_add(a:SolidHarmonic,b:SolidHarmonic) -> SolidHarmonic {SolidHarmonic {v:a.v+b.v,d:a.d.add(b.d)}}
+priv fn solid_mul(a:SolidHarmonic,b:SolidHarmonic) -> SolidHarmonic {SolidHarmonic {v:a.v*b.v,d:a.d.scale(b.v).add(b.d.scale(a.v))}}
+// Evaluate the potential correction and its acceleration in inertial axes.
+// At a unit n, grad[H_l(r)/r^(2l+1)] = grad H_l(n)-(2l+1)H_l(n)n.
+pub fn figure_acceleration(f:GravityFigure,a:GravityAxes,n:math.DVec3,inv:f64,mu:f64) -> math.DVec3 {
+    let x=SolidHarmonic {v:a.x.dot(n),d:a.x}
+    let y=SolidHarmonic {v:a.y.dot(n),d:a.y}
+    let z=SolidHarmonic {v:a.z.dot(n),d:a.z}
+    let r2=SolidHarmonic {v:n.length_sq(),d:n.scale(2.0)}
+    let diag_c=SolidHarmonic {v:1.0,d:math.DVec3.ZERO}
+    let diag_s=solid_zero()
+    let result=math.DVec3.ZERO
+    let ratio=f.radius*inv
+    let power:[f64;7]=[1.0;7]
+    for l in 1u64..7u64 {power[l]=power[l-1u64]*ratio}
+    for m in 0u64..f.degree+1u64 {
+        if m>0u64 {
+            let c=solid_add(solid_mul(x,diag_c),solid_scale(solid_mul(y,diag_s),-1.0))
+            let s=solid_add(solid_mul(y,diag_c),solid_mul(x,diag_s))
+            let fac=(2u64*m-1u64).to_f64()
+            diag_c=solid_scale(c,fac);diag_s=solid_scale(s,fac)
+        }
+        // Skip entire unused order (e.g. all m>0 for zonal-only sources).
+        let active=false
+        for l in m..f.degree+1u64{if l>=2u64 && (f.c[7u64*l+m]!=0.0 || f.s[7u64*l+m]!=0.0){active=true}}
+        if !active {continue}
+        let pc=solid_zero();let ps=solid_zero()
+        let c=diag_c;let s=diag_s
+        for l in m..f.degree+1u64 {
+            if l>m {
+                let fac=(2u64*l-1u64).to_f64()
+                let fac2=(l+m-1u64).to_f64()
+                let den=1.0/(l-m).to_f64()
+                let nc=solid_scale(solid_add(solid_scale(solid_mul(z,c),fac),solid_scale(solid_mul(r2,pc),-fac2)),den)
+                let ns=solid_scale(solid_add(solid_scale(solid_mul(z,s),fac),solid_scale(solid_mul(r2,ps),-fac2)),den)
+                pc=c;ps=s;c=nc;s=ns
+            }
+            if l<2u64 {continue}
+            let k=7u64*l+m
+            let h=solid_add(solid_scale(c,f.c[k]),solid_scale(s,f.s[k]))
+            result=result.add(h.d.sub(n.scale((2u64*l+1u64).to_f64()*h.v)).scale(power[l]))
+        }
+    }
+    result.scale(mu*inv*inv)
+}
+// Axisymmetric recurrence uses only the pole and Legendre polynomials.
+// No longitude evaluation or 3D polynomial differentiation required.
+pub fn zonal_figure_acceleration(f:GravityFigure,pole:math.DVec3,n:math.DVec3,inv:f64,mu:f64) -> math.DVec3 {
+    let q=pole.dot(n)
+    let p0=1.0;let p1=q;let d0=0.0;let d1=1.0
+    let ratio=f.radius*inv
+    let power=ratio
+    let radial=0.0;let axial=0.0
+    for l in 2u64..f.degree+1u64 {
+        let k=l.to_f64();let a=2.0*k-1.0
+        let p=(a*q*p1-(k-1.0)*p0)/k
+        let d=(a*(p1+q*d1)-(k-1.0)*d0)/k
+        power*=ratio
+        let scale=-f.c[7u64*l]*power
+        radial+=scale*((k+1.0)*p+q*d)
+        axial-=scale*d
+        p0=p1;p1=p;d0=d1;d1=d
+    }
+    n.scale(radial).add(pole.scale(axial)).scale(mu*inv*inv)
+}
+// Conservative Cartesian solid-harmonic norm bounds. At unit n,
+// |z|<=1, |r^2|=1, |grad z|=1, |grad r^2|=2. Diagonal complex
+// polynomials have magnitude <= (2m-1)!! and derivative <=2m times it.
+// Recurrence with triangle inequalities gives a bound on every
+// degree contribution. Used only to skip additions bounded to round
+// back to the existing normal FP64 components (not physical pruning).
+priv fn harmonic_bounds(f:GravityFigure) -> [f64;7] {
+    let bounds:[f64;7]=[0.0;7]
+    let df=1.0
+    for m in 0u64..f.degree+1u64 {
+        if m>0u64 {df*=(2u64*m-1u64).to_f64()}
+        let v=df;let d=2.0*m.to_f64()*df
+        let pv=0.0;let pd=0.0
+        for l in m..f.degree+1u64 {
+            if l>m {
+                let a=(2u64*l-1u64).to_f64();let b=(l+m-1u64).to_f64();let q=(l-m).to_f64()
+                let nv=(a*v+b*pv)/q
+                let nd=(a*(v+d)+b*(2.0*pv+pd))/q
+                pv=v;pd=d;v=nv;d=nd
+            }
+            if l>=2u64 {
+                let w=f.c[7u64*l+m].abs()+f.s[7u64*l+m].abs()
+                bounds[l]+=w*(d+(2u64*l+1u64).to_f64()*v)
+            }
+        }
+    }
+    bounds
+}
+priv fn min_component(a:math.DVec3) -> f64 {
+    std.f64.min(a.x.abs(),std.f64.min(a.y.abs(),a.z.abs()))
+}
+priv fn invisible_figure(bounds:[f64;7],degree:u64,radius:f64,inv:f64,mi:f64,mj:f64,ai:math.DVec3,aj:math.DVec3) -> bool {
+    let ratio=radius*inv;let power=ratio
+    let bound=0.0
+    for l in 2u64..degree+1u64 {power*=ratio;bound+=bounds[l]*power}
+    // Safety factor 16 accounts conservatively for floating evaluation of bound, unit-vector
+    // normalization and intermediate rounding. Require strictly normal
+    // nonzero thresholds; if bound underflows, do not skip subnormals.
+    bound*=16.0*inv*inv
+    let ta=min_component(ai)*2.7755575615628914e-17
+    let tb=min_component(aj)*2.7755575615628914e-17
+    ta>2.2250738585072014e-308 && tb>2.2250738585072014e-308 && bound.is_finite() && bound*mj<ta && bound*mi<tb
+}
+pub fn apply_figure(b:[Body],f:GravityFigure,tdb_days:f64,mut w:ForceWorkspace) -> bool {
+    if !valid_figure(f,b.len()) || b[f.source].mu<=0.0 {return false}
+    let .Some(a)=figure_axes(f,tdb_days) else {return false}
+    let i=f.source
+    let zonal=true
+    for l in 2u64..f.degree+1u64 {for m in 1u64..l+1u64 {if f.c[7u64*l+m]!=0.0 || f.s[7u64*l+m]!=0.0 {zonal=false}}}
+    let bounds:[f64;7]=if zonal {[0.0;7]} else {harmonic_bounds(f)}
+    for j in 0u64..b.len(){
+        if i==j {continue}
+        let inv=w.inv[i*w.n+j]
+        if !inv.is_finite() || inv<=0.0 || f.radius*inv>=1.0{return false}
+        if !zonal && invisible_figure(bounds,f.degree,f.radius,inv,b[i].mu,b[j].mu,w.out[i],w.out[j]) {continue}
+        let n=b[j].r.sub(b[i].r).scale(inv)
+        let unit=if zonal {zonal_figure_acceleration(f,a.z,n,inv,1.0)} else {figure_acceleration(f,a,n,inv,1.0)}
+        w.out[j]=w.out[j].add(unit.scale(b[i].mu))
+        w.out[i]=w.out[i].sub(unit.scale(b[j].mu))
+        if !w.out[j].is_finite() || !w.out[i].is_finite(){return false}
+    }
+    true
+}

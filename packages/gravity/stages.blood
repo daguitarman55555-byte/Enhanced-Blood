@@ -89,6 +89,14 @@ pub struct PersistentIntegrator {
     pub lanes: u64,
     pub error: f64,
     priv zonal: Vec<ZonalJ2>,
+    priv figures: Vec<GravityFigure>,
+    priv tides: Vec<TidalResponse>,
+    priv spin:math.DVec3,
+    priv radiation:Vec<RadiationPressure>,
+    priv rings:Vec<CircularRing>,
+    priv epoch_days:f64,
+    pub elapsed:f64,
+    priv trial_h:f64,
 }
 
 pub fn persistent_integrator(b: [Body]) -> PersistentIntegrator {
@@ -96,14 +104,16 @@ pub fn persistent_integrator(b: [Body]) -> PersistentIntegrator {
     let input = Vec.with_capacity<Body>(b.len())
     for p in b { base.push(p); input.push(p) }
     let work = initialize_stages(b,stage_workspace(b.len()))
-    PersistentIntegrator { base,input,work,fsal_valid:false,trial_ready:false,use_simd:false,lanes:1u64,error:0.0,zonal:[] }
+    PersistentIntegrator { base,input,work,fsal_valid:false,trial_ready:false,use_simd:false,lanes:1u64,error:0.0,zonal:[],figures:[],tides:[],spin:math.DVec3.ZERO,radiation:[],rings:[],epoch_days:0.0,elapsed:0.0,trial_h:0.0 }
 }
 
 pub fn persistent_trial(move p: PersistentIntegrator, h: f64, rtol: f64, atol_r: f64, atol_v: f64) -> PersistentIntegrator {
     p.trial_ready = false
     p.error = 2.0
     if !std.f64.is_finite(h) || h <= 0.0 || !std.f64.is_finite(rtol) || rtol < 0.0 || !std.f64.is_finite(atol_r) || atol_r <= 0.0 || !std.f64.is_finite(atol_v) || atol_v <= 0.0 { return p }
+    p.trial_h=h
     let n = p.work.n
+    let times:[f64;7]=[0.0,0.2,0.3,0.8,8.0/9.0,1.0,1.0]
     if n==0u64 {return p}
     for k in 0u64..7u64 {
         p.work = build_dp_stage(p.base.view_of(),k,h,move p.work)
@@ -120,6 +130,14 @@ pub fn persistent_trial(move p: PersistentIntegrator, h: f64, rtol: f64, atol_r:
         // engineering guard is not a bound on omitted PN terms.
         if !valid_eih_stage(p.input.view_of(),p.work.force){return p}
         if p.zonal.len()>0u64 && !apply_zonal_j2(p.input.view_of(),p.zonal.view_of(),mut p.work.force) {return p}
+        if p.figures.len()>0u64 || p.tides.len()>0u64 || p.spin.length_sq()>0.0 {
+            let t=p.epoch_days+(p.elapsed+h*times[k])/86400.0
+            for f in p.figures {if !apply_figure(p.input.view_of(),f,t,mut p.work.force){return p}}
+            for tide in p.tides {if !apply_tide(p.input.view_of(),tide,t,mut p.work.force){return p}}
+            if p.spin.length_sq()>0.0 && !apply_frame_dragging(p.input.view_of(),0u64,p.spin,mut p.work.force){return p}
+        }
+        for ring in p.rings {if !apply_ring(p.input.view_of(),ring,p.elapsed+h*times[k],mut p.work.force){return p}}
+        for r in p.radiation {if !apply_radiation(p.input.view_of(),r,mut p.work.force){return p}}
         for i in 0u64..n { p.work.derivatives[k*n+i] = p.work.force.out[i] }
     }
     p.fsal_valid = true
@@ -143,6 +161,7 @@ pub fn persistent_accept(move p: PersistentIntegrator) -> PersistentIntegrator {
         p.base[i] = p.work.stages[6u64*n+i]
         p.work.derivatives[i] = p.work.derivatives[6u64*n+i]
     }
+    p.elapsed+=p.trial_h
     p.trial_ready = false
     p
 }
@@ -168,9 +187,51 @@ pub fn persistent_zonal(move p:PersistentIntegrator,zonal:[ZonalJ2]) -> Option<P
     for z in zonal {
         if !valid_zonal_j2(z,p.base.len()) || p.base[z.source].mu<=0.0 {return .None}
         for existing in next {if existing.source==z.source{return .None}}
+        for f in p.figures {if f.source==z.source{return .None}}
         next.push(z)
     }
     p.zonal=move next
     p.fsal_valid=false;p.trial_ready=false
+    .Some(p)
+}
+
+
+// Attach a new physical force law at an accepted state. Time is TDB days
+// since J2000; time-dependent forces are evaluated at each RK stage.
+pub fn persistent_extended(move p:PersistentIntegrator,figures:[GravityFigure],tides:[TidalResponse],spin:math.DVec3,epoch_days:f64) -> Option<PersistentIntegrator> {
+    if !epoch_days.is_finite() || !spin.is_finite(){return .None}
+    let fs=Vec.with_capacity<GravityFigure>(figures.len())
+    let ts=Vec.with_capacity<TidalResponse>(tides.len())
+    for f in figures {
+        if !valid_figure(f,p.base.len()) || p.base[f.source].mu<=0.0 {return .None}
+        for z in fs {if z.source==f.source{return .None}}
+        for z in p.zonal {if z.source==f.source{return .None}}
+        fs.push(f)
+    }
+    for t in tides {
+        if !valid_tide(t,p.base.len()) || p.base[t.source].mu<=0.0 || p.base[t.raiser].mu<=0.0 {return .None}
+        for z in ts {if z.source==t.source && z.raiser==t.raiser{return .None}}
+        ts.push(t)
+    }
+    p.figures=move fs;p.tides=move ts;p.spin=spin;p.epoch_days=epoch_days
+    p.fsal_valid=false;p.trial_ready=false
+    .Some(p)
+}
+
+pub fn persistent_radiation(move p:PersistentIntegrator,radiation:[RadiationPressure]) -> Option<PersistentIntegrator> {
+    let next=Vec.with_capacity<RadiationPressure>(radiation.len())
+    for r in radiation {
+        if !valid_radiation(r,p.base.len()) || p.base[r.source].mu<=0.0{return .None}
+        for q in next {if q.source==r.source && q.target==r.target{return .None}}
+        next.push(r)
+    }
+    p.radiation=move next;p.fsal_valid=false;p.trial_ready=false
+    .Some(p)
+}
+
+pub fn persistent_rings(move p:PersistentIntegrator,rings:[CircularRing]) -> Option<PersistentIntegrator> {
+    let next=Vec.with_capacity<CircularRing>(rings.len())
+    for r in rings {if !valid_ring(r,p.base.len()){return .None};next.push(r)}
+    p.rings=move next;p.fsal_valid=false;p.trial_ready=false
     .Some(p)
 }

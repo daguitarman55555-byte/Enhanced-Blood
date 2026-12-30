@@ -72,25 +72,48 @@ priv fn solar_visible_frame(b:[Body]) -> Option<str> {
 // Output a complete, directly loadable viewer document. Bounded allocation;
 // never return a truncated JSON document after a failed integration.
 pub fn solar_trajectory(days:u64) -> Option<str> {
-    solar_trajectory_profile(days,true,true,1e-12,3600.0,2u64)
+    solar_trajectory_physical_profile(days,true,true,1e-12,3600.0,4u64,9u64)
 }
 pub fn solar_trajectory_model(days:u64,extended:bool,rtol:f64,max_h:f64) -> Option<str> {
     solar_trajectory_profile(days,extended,true,rtol,max_h,2u64)
 }
 pub fn solar_trajectory_profile(days:u64,extended:bool,perturbers:bool,rtol:f64,max_h:f64,lanes:u64) -> Option<str> {
+    solar_trajectory_physical_profile(days,extended,perturbers,rtol,max_h,lanes,0u64)
+}
+pub fn solar_trajectory_physical_profile(days:u64,extended:bool,perturbers:bool,rtol:f64,max_h:f64,lanes:u64,profile:u64) -> Option<str> {
+    if profile>10u64 {return .None}
     if days>3660u64 || (lanes!=1u64 && lanes!=2u64 && lanes!=4u64) {return .None}
-    let b=if perturbers {solar_perturbing_state()} else {solar_model_initial_state()}
+    let b=if profile>=4u64 {solar_kuiper_state(profile==5u64 || profile==7u64 || profile==10u64,profile>=6u64)} else if profile>=2u64 {solar_full_initial_state()} else if perturbers {solar_perturbing_state()} else {solar_model_initial_state()}
     let initial=gravity_diagnostics(b.view_of())
     if !initial.finite {return .None}
     let sampler=trajectory_sampler(b.view_of(),lanes,1800.0)
-    if extended {
+    if profile==1u64 || profile==2u64 || profile>=4u64 {
+        let figures=solar_figures();let tides=solar_tides()
+        if profile>=9u64 {figures[2u64].orientation=3u64;tides[2u64].orientation=3u64}
+        let .Some(configured)=persistent_extended(move sampler.integrator,figures.view_of(),tides.view_of(),solar_spin(),2460676.5-2451545.0) else {return .None}
+        sampler.integrator=move configured
+        let radiation:Vec<RadiationPressure>=[RadiationPressure {source:0u64,target:3u64,fraction:2e-14},RadiationPressure {source:0u64,target:4u64,fraction:1.44e-13}]
+        let .Some(configured)=persistent_radiation(move sampler.integrator,radiation.view_of()) else {return .None}
+        sampler.integrator=move configured
+        if profile==8u64 || profile==9u64 {
+            let rings:Vec<CircularRing>=[solar_circular_ring()]
+            let .Some(configured)=persistent_rings(move sampler.integrator,rings.view_of()) else {return .None}
+            sampler.integrator=move configured
+        }
+    } else if extended {
         let .Some(configured)=persistent_zonal(move sampler.integrator,solar_zonal_model().view_of()) else {return .None}
         sampler.integrator=move configured
     }
     let out=std.text.with_capacity(1024u64*(days+1u64))
     let model=if extended {"EIH 1PN + Sun/Earth J2 + Pluto"} else {"EIH 1PN + Pluto"}
     if perturbers { model="${model} + 7 asteroids" }
-    out.push("{\"epoch_jd_tdb\":\"2460676.5\",\"frame\":\"SSB ecliptic J2000\",\"units\":\"SI\",\"sample_seconds\":86400,\"model\":\"${model}\",\"names\":[\"Sun\",\"Mercury\",\"Venus\",\"Earth\",\"Moon\",\"Mars\",\"Jupiter\",\"Saturn\",\"Uranus\",\"Neptune\"],\"frames\":[")
+    if profile==1u64 || profile==2u64 || profile>=4u64 {model="EIH 1PN + solar frame dragging + Sun/Earth/Moon degree 2/5/6 gravity + delayed tides + radiation pressure + Pluto + 7 asteroids"}
+    if profile>=4u64 {model="${model} + 9 further asteroids + 30 KBOs"} else if profile>=2u64 {model="${model} + 14 additional minor bodies"}
+    if profile>=6u64 {model="EIH 1PN + solar frame dragging + Sun/Earth/Moon degree 2/5/6 gravity + delayed tides + radiation pressure + Pluto + 40 asteroids + 30 KBOs"}
+    if profile==5u64 || profile==7u64 || profile==10u64 {model="${model} + 36-point integrated Kuiper belt ring"}
+    if profile==8u64 || profile==9u64 {model="${model} + 36-point prescribed Kuiper belt ring"}
+    if profile>=9u64 {model="${model} + DE440 PA attitude"}
+    out.push("{\"epoch_jd_tdb\":\"2460676.5\",\"frame\":\"SSB ecliptic J2000\",\"units\":\"SI\",\"sample_seconds\":86400,\"model\":\"${model}\",\"integrated_body_count\":${b.len()},\"names\":[\"Sun\",\"Mercury\",\"Venus\",\"Earth\",\"Moon\",\"Mars\",\"Jupiter\",\"Saturn\",\"Uranus\",\"Neptune\"],\"frames\":[")
     let .Some(first)=solar_visible_frame(sampler.integrator.base.view_of()) else {return .None}
     out.push(first)
     for k in 0u64..days {

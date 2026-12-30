@@ -1,0 +1,50 @@
+namespace gravity
+
+// Optional prescribed rotating circular ring approximation. Source motion
+// translates the quadrature center; the ring is not a self-gravitating
+// subsystem and its backreaction is not tracked. Full ring-body integration
+// remains available as the higher-cost reference.
+@derive(Copy)
+pub struct CircularRing {
+    pub center:u64,
+    pub radius:f64,
+    pub mu:f64,
+    pub rate:f64,
+    pub phase:f64,
+    pub axes:GravityAxes,
+}
+pub fn valid_ring(r:CircularRing,n:u64) -> bool {
+    r.center<n && r.radius.is_finite() && r.radius>0.0 && r.mu.is_finite() && r.mu>0.0 && r.rate.is_finite() && r.phase.is_finite() && valid_axes(r.axes)
+}
+pub fn apply_ring(b:[Body],r:CircularRing,time:f64,mut w:ForceWorkspace) -> bool {
+    if !valid_ring(r,b.len()) || !time.is_finite(){return false}
+    let positions:[math.DVec3;36]=[math.DVec3.ZERO;36]
+    let angle=r.phase+r.rate*time
+    let c=std.f64.cos(angle);let s=std.f64.sin(angle)
+    let dc=std.f64.cos(std.f64.PI/18.0);let ds=std.f64.sin(std.f64.PI/18.0)
+    for i in 0u64..18u64 {
+        let pos=r.axes.x.scale(c*r.radius).add(r.axes.y.scale(s*r.radius))
+        positions[i]=pos;positions[i+18u64]=pos.scale(-1.0)
+        let nc=c*dc-s*ds;s=s*dc+c*ds;c=nc
+    }
+    let mu=r.mu/36.0
+    for j in 0u64..b.len(){
+        if j==r.center {continue}
+        let pos=b[j].r.sub(b[r.center].r)
+        let a=math.DVec3.ZERO
+        for i in 0u64..36u64 {
+            let d=positions[i].sub(pos)
+            let q=d.length_sq()
+            if !q.is_finite() || q<=0.0 {return false}
+            let inv=1.0/std.f64.sqrt(q)
+            a=a.add(d.scale(inv*inv*inv))
+        }
+        w.out[j]=w.out[j].add(a.scale(mu))
+        if !w.out[j].is_finite(){return false}
+    }
+    true
+}
+pub fn solar_circular_ring() -> CircularRing {
+    let radius=44.0*149597870700.0
+    CircularRing {center:0u64,radius,mu:8916783186240.352,rate:std.f64.sqrt(1.3271244004127942e20/(radius*radius*radius)),phase:0.0,axes:gravity_axes()}
+}
