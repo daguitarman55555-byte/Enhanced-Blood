@@ -41,9 +41,14 @@ def write_fixture(app, count, revision):
     if not p.exists() or p.read_text()!=source:p.write_text(source)
     return sum(1+(bias if i==0 else i+3) for i in range(count))+(2 if two else 0)+(18 if extra else 0)
 
-def run(blood, dest, count, trace=False):
+def run(blood, dest, count, trace=False, workspace=None, mounted_store=None):
     dest.mkdir(parents=True,exist_ok=True)
-    up=ROOT/"upstream";app=up/"apps/enhanced-probe-incremental"
+    up=workspace if workspace is not None else ROOT/"upstream"
+    if workspace is not None:
+        (up/"workspace.blood").write_text('Workspace { members: ["probe"] }\n')
+        app=up/"probe"
+    else:
+        app=up/"apps/enhanced-probe-incremental"
     app.mkdir()  # do not overwrite a user's project
     records={}
     try:
@@ -52,6 +57,7 @@ def run(blood, dest, count, trace=False):
             tmp=Path(name)
             for cache in ("disabled","enabled"):
                 env=os.environ.copy()
+                if mounted_store is not None:env["BLOOD_STD_STORE"]=str(mounted_store)
                 env["BLOOD_OBJ_CACHE"]="0" if cache=="disabled" else str(tmp/"objects")
                 env["BLOOD_CACHE_DIR"]=str(tmp/("cache-"+cache))
                 db=tmp/("db-"+cache)
@@ -99,7 +105,7 @@ def run(blood, dest, count, trace=False):
     finally:
         shutil.rmtree(app)
     report={"schema":"blood-incremental/1","helper_files":count,"all_outputs_exact":True,
-            "profiles":records,"trace_instrumented":trace,"notes":["Isolated persistent DB and cache root per profile; OS file cache is not flushed.",
+            "profiles":records,"trace_instrumented":trace,"workspace":"standalone-mounted" if mounted_store else "upstream-source","notes":["Isolated persistent DB and cache root per profile; OS file cache is not flushed.",
                   "Cache-enabled profile does not establish universal compiler startup parity with C.",
                   "Every output executable is rebuilt or restored by Blood itself; no wrapper result cache."]}
     (dest/"incremental.json").write_text(json.dumps(report,indent=2)+"\n")
@@ -110,9 +116,16 @@ def main():
     p.add_argument("--blood",default="blood");p.add_argument("--out",type=Path,required=True)
     p.add_argument("--helpers",type=int,default=16)
     p.add_argument("--trace",action="store_true",help="request compiler phase traces; timings include profiling overhead")
+    p.add_argument("--mounted-store",type=Path,help="independently built patched standard store; benchmark a separate small workspace")
     a=p.parse_args()
     if not 1<=a.helpers<=64:p.error("helpers must be 1..64")
     b=shutil.which(a.blood)
     if not b:p.error("Blood compiler missing")
-    run(str(Path(b).resolve()),a.out.resolve(),a.helpers,a.trace)
+    if a.mounted_store:
+        store=a.mounted_store.resolve(strict=True)
+        if not (store/"sysroot.k2").is_file():p.error("mounted store has no sysroot.k2")
+        with tempfile.TemporaryDirectory(prefix="blood-quality-project-") as tmp:
+            run(str(Path(b).resolve()),a.out.resolve(),a.helpers,a.trace,Path(tmp),store)
+    else:
+        run(str(Path(b).resolve()),a.out.resolve(),a.helpers,a.trace)
 if __name__=="__main__":main()

@@ -236,6 +236,19 @@ jobs:
           name: quality-incremental-enhanced
           path: build/quality/incremental-enhanced/
           if-no-files-found: warn
+      - name: Measure isolated application with prebuilt patched standard store
+        run: |
+          set -euo pipefail
+          mkdir -p build/quality/incremental-mounted
+          (cd upstream; /usr/bin/time -f 'wall_seconds=%e\npeak_rss_kib=%M' -o "$GITHUB_WORKSPACE/build/quality/incremental-mounted/store-preparation.txt" "$RUNNER_TEMP/enhanced-bin/blood" build --std-store "$RUNNER_TEMP/incremental-std")
+          python3 benchmarks/quality/incremental.py --blood "$RUNNER_TEMP/enhanced-bin/blood" --mounted-store "$RUNNER_TEMP/incremental-std" --trace --out build/quality/incremental-mounted
+          python3 benchmarks/quality/trace_summary.py build/quality/incremental-mounted
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        if: always()
+        with:
+          name: quality-incremental-mounted
+          path: build/quality/incremental-mounted/
+          if-no-files-found: warn
   exact-matrix-quality:
     runs-on: ubuntu-24.04
     timeout-minutes: 45

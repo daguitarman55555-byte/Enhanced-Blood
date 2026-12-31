@@ -59,3 +59,13 @@ reach the 100 ms target. Prior runs on other hosts are not controlled comparison
 New candidates require native confirmation. Keep main unchanged. Before
 promoting: compare same-host candidates, preserve exact output/error behavior,
 collect cross-platform outcomes, and fix failures rather than skipping them.
+
+### Isolated workspace profile
+
+A separate benchmark now builds an immutable patched standard store once and
+measures a small application outside the upstream compiler/stdlib source tree.
+It keeps independent object-cache profiles, fresh persistent databases, full
+output verification and deleted-reference rejection. Standard-store preparation
+is not counted as application build latency; report it separately from the
+source-tree build. This tests whether mounting the prebuilt standard library
+avoids the expensive full-source fallback without changing compiler semantics.
