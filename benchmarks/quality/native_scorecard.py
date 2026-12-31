@@ -28,7 +28,7 @@ def measured(cmd, timeout=300, cwd=None, env=None):
         p.returncode=os.waitstatus_to_exitcode(status)
         stdout.seek(0);stderr.seek(0)
         raw=stdout.read();err=stderr.read()
-        if p.returncode:raise RuntimeError(f"{cmd}: {p.returncode}: {err[-4000:]!r}")
+        if p.returncode:raise RuntimeError(f"{cmd}: {p.returncode}: stdout={raw[-4000:]!r}; stderr={err[-4000:]!r}")
         rss=int(rss_path.read_text().strip()) if timer else None
         return raw,{"wall_ns":elapsed,"peak_rss_kib":rss,"rss_method":"GNU time native launcher" if timer else "unavailable"}
 

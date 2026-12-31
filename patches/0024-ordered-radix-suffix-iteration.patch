@@ -1,0 +1,31 @@
+diff --git a/std/slice.blood b/std/slice.blood
+--- a/std/slice.blood
++++ b/std/slice.blood
+@@ -20,19 +20,19 @@ priv fn radix_finish_ordered<T: RadixWord + std.Copy>(mut xs: [T]) -> bool {
+         i += 1
+     };
+     if !down {
+-        while i < n {
+-            let cur: u64 = RadixWord.to_radix(xs[i]);
++        // The validated suffix iterates by element instead of rechecking an
++        // index on every comparison. Random data retains the three-load exit.
++        for v in xs[i..n] {
++            let cur: u64 = RadixWord.to_radix(v);
+             if cur < prev { return false };
+-            prev = cur;
+-            i += 1
++            prev = cur
+         };
+         return true
+     };
+-    while i < n {
+-        let cur: u64 = RadixWord.to_radix(xs[i]);
++    for v in xs[i..n] {
++        let cur: u64 = RadixWord.to_radix(v);
+         if cur > prev { return false };
+-        prev = cur;
+-        i += 1
++        prev = cur
+     };
+     reverse_items<T>(mut xs);
+     true

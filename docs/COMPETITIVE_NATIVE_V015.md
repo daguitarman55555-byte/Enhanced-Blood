@@ -28,15 +28,12 @@ validated on Linux x86-64/ARM64, Windows x86-64 and macOS ARM64.
 
 ## New work and acceptance criteria
 
-- Patch 0022 adds a four-accumulator exact u32 row reduction, an opt-in API.
-  All terms are nonnegative; each accumulator and every combination is bounded
-  by the validated total. No overflow or shape checks may be discarded.
-  The generic production implementation is untouched. Native tests check tails,
-  maxima, output padding, empty shapes and validation-before-write.
+- The four-accumulator unrolled row reduction from the first v0.0.15 commit is rejected. Its experimental patch is archived under `benchmarks/quality/rejected/`, outside the applied series; it is not a public production API.
+- Patch 0024 tests iteration over the checked monotone-sort suffix instead of repeated scalar index access. The initial three-load unordered exit, ordering, reversal, and generic comparison semantics remain. The production baseline is measured separately; regressions must not be promoted.
 - Native scorecard compares portable and explicit host-native Blood builds
   (BLOOD_CPU=native). Upstream default x86 target is x86-64-v3, not the host's
   complete feature set. Native-target artifacts are not portable by assumption.
-  The scorecard compares the unrolled candidate independently with each C
+  The scorecard compares the host-native candidate independently with each C
   comparator, checks every result and preserves all timings, binary sizes,
   compile wall times, and peak RSS. Only promote after repeated same-host wins.
 - Patch 0023 adds exact signed int8 batched matrix contraction A * transpose(B),
@@ -50,7 +47,7 @@ validated on Linux x86-64/ARM64, Windows x86-64 and macOS ARM64.
 - Incremental benchmark compiles 16 source helpers with isolated DB and cache
   roots, with the native object cache disabled and enabled. It records startup
   median, initial build, two unchanged rebuilds, body edit, signature edit,
-  added/deleted file and revert. Every new executable is run and checked.
+  added/deleted file and revert. Every new executable is run and checked. It also rejects an unresolved reference after source deletion and collects phase traces on the enhanced compiler.
   This establishes a measured baseline for a compiler startup/latency redesign;
   it is not itself a rewrite of compiler internals.
 - Production non-regression floor: the same compiler, same host, 14 full-output
@@ -62,11 +59,57 @@ validated on Linux x86-64/ARM64, Windows x86-64 and macOS ARM64.
 - The ordinary project test entry point includes the new native tests and
   CPU model/quality contracts.
 
+## First v0.0.15 screening results (released compiler)
+
+Actions run 52886052073, commit fa9265b6734cc82ed79fbd8b4df7c2fb76429c4f.
+All 96,528 values per execution matched; the production non-regression gate
+passed across all 14 cases. On this host:
+
+| Case | Portable generic vs best C | Host-native generic vs best C | Unrolled vs best C |
+|---|---:|---:|---:|
+| width 4 | 1.056x | 1.073x | not applicable |
+| width 8 | 0.714x | 0.719x | not applicable |
+| width 16 | 0.667x | 0.668x | 0.397x |
+| width 64 | 0.836x | 0.843x | 0.226x |
+| width 256 | 0.971x | 1.023x | 0.239x |
+| width 4096 | 0.948x | 0.984x | 0.245x |
+
+The width-four specialization reached 2.575x best tested C. Random sort reached
+1.621x/1.566x C (256/16384); ordered sorting still lost. Unrolled was markedly
+slower, so do not ship it. CPU target native improves some cases but not others;
+keep the portable default. Timing varies across runner hardware.
+
+The released compiler startup median was about 2.4 ms. Persistent DB warm
+rebuilds were 212 ms (object cache off) and 187 ms (on). Fresh DB initial
+builds were 11.50 s and 7.89 s respectively; these sequential observations
+may include warmed OS files, so not an isolated object-cache speedup.
+Body edit 244 ms, signature edit 267–272 ms, file addition 5.84–5.92 s,
+deletion 5.64–5.70 s, revert 285–286 ms. Every executable returned the
+independently expected value. The meaningful latency target is now file-set
+edits and fresh dependency discovery, not an unmeasured compiler startup
+rewrite. Peak compiler RSS is still above 2 GiB in fresh/file-set rebuilds.
+
+## Exact matrix optimization
+
+The integer Faddeev-LeVerrier path now computes only the final trace
+`sum_i sum_j B[i,j]*M[j,i]`, not the whole final matrix. Earlier iterations
+and rational fallback are untouched. This avoids at most n^3-n^2 dense
+BigInt products and n^2 intermediate BigInt slots at that step, without
+changing the exact coefficient or adjugate. Independent Python model
+verified 78 matrices at dimensions 4–16, including singular matrices,
+by rational determinant evaluations and adjugate identity. Dense-model
+operation count saved 101,868 products over these fixtures; that number
+is not a measured native speedup. Native solver test includes a known
+16-by-16 rational diagonal matrix and the previous 60 rational comparisons.
+The dedicated CI job compares full solver JSON of the previous and new
+implementations, and records measured end-to-end wall time.
+
 ## Run
 
 ```sh
 bash scripts/apply-patches.sh
 python3 tests/quality_gate_contract.py
+python3 tests/faddeev_trace_model.py
 python3 tests/gpu_gemm_exact.py --model-only
 clang -x cl -cl-std=CL1.2 -Wall -Wextra -Werror -fsyntax-only gpu/gemm_exact_bt.cl
 python3 benchmarks/quality/incremental.py --out build/quality/incremental-local
@@ -81,7 +124,7 @@ branch-protection rules are not changed by this PR.
 
 ## Remaining work
 
-Use incremental timings and compiler profiles to identify actual hot phases
+Use incremental timings and compiler phase traces to identify actual hot phases
 before changing core cache semantics. Measure aggregate RSS and executable
 section sizes, and then choose memory/binary optimizations based on the data.
 Expand exact solver coverage with independent algebraic or interval certificates,

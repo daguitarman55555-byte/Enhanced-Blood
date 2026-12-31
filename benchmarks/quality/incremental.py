@@ -41,7 +41,7 @@ def write_fixture(app, count, revision):
     if not p.exists() or p.read_text()!=source:p.write_text(source)
     return sum(1+(bias if i==0 else i+3) for i in range(count))+(2 if two else 0)+(18 if extra else 0)
 
-def run(blood, dest, count):
+def run(blood, dest, count, trace=False):
     dest.mkdir(parents=True,exist_ok=True)
     up=ROOT/"upstream";app=up/"apps/enhanced-probe-incremental"
     app.mkdir()  # do not overwrite a user's project
@@ -61,24 +61,45 @@ def run(blood, dest, count):
                     version,metric=measured([blood,"--version"],cwd=up,env=env)
                     startup.append(metric)
                 rows=[]
+                stale_name_rejected=False
                 for revision in ("initial","initial","initial","body","signature","add","delete","initial"):
                     want=write_fixture(app,count,revision)
                     exe.unlink(missing_ok=True)
-                    _,metric=measured([blood,"build","incrementalprobe.main","--db",str(db),"-o",str(exe)],
-                                      timeout=900,cwd=up,env=env)
+                    cmd=[blood,"build","incrementalprobe.main","--db",str(db),"-o",str(exe)]
+                    trace_path=None
+                    if trace:
+                        trace_dir=dest/"traces";trace_dir.mkdir(exist_ok=True)
+                        trace_path=trace_dir/f"{cache}-{len(rows)}-{revision}.json"
+                        cmd.extend(["--self-profile-trace",str(trace_path)])
+                    _,metric=measured(cmd,timeout=900,cwd=up,env=env)
+                    if trace_path:
+                        if not trace_path.is_file():raise RuntimeError("compiler trace missing")
+                        metric["trace_file"]=str(trace_path.relative_to(dest))
                     got,_=measured([str(exe)],cwd=up,env=env)
                     if got.decode().strip()!=str(want):
                         raise ValueError(f"{cache}/{revision}: expected {want}, got {got!r}")
                     rows.append({"revision":revision,"expected":want,"binary_bytes":exe.stat().st_size,
                                  "binary_sha256":hashlib.sha256(exe.read_bytes()).hexdigest(),**metric})
+                    if revision=="add":
+                        # Delete a referenced declaration without editing the caller.
+                        # A stale cache must not build the previous correct program.
+                        (app/"extra.blood").unlink()
+                        exe.unlink()
+                        try:
+                            measured([blood,"build","incrementalprobe.main","--db",str(db),"-o",str(exe)],
+                                     timeout=900,cwd=up,env=env)
+                        except RuntimeError as e:
+                            if "extra" not in str(e).lower() or exe.exists():raise
+                            stale_name_rejected=True
+                        else:raise AssertionError("deleted reference compiled successfully")
                 records[cache]={"version":version.decode().strip(),"startup":startup,
                     "startup_median_ns":statistics.median(x["wall_ns"] for x in startup),
-                    "builds":rows,"warm_no_change_median_ns":statistics.median(x["wall_ns"] for x in rows[1:3])}
+                    "builds":rows,"deleted_reference_rejected":stale_name_rejected,"warm_no_change_median_ns":statistics.median(x["wall_ns"] for x in rows[1:3])}
                 print(cache,[(x["revision"],round(x["wall_ns"]/1e6,2)) for x in rows],flush=True)
     finally:
         shutil.rmtree(app)
     report={"schema":"blood-incremental/1","helper_files":count,"all_outputs_exact":True,
-            "profiles":records,"notes":["Isolated persistent DB and cache root per profile; OS file cache is not flushed.",
+            "profiles":records,"trace_instrumented":trace,"notes":["Isolated persistent DB and cache root per profile; OS file cache is not flushed.",
                   "Cache-enabled profile does not establish universal compiler startup parity with C.",
                   "Every output executable is rebuilt or restored by Blood itself; no wrapper result cache."]}
     (dest/"incremental.json").write_text(json.dumps(report,indent=2)+"\n")
@@ -88,9 +109,10 @@ def main():
     p=argparse.ArgumentParser(description=__doc__)
     p.add_argument("--blood",default="blood");p.add_argument("--out",type=Path,required=True)
     p.add_argument("--helpers",type=int,default=16)
+    p.add_argument("--trace",action="store_true",help="request compiler phase traces; timings include profiling overhead")
     a=p.parse_args()
     if not 1<=a.helpers<=64:p.error("helpers must be 1..64")
     b=shutil.which(a.blood)
     if not b:p.error("Blood compiler missing")
-    run(str(Path(b).resolve()),a.out.resolve(),a.helpers)
+    run(str(Path(b).resolve()),a.out.resolve(),a.helpers,a.trace)
 if __name__=="__main__":main()

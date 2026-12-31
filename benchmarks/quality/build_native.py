@@ -34,10 +34,7 @@ def main():
                 if original.count(marker)!=1:raise RuntimeError("benchmark wrapper changed")
                 specialized=original.replace(marker,"    if n==4u64 { blas.row_sums_u32_exact_contiguous4(m,a,mut y)?; return };\n"+marker)
                 variants.append(("blood-specialized-"+a.label,specialized,""))
-                unrolled=original.replace(marker,"    if n>=16u64 { blas.row_sums_u32_exact_unrolled(m,n,a,n,mut y)?; return };\n"+marker)
-                variants.append(("blood-unrolled-"+a.label,unrolled,""))
                 variants.append(("blood-host-"+a.label,original,"native"))
-                variants.append(("blood-unrolled-host-"+a.label,unrolled,"native"))
             for label,source,cpu in variants:
                 env=os.environ.copy()
                 env["BLOOD_CPU"]=cpu
