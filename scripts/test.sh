@@ -50,6 +50,7 @@ start catalog_buffer_model python3 tests/catalog_buffer_model.py
 start simd_split_model python3 tests/simd_split_model.py
 start simd_sort_model python3 tests/simd_sort_model.py
 start congruence_oracle python3 tests/congruence_oracle.py "$exe"
+start diophantine_oracle python3 tests/diophantine_oracle.py "$exe"
 start resultant_oracle python3 tests/resultant_oracle.py "$exe"
 failed=0
 for i in "${!pids[@]}"; do

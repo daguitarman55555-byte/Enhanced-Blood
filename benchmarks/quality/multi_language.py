@@ -27,7 +27,7 @@ def main():
         if not compiler:missing.append(label);return
         exe=out/label
         cmd=[compiler,*[str(x).replace("@OUT@",str(exe)) for x in args]]
-        ver,_=measured([compiler,"--version"])
+        ver,_=measured([compiler,"version" if tool=="zig" else "--version"])
         _,metric=measured(cmd,timeout=300)
         builds[label]={"version":ver.decode().splitlines()[0],"command":cmd,"artifact_bytes":exe.stat().st_size,**metric}
         cmds[label]=[str(exe)]

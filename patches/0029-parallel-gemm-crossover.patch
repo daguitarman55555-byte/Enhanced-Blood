@@ -1,0 +1,12 @@
+diff --git a/pkg/blas/quantized_gemm_parallel.blood b/pkg/blas/quantized_gemm_parallel.blood
+--- a/pkg/blas/quantized_gemm_parallel.blood
++++ b/pkg/blas/quantized_gemm_parallel.blood
+@@ -12,7 +12,7 @@
+     if m==0u64 || n==0u64 { return }
+     let workers=std.tasks.Tasks.width()
+     // m*n <= (m-1)*ldc+n, already validated. Avoid multiplying by k.
+-    if workers<=1u64 || k==0u64 || (k<262144u64 && m*n<=262143u64/k) {
++    if workers<=1u64 || k==0u64 || (k<2097152u64 && m*n<=2097151u64/k) {
+         return gemm_i8_exact_bt(m,n,k,a,lda,b,ldb,mut c,ldc)?
+     }
+     let span=(m-1u64)*ldc+n

@@ -83,6 +83,7 @@ jobs:
       - name: Same-host production baseline before new native library patches
         run: |
           set -euo pipefail
+          git -C upstream apply -R "$PWD/patches/0029-parallel-gemm-crossover.patch"
           git -C upstream apply -R "$PWD/patches/0028-experimental-simd-u32-sort.patch"
           git -C upstream apply -R "$PWD/patches/0027-experimental-simd-u32-reduction.patch"
           git -C upstream apply -R "$PWD/patches/0026-catalog-single-buffer.patch"
@@ -96,6 +97,7 @@ jobs:
           git -C upstream apply "$PWD/patches/0026-catalog-single-buffer.patch"
           git -C upstream apply "$PWD/patches/0027-experimental-simd-u32-reduction.patch"
           git -C upstream apply "$PWD/patches/0028-experimental-simd-u32-sort.patch"
+          git -C upstream apply "$PWD/patches/0029-parallel-gemm-crossover.patch"
           git -C upstream diff --check
       - name: Native correctness and same-host release-compiler screening
         run: |
@@ -104,7 +106,7 @@ jobs:
           bash scripts/build-probe.sh upstream benchmarks/gpu_gemm_probe.blood gpugemmproof "$RUNNER_TEMP/gpu-gemm-release" blas
           python3 tests/gpu_gemm_exact.py --model-only --blood "$RUNNER_TEMP/gpu-gemm-release"
           python3 benchmarks/quality/build_native.py --label released --out build/quality/released
-          python3 benchmarks/quality/native_scorecard.py --exe "blood-before=$PWD/build/quality/before/blood-before" --exe "blood-released=$PWD/build/quality/released/blood-released" --exe "blood-specialized-released=$PWD/build/quality/released/blood-specialized-released" --exe "blood-simd-released=$PWD/build/quality/released/blood-simd-released" --exe "blood-host-released=$PWD/build/quality/released/blood-host-released" --exe "c-gcc=$PWD/build/quality/released/c-gcc" --exe "c-clang=$PWD/build/quality/released/c-clang" --exe "c-gcc-adaptive=$PWD/build/quality/released/c-gcc-adaptive" --exe "c-clang-adaptive=$PWD/build/quality/released/c-clang-adaptive" --report build/quality/paired.json
+          python3 benchmarks/quality/native_scorecard.py --exe "blood-before=$PWD/build/quality/before/blood-before" --exe "blood-released=$PWD/build/quality/released/blood-released" --exe "blood-specialized-released=$PWD/build/quality/released/blood-specialized-released" --exe "blood-sort-simd-released=$PWD/build/quality/released/blood-sort-simd-released" --exe "blood-simd-released=$PWD/build/quality/released/blood-simd-released" --exe "blood-host-released=$PWD/build/quality/released/blood-host-released" --exe "c-gcc=$PWD/build/quality/released/c-gcc" --exe "c-clang=$PWD/build/quality/released/c-clang" --exe "c-gcc-adaptive=$PWD/build/quality/released/c-gcc-adaptive" --exe "c-clang-adaptive=$PWD/build/quality/released/c-clang-adaptive" --report build/quality/paired.json
       - name: Screen generic production API for material regressions
         id: performance-gate
         continue-on-error: true
@@ -158,11 +160,20 @@ jobs:
           version: '1.11'
       - name: Compare seven languages with complete verified outputs
         run: python3 benchmarks/quality/multi_language.py --blood build/quality/enhanced/blood-enhanced --out build/quality/multi
+      - name: Verify safety, numerical accuracy, concurrency and AI code tooling
+        run: |
+          set -euo pipefail
+          export PATH="$RUNNER_TEMP/enhanced-bin:$PATH"
+          (cd upstream; blood build --std-store "$RUNNER_TEMP/capability-std")
+          export BLOOD_STD_STORE="$RUNNER_TEMP/capability-std"
+          blood build exact.main -o "$RUNNER_TEMP/exact-capability"
+          python3 benchmarks/quality/capability_scorecard.py --blood "$RUNNER_TEMP/enhanced-bin/blood" --exact "$RUNNER_TEMP/exact-capability" --out build/quality/capability.json
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
         if: always()
         with:
           name: quality-expanded
           path: |
+            build/quality/capability.json
             build/quality/gemm.json
             build/quality/size/size.json
             build/quality/multi/multi-language.json
@@ -243,11 +254,15 @@ jobs:
           (cd upstream; /usr/bin/time -f 'wall_seconds=%e\npeak_rss_kib=%M' -o "$GITHUB_WORKSPACE/build/quality/incremental-mounted/store-preparation.txt" "$RUNNER_TEMP/enhanced-bin/blood" build --std-store "$RUNNER_TEMP/incremental-std")
           python3 benchmarks/quality/incremental.py --blood "$RUNNER_TEMP/enhanced-bin/blood" --mounted-store "$RUNNER_TEMP/incremental-std" --trace --out build/quality/incremental-mounted
           python3 benchmarks/quality/trace_summary.py build/quality/incremental-mounted
+          python3 benchmarks/quality/incremental.py --blood "$RUNNER_TEMP/enhanced-bin/blood" --mounted-store "$RUNNER_TEMP/incremental-std" --trace --fresh-name --out build/quality/incremental-fresh-name
+          python3 benchmarks/quality/trace_summary.py build/quality/incremental-fresh-name
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
         if: always()
         with:
           name: quality-incremental-mounted
-          path: build/quality/incremental-mounted/
+          path: |
+            build/quality/incremental-mounted/
+            build/quality/incremental-fresh-name/
           if-no-files-found: warn
   exact-matrix-quality:
     runs-on: ubuntu-24.04
@@ -309,6 +324,7 @@ jobs:
           blood build exact.main --db "$RUNNER_TEMP/exact-after-db" -o "$RUNNER_TEMP/exact-after"
           blood test packages/exact
           python3 tests/congruence_oracle.py "$RUNNER_TEMP/exact-after"
+          python3 tests/diophantine_oracle.py "$RUNNER_TEMP/exact-after"
           python3 benchmarks/compare_exact.py "$RUNNER_TEMP/exact-before" "$RUNNER_TEMP/exact-after" | tee build/quality/exact/compare.txt
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
         if: always()

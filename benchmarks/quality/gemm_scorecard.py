@@ -4,7 +4,7 @@ import argparse,json,os
 from pathlib import Path
 import statistics
 from native_scorecard import measured
-SHAPES=[(1,512,1024),(8,128,1024),(32,128,512)]
+SHAPES=[(1,512,1024),(8,128,1024),(32,128,512),(1,4096,1024),(64,128,1024),(128,256,512)]
 def oracle():
     want={}
     for m,n,k in SHAPES:
@@ -37,7 +37,7 @@ def main():
     for m,n,k in SHAPES:
         rates={labels[mode]:statistics.median(t for t,_ in samples[m,n,k,mode]) for mode in range(3)}
         conv=statistics.median(t for _,t in samples[m,n,k,2])
-        cases.append({"shape":[m,n,k],"median_kernel_ns":rates,"openblas_conversion_ns":conv,"blood_parallel_speedup":rates[labels[0]]/rates[labels[1]],"parallel_vs_openblas_kernel":rates[labels[2]]/rates[labels[1]],"parallel_vs_openblas_with_conversion":(rates[labels[2]]+conv)/rates[labels[1]],"all_outputs_exact":True})
+        cases.append({"shape":[m,n,k],"median_kernel_ns":rates,"openblas_conversion_ns":conv,"blood_parallel_speedup":rates[labels[0]]/rates[labels[1]],"parallel_vs_openblas_kernel":rates[labels[2]]/rates[labels[1]],"serial_vs_openblas_kernel":rates[labels[2]]/rates[labels[0]],"parallel_vs_openblas_with_conversion":(rates[labels[2]]+conv)/rates[labels[1]],"all_outputs_exact":True})
     a.out.parent.mkdir(parents=True,exist_ok=True)
     a.out.write_text(json.dumps({"schema":"blood-gemm/1","threads_requested":a.threads,"cases":cases,"note":"OpenBLAS gets pre-converted binary64; conversion is included as a separate comparison. This is exact only for bounded integer test shapes, not general floating-point GEMM."},indent=2)+"\n")
     print(f"PASS: {len(cases)} shapes, {sum(map(len,want.values()))} values per implementation; see {a.out}")

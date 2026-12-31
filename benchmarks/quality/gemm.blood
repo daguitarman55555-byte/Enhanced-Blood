@@ -2,7 +2,7 @@ namespace gemmquality
 
 pub fn main() needs { std.sys.Stdio } fails { std.sys.IoError, blas.Error } {
     let out=std.bytes.Bytes.new()
-    for (m,n,k) in [(1u64,512u64,1024u64),(8,128,1024),(32,128,512)] {
+    for (m,n,k) in [(1u64,512u64,1024u64),(8,128,1024),(32,128,512),(1,4096,1024),(64,128,1024),(128,256,512)] {
         let a:Vec<i8> = Vec.from_fn(m*k,|i| -> i8 { ((i*19u64%256u64).to_i64()-128i64).to_i8() })
         let b:Vec<i8> = Vec.from_fn(n*k,|i| -> i8 { ((i*71u64%256u64).to_i64()-128i64).to_i8() })
         let c=Vec.filled<i64>(m*n,0)

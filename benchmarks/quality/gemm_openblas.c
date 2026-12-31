@@ -11,8 +11,8 @@
 static uint64_t ns(void){struct timespec t;if(clock_gettime(CLOCK_MONOTONIC,&t))abort();return (uint64_t)t.tv_sec*1000000000+(uint64_t)t.tv_nsec;}
 static volatile int64_t sink;
 int main(void){
-    const int shapes[][3]={{1,512,1024},{8,128,1024},{32,128,512}};
-    for(int s=0;s<3;s++){
+    const int shapes[][3]={{1,512,1024},{8,128,1024},{32,128,512},{1,4096,1024},{64,128,1024},{128,256,512}};
+    for(int s=0;s<(int)(sizeof(shapes)/sizeof(shapes[0]));s++){
         int m=shapes[s][0],n=shapes[s][1],k=shapes[s][2];
         int8_t *a=malloc((size_t)m*k),*b=malloc((size_t)n*k);
         double *ad=malloc((size_t)m*k*sizeof(double)),*bd=malloc((size_t)n*k*sizeof(double)),*c=malloc((size_t)m*n*sizeof(double));

@@ -30,9 +30,14 @@ def main():
             a,b=rng.getrandbits(bits),-rng.getrandbits(bits)
             cases.append((a,m,b,n))
     raw="".join("\t".join(["--json","congruence",*map(str,c)])+"\n" for c in cases)
-    p=subprocess.run([sys.argv[1],"--batch"],input=raw,text=True,capture_output=True,check=True,timeout=120)
-    rows=[json.loads(line) for line in p.stdout.splitlines()]
-    assert len(rows)==len(cases)
-    for c,w in zip(cases,rows):verify(*c,w)
-    print(f"PASS: {len(cases)} independent exact CRT certificates")
+    # Test LF and CRLF explicitly, without host newline translation. Last line has no terminator.
+    for newline in ("\n","\r\n"):
+        payload=newline.join(raw.splitlines()).encode("ascii")
+        p=subprocess.run([sys.argv[1],"--batch"],input=payload,capture_output=True,check=True,timeout=120)
+        rows=[json.loads(line) for line in p.stdout.splitlines()]
+        assert len(rows)==len(cases), (len(rows),len(cases))
+        for c,w in zip(cases,rows):
+            try:verify(*c,w)
+            except (AssertionError,KeyError) as e:raise AssertionError((tuple(map(str,c)),w,repr(newline))) from e
+    print(f"PASS: {2*len(cases)} independent exact CRT certificates across LF and CRLF")
 if __name__=="__main__":main()

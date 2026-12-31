@@ -1,0 +1,76 @@
+namespace exact
+
+/// All integer solutions of ax+by=c, with an independently checkable gcd witness.
+/// solution: 0 = none, 1 = one free integer parameter, 2 = all integer pairs.
+pub struct DiophantineCertificate {
+    pub solution: u8,
+    pub gcd: std.bigint.BigInt,
+    pub bezout_a: std.bigint.BigInt,
+    pub bezout_b: std.bigint.BigInt,
+    pub x: std.bigint.BigInt,
+    pub y: std.bigint.BigInt,
+    pub dx: std.bigint.BigInt,
+    pub dy: std.bigint.BigInt,
+}
+
+pub fn solve_diophantine(a:std.bigint.BigInt,b:std.bigint.BigInt,c:std.bigint.BigInt) -> DiophantineCertificate fails { EvalError,std.DivByZero } {
+    if a.bit_len()>4096u64 || b.bit_len()>4096u64 || c.bit_len()>4096u64 { fail EvalError.Limit {} }
+    let z=std.bigint.BigInt.zero()
+    let g=std.bigint.BigInt.zero()
+    let u=std.bigint.BigInt.zero()
+    let v=std.bigint.BigInt.zero()
+    if a.is_zero() && b.is_zero() {
+        return DiophantineCertificate { solution:if c.is_zero() { 2u8 } else { 0u8 },gcd:z.clone(),bezout_a:z.clone(),bezout_b:z.clone(),x:z.clone(),y:z.clone(),dx:z.clone(),dy:move z }
+    }
+    if a.is_zero() { g=b.abs(); v=if b.is_neg() { std.bigint.BigInt.one().neg() } else { std.bigint.BigInt.one() } }
+    else if b.is_zero() { g=a.abs(); u=if a.is_neg() { std.bigint.BigInt.one().neg() } else { std.bigint.BigInt.one() } }
+    else {
+        let w=solve_congruence_pair(z,a.abs(),z,b.abs())?
+        g=w.gcd.clone()
+        u=if a.is_neg() { w.bezout_m.neg() } else { w.bezout_m.clone() }
+        v=if b.is_neg() { w.bezout_n.neg() } else { w.bezout_n.clone() }
+    }
+    let (q,r)=c.div_rem(g)?
+    if !r.is_zero() {
+        return DiophantineCertificate { solution:0u8,gcd:move g,bezout_a:move u,bezout_b:move v,x:z.clone(),y:z.clone(),dx:z.clone(),dy:move z }
+    }
+    let x=u.mul(q)
+    let y=v.mul(q)
+    let dx=b.div(g)?
+    let dy=a.div(g)?.neg()
+    DiophantineCertificate { solution:1u8,gcd:move g,bezout_a:move u,bezout_b:move v,x:move x,y:move y,dx:move dx,dy:move dy }
+}
+
+/// Gcd divisibility and Bezout identity prove the gcd. The primitive null
+/// direction (b/g,-a/g) represents every solution, not only a particular pair.
+pub fn verify_diophantine(a:std.bigint.BigInt,b:std.bigint.BigInt,c:std.bigint.BigInt,w:DiophantineCertificate) -> bool fails { std.DivByZero } {
+    let empty=w.x.is_zero() && w.y.is_zero() && w.dx.is_zero() && w.dy.is_zero()
+    if a.is_zero() && b.is_zero() {
+        return w.gcd.is_zero() && w.bezout_a.is_zero() && w.bezout_b.is_zero() && empty && w.solution==(if c.is_zero() { 2u8 } else { 0u8 })
+    }
+    if !w.gcd.is_pos() || !a.rem(w.gcd)?.is_zero() || !b.rem(w.gcd)?.is_zero() { return false }
+    if a.mul(w.bezout_a).add(b.mul(w.bezout_b))!=w.gcd { return false }
+    if !c.rem(w.gcd)?.is_zero() { return w.solution==0u8 && empty }
+    w.solution==1u8 && a.mul(w.x).add(b.mul(w.y))==c && w.dx==b.div(w.gcd)? && w.dy==a.div(w.gcd)?.neg()
+}
+
+priv fn diophantine_command(args:[str],json:bool) -> str fails { EvalError,std.Malformed,std.DivByZero } {
+    if args.len()!=4u64 { return status("INVALID","diophantine a b c requires three integers",json) }
+    for i in 1u64..4u64 { if args[i].len()>1250u64 { fail EvalError.Limit {} } }
+    let a=std.bigint.BigInt.parse(args[1])?
+    let b=std.bigint.BigInt.parse(args[2])?
+    let c=std.bigint.BigInt.parse(args[3])?
+    let w=solve_diophantine(a,b,c)?
+    if !verify_diophantine(a,b,c,w)? { fail EvalError.Certificate {} }
+    let label=if w.solution==0u8 { "PROVEN_UNSAT" } else { "EXACT" }
+    let solution=if w.solution==0u8 { "NONE" } else if w.solution==1u8 { "AFFINE" } else { "ALL" }
+    let g=w.gcd.to_str()
+    let u=w.bezout_a.to_str()
+    let v=w.bezout_b.to_str()
+    let x=w.x.to_str()
+    let y=w.y.to_str()
+    let dx=w.dx.to_str()
+    let dy=w.dy.to_str()
+    if json { return "{\"status\":\"$label\",\"kind\":\"diophantine\",\"solution\":\"$solution\",\"gcd\":\"$g\",\"bezout_a\":\"$u\",\"bezout_b\":\"$v\",\"x\":\"$x\",\"y\":\"$y\",\"dx\":\"$dx\",\"dy\":\"$dy\"}" }
+    if w.solution==0u8 { "PROVEN_UNSAT gcd=$g" } else if w.solution==2u8 { "EXACT all integer pairs" } else { "EXACT (x,y)=($x,$y)+t*($dx,$dy), t integer" }
+}

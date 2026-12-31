@@ -36,6 +36,8 @@ def main():
                 variants.append(("blood-specialized-"+a.label,specialized,""))
                 simd=original.replace(marker,"    if n>=16u64 { blas.row_sums_u32_exact_simd(m,n,a,n,mut y)?; return };\n"+marker).replace("                a.sort()","                std.slice.sort_u32_simd(mut a[..])")
                 variants.append(("blood-simd-"+a.label,simd,"native"))
+                sort_only=original.replace("                a.sort()","                std.slice.sort_u32_simd(mut a[..])")
+                variants.append(("blood-sort-simd-"+a.label,sort_only,""))
                 variants.append(("blood-host-"+a.label,original,"native"))
             for label,source,cpu in variants:
                 env=os.environ.copy()

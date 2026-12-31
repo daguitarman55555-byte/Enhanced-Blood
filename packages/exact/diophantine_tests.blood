@@ -1,0 +1,27 @@
+namespace exact
+
+test "integer affine systems: signed coefficients, zero cases and tampered direction" {
+    for a in -5i64..6i64 {
+        for b in -5i64..6i64 {
+            for c in -5i64..6i64 {
+                let aa=std.bigint.BigInt.from_i64(a)
+                let bb=std.bigint.BigInt.from_i64(b)
+                let cc=std.bigint.BigInt.from_i64(c)
+                let w=solve_diophantine(aa,bb,cc)?
+                assert verify_diophantine(aa,bb,cc,w)?
+                let found=false
+                for x in -25i64..26i64 {
+                    for y in -25i64..26i64 {
+                        if a*x+b*y==c { found=true; break }
+                    }
+                    if found { break }
+                }
+                assert (w.solution!=0u8)==found
+                if w.solution==1u8 {
+                    w.dx=w.dx.add(std.bigint.BigInt.one())
+                    assert !verify_diophantine(aa,bb,cc,w)?
+                }
+            }
+        }
+    }
+}
