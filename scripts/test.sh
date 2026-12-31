@@ -8,7 +8,7 @@ blood test packages/exact
 blood build exact.main -o "$PWD/build/exact"
 (cd upstream; blood test pkg/blas/blas_tests.blood pkg/blas/fast_tests.blood pkg/blas/quantized_tests.blood pkg/blas/quantized_rows4_tests.blood pkg/blas/row_sums_u32_tests.blood std/sync std/bigint_tests.blood pkg/rational \
     std/bits_tests.blood std/num_checked_tests.blood compiler/own/loop_source_tests.blood compiler/check/untyped_lit_use_tests.blood \
-    std/math_tests.blood std/slice_tests.blood std/sort_tests.blood)
+    std/math_tests.blood std/slice_tests.blood std/sort_tests.blood std/sort_ordered_regression_tests.blood pkg/blas/row_sums_width4_tests.blood pkg/blas/row_sums_width8_tests.blood)
 # Programs only the patched compiler accepts, run for their values by both engines.
 if blood --help 2>&1 | grep -q -e --counters; then
     for engine in vm native; do (cd upstream; blood test std/inferred_values_tests.blood --engine "$engine"); done
@@ -39,6 +39,8 @@ start code_map python3 tests/code_map_contract.py
 start audit_resume python3 tests/audit_resume_contract.py
 start source_inventory python3 tests/source_inventory_contract.py
 start ai_tools python3 tests/ai_tools_contract.py
+start index_batch python3 tests/code_index_batch_contract.py
+start ordered_radix_model python3 tests/ordered_radix_model.py
 start index_cache_model python3 tests/code_index_cache_model.py
 start resultant_oracle python3 tests/resultant_oracle.py "$exe"
 failed=0

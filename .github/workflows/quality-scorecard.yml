@@ -1,0 +1,119 @@
+name: Language quality scorecard
+on:
+  push:
+    branches: [draft/language-quality-v014, main]
+  workflow_dispatch:
+permissions:
+  contents: read
+concurrency:
+  group: quality-scorecard-v4-${{ github.ref }}
+  cancel-in-progress: false
+jobs:
+  index-quality:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          persist-credentials: false
+      - name: Batch JSONL contract and measured query throughput
+        run: |
+          set -euo pipefail
+          python3 tests/code_index_batch_contract.py
+          python3 tests/ordered_radix_model.py
+          mkdir -p build/quality
+          python3 benchmarks/quality/index_batch.py | tee build/quality/index.json
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: quality-index
+          path: build/quality/index.json
+  native-quality:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    env:
+      BLOOD_JOBS: '2'
+      BLOOD_OBJ_CACHE: '0'
+    steps:
+      - name: Check out exact candidate and pinned upstream
+        shell: bash
+        run: |
+          set -euo pipefail
+          git init .
+          git remote add origin https://github.com/daguitarman55555-byte/Enhanced-Blood.git
+          git fetch --depth=1 origin "$GITHUB_SHA"
+          git checkout --detach FETCH_HEAD
+          git submodule update --init --depth=1 upstream
+          test "$(git -C upstream rev-parse HEAD)" = 5e39bf1df33b6f948a10ad29dc8060682bf0233d
+      - name: Install LLVM 19 and verify pinned bootstrap
+        shell: bash
+        run: |
+          set -euo pipefail
+          sudo apt-get update -q
+          sudo apt-get install -y --no-install-recommends clang-19 llvm-19 lld-19 libclang-cpp19 libomp-19-dev time
+          archive="$RUNNER_TEMP/blood-bootstrap.tar.gz"
+          curl --fail --location --retry 3 --max-time 180 https://github.com/anomalyco/blood/releases/download/v0.0.26/blood-0.0.26-linux-x86_64.tar.gz -o "$archive"
+          printf '%s  %s\n' '48d8559540831112ae35d5699db990eec5176566eee8e3ac29505fd34e62c1e6' "$archive" | sha256sum -c -
+          mkdir -p "$RUNNER_TEMP/bootstrap"
+          tar -xzf "$archive" -C "$RUNNER_TEMP/bootstrap"
+          bin="$(find "$RUNNER_TEMP/bootstrap" -type f -name blood -perm -u=x -print -quit)"
+          test -n "$bin"
+          printf '%s\n' "$(dirname "$bin")" /usr/lib/llvm-19/bin >> "$GITHUB_PATH"
+      - name: Validate patch application twice and report host
+        shell: bash
+        run: |
+          set -euo pipefail
+          blood --version
+          clang --version
+          free -h
+          nproc
+          lscpu
+          sha256sum patches/*.patch
+          bash scripts/apply-patches.sh
+          bash scripts/apply-patches.sh
+          git -C upstream diff --check
+          mkdir -p "$RUNNER_TEMP/s1" "$RUNNER_TEMP/s2" "$RUNNER_TEMP/s3"
+      - name: Same-host baseline before direction scan and width-four experiments
+        run: |
+          set -euo pipefail
+          git -C upstream apply -R "$PWD/patches/0021-preserve-generic-reduction-opt-in-width4.patch"
+          git -C upstream apply -R "$PWD/patches/0020-isolate-fixed-row-kernels-candidate.patch"
+          git -C upstream apply -R "$PWD/patches/0019-ordered-scan-and-four-row-candidate.patch"
+          python3 benchmarks/quality/build_native.py --label before --out build/quality/before
+          git -C upstream apply "$PWD/patches/0019-ordered-scan-and-four-row-candidate.patch"
+          git -C upstream apply "$PWD/patches/0020-isolate-fixed-row-kernels-candidate.patch"
+          git -C upstream apply "$PWD/patches/0021-preserve-generic-reduction-opt-in-width4.patch"
+          git -C upstream diff --check
+      - name: Native correctness and same-host release-compiler screening
+        run: |
+          set -euo pipefail
+          (cd upstream; blood test pkg/blas/row_sums_u32_tests.blood pkg/blas/row_sums_width4_tests.blood pkg/blas/row_sums_width8_tests.blood std/sort_ordered_regression_tests.blood std/sort_tests.blood --engine native)
+          python3 benchmarks/quality/build_native.py --label released --out build/quality/released
+          python3 benchmarks/quality/native_scorecard.py --exe "blood-before=$PWD/build/quality/before/blood-before" --exe "blood-released=$PWD/build/quality/released/blood-released" --exe "blood-specialized-released=$PWD/build/quality/released/blood-specialized-released" --exe "c-gcc=$PWD/build/quality/released/c-gcc" --exe "c-clang=$PWD/build/quality/released/c-clang" --exe "c-gcc-adaptive=$PWD/build/quality/released/c-gcc-adaptive" --exe "c-clang-adaptive=$PWD/build/quality/released/c-clang-adaptive" --report build/quality/paired.json
+      - name: Publish release-compiler screening immediately
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: quality-release-screen
+          path: |
+            build/quality/released/build.json
+            build/quality/released/runtime.json
+            build/quality/before/build.json
+            build/quality/before/runtime.json
+            build/quality/paired.json
+      - name: Build enhanced compiler
+        run: |
+          set -euo pipefail
+          mkdir "$RUNNER_TEMP/enhanced-bin"
+          (cd upstream; blood build blood.drive.main --db "$RUNNER_TEMP/compiler-db" -o "$RUNNER_TEMP/enhanced-bin/blood")
+      - name: Measure enhanced compiler and optimized C
+        run: |
+          set -euo pipefail
+          export PATH="$RUNNER_TEMP/enhanced-bin:$PATH"
+          python3 benchmarks/quality/build_native.py --label enhanced --out build/quality/enhanced
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        if: always()
+        with:
+          name: quality-enhanced
+          path: |
+            build/quality/enhanced/build.json
+            build/quality/enhanced/runtime.json
+          if-no-files-found: warn

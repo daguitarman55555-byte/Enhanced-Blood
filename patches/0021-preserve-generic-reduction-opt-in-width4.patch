@@ -1,0 +1,74 @@
+diff --git a/pkg/blas/row_sums_u32.blood b/pkg/blas/row_sums_u32.blood
+--- a/pkg/blas/row_sums_u32.blood
++++ b/pkg/blas/row_sums_u32.blood
+@@ -20,26 +20,6 @@
+     sum_u32_valid(xs)
+ }
+ 
+-/// Shape validation is performed by row_sums_u32_exact. Keep the two fixed-width
+-/// loops out of the generic loop's register-allocation/inlining decisions.
+-@inline(never)
+-priv fn rows4_u32_valid(m:u64,a:[u32],mut y:[u64]) {
+-    for i in 0u64..m {
+-        let at=i*4u64
+-        y[i]=a[at].to_u64().wrapping_add(a[at+1u64].to_u64()).wrapping_add(a[at+2u64].to_u64()).wrapping_add(a[at+3u64].to_u64())
+-    }
+-}
+-
+-@inline(never)
+-priv fn rows8_u32_valid(m:u64,a:[u32],mut y:[u64]) {
+-    for i in 0u64..m {
+-        let at=i*8u64
+-        let lo=a[at].to_u64().wrapping_add(a[at+1u64].to_u64()).wrapping_add(a[at+2u64].to_u64()).wrapping_add(a[at+3u64].to_u64())
+-        let hi=a[at+4u64].to_u64().wrapping_add(a[at+5u64].to_u64()).wrapping_add(a[at+6u64].to_u64()).wrapping_add(a[at+7u64].to_u64())
+-        y[i]=lo.wrapping_add(hi)
+-    }
+-}
+-
+ /// Exact u64 sums of m rows of n unsigned 32-bit integers, with padding.
+ /// Validate the whole shape first, then prove every per-row sum fits.
+ /// No output is written on shape or worst-case bound failure.
+@@ -51,17 +31,20 @@
+         for i in 0u64..m { y[i]=0u64 }
+         return
+     }
+-    // Contiguous fixed-width cases need no per-row slice construction.
+-    if n==4u64 && lda==4u64 {
+-        rows4_u32_valid(m,a,mut y)
+-        return
+-    }
+-    if n==8u64 && lda==8u64 {
+-        rows8_u32_valid(m,a,mut y)
+-        return
+-    }
+     for i in 0u64..m {
+         let at=i*lda
+         y[i]=sum_u32_valid(a[at..at+n])
+     }
+ }
++
++/// Explicit fast path for contiguous four-wide unsigned rows. The generic
++/// reduction is intentionally unchanged; callers opt in when the shape is fixed.
++@inline(never)
++pub fn row_sums_u32_exact_contiguous4(m:u64,a:[u32],mut y:[u64]) fails { Error } {
++    validate_matrix(m,4u64,4u64,a.len())?
++    validate_vec(m,1,y.len())?
++    for i in 0u64..m {
++        let at=i*4u64
++        y[i]=a[at].to_u64().wrapping_add(a[at+1u64].to_u64()).wrapping_add(a[at+2u64].to_u64()).wrapping_add(a[at+3u64].to_u64())
++    }
++}
+diff --git a/pkg/blas/row_sums_width4_tests.blood b/pkg/blas/row_sums_width4_tests.blood
+--- a/pkg/blas/row_sums_width4_tests.blood
++++ b/pkg/blas/row_sums_width4_tests.blood
+@@ -3,8 +3,8 @@
+ test "four-wide contiguous reduction maintains exact extrema and output padding" {
+     let a:Vec<u32>=[std.u32.MAX,std.u32.MAX,std.u32.MAX,std.u32.MAX,1u32,2u32,3u32,4u32]
+     let y=Vec.filled<u64>(3,99)
+-    row_sums_u32_exact(2,4,a,4,mut y)?
++    row_sums_u32_exact_contiguous4(2,a,mut y)?
+     assert y==[17179869180u64,10u64,99u64]
+-    row_sums_u32_exact(0,4,[],4,mut y)?
++    row_sums_u32_exact_contiguous4(0,[],mut y)?
+     assert y==[17179869180u64,10u64,99u64]
+ }

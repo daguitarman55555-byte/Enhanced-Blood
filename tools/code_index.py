@@ -6,6 +6,7 @@ from source text. Text is used only to choose which targets must be asked again 
 
   code_index.py build  [PATH...]          full or incremental update of build/code-index.json
   code_index.py query  callers|callees|impact|depends|tests|file|find|brief|effects NAME
+  code_index.py batch                    JSON lines on stdin; one indexed graph per batch
 """
 import argparse, collections, hashlib, json, os, pathlib, re, shutil, subprocess, sys, time
 sys.path.insert(0,str(pathlib.Path(__file__).resolve().parent))
@@ -213,14 +214,32 @@ def split_signature(sig):
     return {"needs":row("needs"),"fails":row("fails"),"ownership":own}
 
 class View:
-    def __init__(self, index):
+    def __init__(self, index, indexed=False):
         self.x = index
         self.names = [s[0] for s in index["symbols"]]
         self.out = [[] for _ in self.names]
         for b,row in enumerate(index["callers"]):
             for a,k in row: self.out[a].append([b,k])
+        self.lookup = None
+        if indexed:
+            self.lookup = {}
+            self.files = collections.defaultdict(list)
+            self.lower_names = []
+            for i, n in enumerate(self.names):
+                f = index["files"][index["symbols"][i][1]]
+                old = self.lookup.get(n)
+                if old is None: self.lookup[n] = i
+                elif isinstance(old, int): self.lookup[n] = [old,i]
+                else: old.append(i)
+                self.files[f].append(i)
+                lower = n.lower()
+                self.lower_names.append(n if lower == n else lower)
     def find(self, name):
-        hit = [i for i,n in enumerate(self.names) if n==name or self.x["files"][self.x["symbols"][i][1]]+"::"+n==name]
+        if self.lookup is not None and "::" not in name:
+            found = self.lookup.get(name)
+            hit = [found] if isinstance(found,int) else (found or [])
+        else:
+            hit = [i for i,n in enumerate(self.names) if n==name or self.x["files"][self.x["symbols"][i][1]]+"::"+n==name]
         if not hit: hit = [i for i,n in enumerate(self.names) if n.endswith("."+name)]
         if len(hit)!=1: raise ValueError("symbol not found" if not hit else "ambiguous: "+", ".join(sorted(self.names[i] for i in hit)[:20]))
         return hit[0]
@@ -236,11 +255,18 @@ class View:
     def back(self, i): return [a for a,_ in self.x["callers"][i]]
     def fwd(self, i): return [b for b,_ in self.out[i]]
 
-def query(index, what, name, limit):
-    v = View(index)
-    if what=="find": rows = [v.row(i) for i,n in enumerate(v.names) if name.lower() in n.lower()]
+QUERIES = ("callers","callees","impact","depends","tests","file","find","brief","effects")
+
+def query(index, what, name, limit, view=None):
+    if what not in QUERIES: raise ValueError("unknown query")
+    v = view if view is not None else View(index)
+    if what=="find":
+        needle = name.lower()
+        ns = v.lower_names if v.lookup is not None else (n.lower() for n in v.names)
+        rows = [v.row(i) for i,n in enumerate(ns) if needle in n]
     elif what=="file":
-        rows = [v.row(i) for i,s in enumerate(index["symbols"]) if index["files"][s[1]]==name]
+        ids = v.files.get(name, []) if v.lookup is not None else (i for i,s in enumerate(index["symbols"]) if index["files"][s[1]]==name)
+        rows = [v.row(i) for i in ids]
         if not rows: raise ValueError("file not in the index")
     else:
         i = v.find(name)
@@ -258,6 +284,26 @@ def query(index, what, name, limit):
                     "callers":a[:limit],"callees":b[:limit],"reaching_tests":len(t),"truncated":max(len(a),len(b))>limit}
     return {"query":what,"name":name,"total":len(rows),"truncated":len(rows)>limit,"rows":rows[:limit]}
 
+def serve(index, source, sink):
+    """Read one request per line; an invalid request never consumes the next one."""
+    view = View(index, indexed=True)
+    for line in source:
+        if not line.strip(): continue
+        request = None
+        try:
+            request = json.loads(line)
+            if not isinstance(request, dict): raise ValueError("request must be an object")
+            what, name = request.get("query"), request.get("name")
+            limit = request.get("limit", 50)
+            if not isinstance(what, str) or not isinstance(name, str): raise ValueError("query and name must be strings")
+            if type(limit) is not int or not 1 <= limit <= 10000: raise ValueError("limit must be an integer from 1 to 10000")
+            result = {"ok": True, "result": query(index, what, name, limit, view)}
+        except (ValueError, TypeError, KeyError) as exc:
+            result = {"ok": False, "error": str(exc)}
+        if isinstance(request, dict) and "id" in request: result["id"] = request["id"]
+        sink.write(canonical(result)+"\n")
+        sink.flush()
+
 def cli():
     p = argparse.ArgumentParser(description=__doc__,formatter_class=argparse.RawDescriptionHelpFormatter)
     p.add_argument("--root",default=".")
@@ -271,9 +317,10 @@ def cli():
     b.add_argument("--timeout",type=int,default=600)
     b.add_argument("--batch-size",type=int,default=512)
     q = sub.add_parser("query")
-    q.add_argument("what",choices=("callers","callees","impact","depends","tests","file","find","brief","effects"))
+    q.add_argument("what",choices=QUERIES)
     q.add_argument("name")
     q.add_argument("--limit",type=int,default=50)
+    sub.add_parser("batch", help="query one loaded index with newline-delimited JSON")
     a = p.parse_args()
     root = pathlib.Path(a.root).resolve()
     out = (root/a.out).resolve()
@@ -287,7 +334,8 @@ def cli():
         else:
             index = json.loads(out.read_text(encoding="utf-8"))
             if index.get("schema")!=SCHEMA: raise ValueError("unsupported index schema; rebuild")
-            print(canonical(query(index,a.what,a.name,max(1,a.limit))))
+            if a.verb == "batch": serve(index, sys.stdin, sys.stdout)
+            else: print(canonical(query(index,a.what,a.name,max(1,a.limit))))
     except (RuntimeError,OSError,ValueError,KeyError,subprocess.SubprocessError) as exc:
         print(f"code-index: {exc}",file=sys.stderr)
         return 1

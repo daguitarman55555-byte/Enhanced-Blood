@@ -1,0 +1,117 @@
+diff --git a/std/slice.blood b/std/slice.blood
+--- a/std/slice.blood
++++ b/std/slice.blood
+@@ -2872,22 +2872,36 @@
+     let k1: u64 = RadixWord.to_radix(xs[1]);
+     let k2: u64 = RadixWord.to_radix(xs[2]);
+     if (k0 < k1 && k1 > k2) || (k0 > k1 && k1 < k2) { return false };
+-    let up: bool = k0 <= k1 && k1 <= k2;
+-    let down: bool = k0 >= k1 && k1 >= k2;
++    let up: bool = k0 < k1 || k1 < k2;
++    let down: bool = k0 > k1 || k1 > k2;
+     let prev: u64 = k2;
+     let i: u64 = 3;
+-    while i < n && (up || down) {
++    // After a strict comparison the direction is fixed. Only long equal
++    // prefixes need both comparisons; monotone input has one comparison per item.
++    while i < n && !up && !down {
+         let cur: u64 = RadixWord.to_radix(xs[i]);
+-        if cur < prev { up = false } else if cur > prev { down = false };
++        up = cur > prev;
++        down = cur < prev;
+         prev = cur;
+         i += 1
+     };
+-    if up { return true };
+-    if down {
+-        reverse_items<T>(mut xs);
++    if !down {
++        while i < n {
++            let cur: u64 = RadixWord.to_radix(xs[i]);
++            if cur < prev { return false };
++            prev = cur;
++            i += 1
++        };
+         return true
+     };
+-    false
++    while i < n {
++        let cur: u64 = RadixWord.to_radix(xs[i]);
++        if cur > prev { return false };
++        prev = cur;
++        i += 1
++    };
++    reverse_items<T>(mut xs);
++    true
+ }
+ 
+ /// Bitmask of every radix bit position on which elements of `xs` differ (`0` iff all equal).
+diff --git a/pkg/blas/row_sums_u32.blood b/pkg/blas/row_sums_u32.blood
+--- a/pkg/blas/row_sums_u32.blood
++++ b/pkg/blas/row_sums_u32.blood
+@@ -31,6 +31,15 @@
+         for i in 0u64..m { y[i]=0u64 }
+         return
+     }
++    // Width four is a hot small-row case. Avoid creating one slice per
++    // contiguous row; matrix validation bounds every index and four u32 terms fit u64.
++    if n==4u64 && lda==4u64 {
++        for i in 0u64..m {
++            let at=i*4u64
++            y[i]=a[at].to_u64().wrapping_add(a[at+1u64].to_u64()).wrapping_add(a[at+2u64].to_u64()).wrapping_add(a[at+3u64].to_u64())
++        }
++        return
++    }
+     for i in 0u64..m {
+         let at=i*lda
+         y[i]=sum_u32_valid(a[at..at+n])
+diff --git a/std/sort_ordered_regression_tests.blood b/std/sort_ordered_regression_tests.blood
+new file mode 100644
+--- /dev/null
++++ b/std/sort_ordered_regression_tests.blood
+@@ -0,0 +1,30 @@
++namespace std.sort_ordered_regression_tests
++
++test "radix monotonic detector preserves equal prefixes and late reversals" {
++    for n in [3u64,4,33,64,65,256,16384] {
++        let a=Vec.filled<u32>(n,0)
++        a[n-2u64]=1u32
++        a[n-1u64]=2u32
++        let want=a.clone()
++        a.sort()
++        assert a==want
++        let b=Vec.filled<u32>(n,2)
++        b[n-2u64]=1u32
++        b[n-1u64]=0u32
++        let expected=Vec.filled<u32>(n,2)
++        expected[0]=0u32
++        expected[1]=1u32
++        b.sort()
++        assert b==expected
++        let c=Vec.filled<u32>(n,0)
++        c[n-3u64]=1u32
++        c[n-2u64]=2u32
++        c[n-1u64]=1u32
++        let sorted=Vec.filled<u32>(n,0)
++        sorted[n-3u64]=1u32
++        sorted[n-2u64]=1u32
++        sorted[n-1u64]=2u32
++        c.sort()
++        assert c==sorted
++    }
++}
+diff --git a/pkg/blas/row_sums_width4_tests.blood b/pkg/blas/row_sums_width4_tests.blood
+new file mode 100644
+--- /dev/null
++++ b/pkg/blas/row_sums_width4_tests.blood
+@@ -0,0 +1,10 @@
++namespace blas
++
++test "four-wide contiguous reduction maintains exact extrema and output padding" {
++    let a:Vec<u32>=[std.u32.MAX,std.u32.MAX,std.u32.MAX,std.u32.MAX,1u32,2u32,3u32,4u32]
++    let y=Vec.filled<u64>(3,99)
++    row_sums_u32_exact(2,4,a,4,mut y)?
++    assert y==[17179869180u64,10u64,99u64]
++    row_sums_u32_exact(0,4,[],4,mut y)?
++    assert y==[17179869180u64,10u64,99u64]
++}
