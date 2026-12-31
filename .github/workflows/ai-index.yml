@@ -1,0 +1,49 @@
+name: AI code index cache correctness
+on:
+  push:
+    branches: [draft/ai-index-v011]
+  workflow_dispatch:
+permissions:
+  contents: read
+concurrency:
+  group: ai-index
+  cancel-in-progress: true
+jobs:
+  release-gate:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    env:
+      BLOOD_JOBS: '2'
+      BLOOD_OBJ_CACHE: '0'
+    steps:
+      - name: Check out exact candidate and pinned upstream
+        shell: bash
+        run: |
+          set -euo pipefail
+          git init .
+          git remote add origin https://github.com/daguitarman55555-byte/Enhanced-Blood.git
+          git fetch --depth=1 origin "$GITHUB_SHA"
+          git checkout --detach FETCH_HEAD
+          git submodule update --init --depth=1 upstream
+          test "$(git -C upstream rev-parse HEAD)" = 5e39bf1df33b6f948a10ad29dc8060682bf0233d
+      - name: Install LLVM 19 and verify pinned bootstrap
+        shell: bash
+        run: |
+          set -euo pipefail
+          sudo apt-get update -q
+          sudo apt-get install -y --no-install-recommends clang-19 llvm-19 lld-19 libclang-cpp19
+          archive="$RUNNER_TEMP/blood-bootstrap.tar.gz"
+          curl --fail --location --retry 3 --max-time 180 https://github.com/anomalyco/blood/releases/download/v0.0.26/blood-0.0.26-linux-x86_64.tar.gz -o "$archive"
+          printf '%s  %s\n' '48d8559540831112ae35d5699db990eec5176566eee8e3ac29505fd34e62c1e6' "$archive" | sha256sum -c -
+          mkdir -p "$RUNNER_TEMP/bootstrap"
+          tar -xzf "$archive" -C "$RUNNER_TEMP/bootstrap"
+          bin="$(find "$RUNNER_TEMP/bootstrap" -type f -name blood -perm -u=x -print -quit)"
+          test -n "$bin"
+          printf '%s\n' "$(dirname "$bin")" /usr/lib/llvm-19/bin >> "$GITHUB_PATH"
+      - name: Run standalone cache model and real compiler contract
+        shell: bash
+        run: |
+          set -euo pipefail
+          python3 tests/code_index_cache_model.py
+          bash scripts/apply-patches.sh
+          python3 tests/ai_tools_contract.py
