@@ -1,0 +1,101 @@
+diff --git a/pkg/blas/quantized_rows4.blood b/pkg/blas/quantized_rows4.blood
+--- a/pkg/blas/quantized_rows4.blood
++++ b/pkg/blas/quantized_rows4.blood
+@@ -69,12 +69,13 @@
+ 
+ /// Disjoint output chunks, each with fused 4-row groups and a scalar tail.
+ pub fn gemv_i8_exact_rows4_par(m:u64,n:u64,a:[i8],lda:u64,x:[i8],mut y:[i64]) needs { std.tasks.Tasks } fails { Error } {
+-    validate_i8_gemv(m,n,lda,a,x,y.len())?
+     let workers=std.tasks.Tasks.width()
+-    if workers<=1u64 || m<4u64 || n==0u64 || m*n<262144u64 {
+-        gemv_rows4_valid(m,n,a,lda,x,mut y)
+-        return
++    // Compare against the threshold without multiplying unvalidated dimensions.
++    // The established serial entry validates once and avoids fusion overhead.
++    if workers<=1u64 || m<4u64 || n==0u64 || (n<262144u64 && m<=262143u64/n) {
++        return gemv_i8_exact(m,n,a,lda,x,mut y)?
+     }
++    validate_i8_gemv(m,n,lda,a,x,y.len())?
+     let group=std.num.max(4u64,m/workers/16u64*4u64)
+     std.tasks.par_for_chunks_mut<i64>(mut y[..m],group,{ g:u64,mut part:[i64] => {
+         let start=g*group
+diff --git a/pkg/blas/row_sums_u32.blood b/pkg/blas/row_sums_u32.blood
+new file mode 100644
+--- /dev/null
++++ b/pkg/blas/row_sums_u32.blood
+@@ -0,0 +1,38 @@
++namespace blas
++
++/// floor((2^64-1)/(2^32-1)): the maximum count whose sum is
++/// guaranteed to fit in u64 even when every entry is u32.MAX.
++pub const MAX_EXACT_U32_SUM_LEN:u64=4294967297u64
++
++/// The caller has bounded the length by MAX_EXACT_U32_SUM_LEN.
++/// Unsigned terms and all prefixes fit. No observable overflow can be skipped.
++/// Slicing once removes row-stride arithmetic from the reduction.
++@inline
++priv fn sum_u32_valid(xs:[u32]) -> u64 {
++    let total:u64=0
++    for v in xs { total=total.wrapping_add(v.to_u64()) }
++    total
++}
++
++/// Exact u32 reduction. Failure precedes computation for oversized inputs.
++pub fn sum_u32_exact(xs:[u32]) -> u64 fails { Error } {
++    if xs.len()>MAX_EXACT_U32_SUM_LEN { fail Error.DimensionOverflow }
++    sum_u32_valid(xs)
++}
++
++/// Exact u64 sums of m rows of n unsigned 32-bit integers, with padding.
++/// Validate the whole shape first, then prove every per-row sum fits.
++/// No output is written on shape or worst-case bound failure.
++pub fn row_sums_u32_exact(m:u64,n:u64,a:[u32],lda:u64,mut y:[u64]) fails { Error } {
++    if n>MAX_EXACT_U32_SUM_LEN { fail Error.DimensionOverflow }
++    validate_matrix(m,n,lda,a.len())?
++    validate_vec(m,1,y.len())?
++    if n==0u64 {
++        for i in 0u64..m { y[i]=0u64 }
++        return
++    }
++    for i in 0u64..m {
++        let at=i*lda
++        y[i]=sum_u32_valid(a[at..at+n])
++    }
++}
+diff --git a/pkg/blas/row_sums_u32_tests.blood b/pkg/blas/row_sums_u32_tests.blood
+new file mode 100644
+--- /dev/null
++++ b/pkg/blas/row_sums_u32_tests.blood
+@@ -0,0 +1,32 @@
++namespace blas
++
++test "exact u32 row sums: maxima, zero columns, padding and validation before mutation" {
++    let a:Vec<u32>=[std.u32.MAX, std.u32.MAX, 1u32, 77u32, 3u32, 9u32, 21u32, 77u32]
++    let y=Vec.filled<u64>(3,99)
++    row_sums_u32_exact(2,3,a,4,mut y)?
++    assert y==[8589934591u64,33u64,99u64]
++    expect_err(try row_sums_u32_exact(2,3,a,2,mut y),.InvalidLeadingDim { expected:3,actual:2 })
++    assert y==[8589934591u64,33u64,99u64]
++    expect_err(try row_sums_u32_exact(1,MAX_EXACT_U32_SUM_LEN+1,[],MAX_EXACT_U32_SUM_LEN+1,mut y),.DimensionOverflow)
++    assert y==[8589934591u64,33u64,99u64]
++    row_sums_u32_exact(2,0,[],1,mut y)?
++    assert y==[0u64,0u64,99u64]
++    assert sum_u32_exact([])? ==0u64
++}
++
++test "exact u32 row sums: independent scalar oracle across tails and dimensions" {
++    for n in [1u64,3,4,7,8,15,16,31,32,63,64,255,256,4096] {
++        let m=9u64
++        let lda=n+3u64
++        let a:Vec<u32> = Vec.from_fn(m*lda,|i| -> u32 { (i.wrapping_mul(2654435761)%4294967296u64).to_u32() })
++        let y=Vec.filled<u64>(m+1,99)
++        row_sums_u32_exact(m,n,a,lda,mut y)?
++        for i in 0u64..m {
++            let expected:u64=0
++            for j in 0u64..n { expected+=a[i*lda+j].to_u64() }
++            assert y[i]==expected
++            assert sum_u32_exact(a[i*lda..i*lda+n])? ==expected
++        }
++        assert y[m]==99
++    }
++}
