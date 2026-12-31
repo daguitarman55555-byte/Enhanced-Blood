@@ -5,13 +5,13 @@
   "This work started from v0.0.5 while main advanced to v0.0.9; both are merged here, and nothing from either side was dropped. The general expression engine is packages/exact/expressions.blood; symbolic.blood remains the rational-function engine from main.",
   "Previous claims were reproduced. The compiler now rebuilds itself, and stages 2 and 3 are byte-identical.",
   "New exact mathematics, faster large integers, fast matrix products, cancellable waits, and AI tools were added and tested against independent oracles.",
-  "Of the 50 objectives, 13 are done within stated limits, 24 are partial and 13 are not started. Patches 0006, 0008, 0009 and 0011 change the compiler; every remaining test failure also occurs on pristine upstream, apart from time limits on a busy machine.",
+  "Of the 50 objectives, 13 are done within stated limits, 24 are partial and 13 are not started. Patches 0006, 0008, 0009, 0011 and 0012 change the compiler; every remaining test failure also occurs on pristine upstream.",
   "The tree has 4.8 million lines. Only this repository's own code and a few upstream files were read; the rest was linted, checked or tested. See the ledger."
  ],
  "commits": {
   "start": "4193fdbe193ed3b5c27a8056d0fc626feb9c8ff9",
   "merged_main": "bf7bb162412127f968432471c6154cdda1386b95",
-  "code": "07a260acd603242aa208c62cf9a8130f2892faa8",
+  "code": "a045cd06f8c1aa22dd42bbb0414a3f7dabd2721b",
   "end": "the commit that adds this file (`git log -1 -- GPT_HANDOFF.json`)",
   "upstream_pin": "5e39bf1df33b6f948a10ad29dc8060682bf0233d",
   "branch": "audit/independent-v0.0.6"
@@ -26,14 +26,14 @@
    "id": 1,
    "name": "Self-hosted compiler",
    "status": "done",
-   "evidence": "Rebuilds itself with all eleven patches; stages 2 and 3 identical (docs/VALIDATION.md)",
+   "evidence": "Rebuilds itself with all twelve patches; stages 2 and 3 identical (docs/VALIDATION.md)",
    "remaining": "One machine and platform only"
   },
   {
    "id": 2,
    "name": "Reproducible stage builds",
    "status": "done",
-   "evidence": "Stages 2 and 3 identical, SHA-256 d5897f30...; patches 0001-0008 also on a GitHub runner",
+   "evidence": "Stages 2 and 3 identical, SHA-256 79563f54...; patches 0001-0008 also on a GitHub runner",
    "remaining": "Hashes differ between machines with different LLVM versions"
   },
   {
@@ -425,6 +425,20 @@
    4.7,
    2.92
   ],
+  "loop_32_steps_ps_per_step": {
+   "heat": [
+    584,
+    208
+   ],
+   "fft_pass": [
+    904,
+    418
+   ],
+   "row_sums": [
+    200,
+    109
+   ]
+  },
   "failure_line_named": [
    "76/139",
    "137/139"
@@ -445,10 +459,10 @@
   }
  },
  "tests": {
-  "clean_clone": "37 exact and 549 upstream native tests and 22 external suites, all pass, with the released and the self-built compiler",
+  "clean_clone": "37 exact and 549 upstream native tests and 23 external suites, all pass, with the released and the self-built compiler",
   "std": "5616 run, 2 failed",
-  "pkg": "14075 run, 1 failed",
-  "compiler": "19123 run, 17 failed: 6 also on pristine upstream, 8 timeouts at 30 s that pass at 100 s, 3 outdated tests since corrected",
+  "pkg": "14075 run, 0 failed",
+  "compiler": "19129 run, 6 failed, all also on pristine upstream",
   "lint": "std 0/7/693, compiler 0/336/18938, pkg 0/127/883, apps 0/20/1189, tools 0/0/0, bench 0/1/5 (errors/warnings/advice)",
   "commands": [
    "git submodule update --init upstream",
@@ -876,6 +890,11 @@
    "purpose": "benchmark program"
   },
   {
+   "path": "benchmarks/loop_ranges.blood",
+   "change": "added",
+   "purpose": "benchmark program"
+  },
+  {
    "path": "benchmarks/results/2026-12-29-bigint-kernels.txt",
    "change": "added",
    "purpose": "raw benchmark data"
@@ -1086,6 +1105,11 @@
    "purpose": "explicit view returns"
   },
   {
+   "path": "patches/0012-loop-range-guards.patch",
+   "change": "added",
+   "purpose": "loop range guards"
+  },
+  {
    "path": "scripts/apply-patches.sh",
    "change": "modified",
    "purpose": "idempotent patch application"
@@ -1172,6 +1196,11 @@
   },
   {
    "path": "tests/number_theory_probe.blood",
+   "change": "added",
+   "purpose": "test suite or oracle"
+  },
+  {
+   "path": "tests/range_guard_fuzz.py",
    "change": "added",
    "purpose": "test suite or oracle"
   },
@@ -1327,7 +1356,14 @@
   "compiler/drive_core/toolchain/dispatch_tests.blood",
   "compiler/drive_core/why_summary.blood",
   "compiler/drive_core/why_summary_tests.blood",
+  "compiler/emit/backing_obj_tests.blood",
+  "compiler/emit/cc/flags.blood",
   "compiler/emit/cc/pgo_note.blood",
+  "compiler/emit/cc_digest.blood",
+  "compiler/emit/cc_tests.blood",
+  "compiler/emit/libllvm.blood",
+  "compiler/emit/libllvm/load.blood",
+  "compiler/emit/libllvm_tests.blood",
   "compiler/eval/explain.blood",
   "compiler/eval/interp.blood",
   "compiler/eval/trace.blood",
@@ -1340,10 +1376,23 @@
   "compiler/lint/rules/brace_name.blood",
   "compiler/lint/types.blood",
   "compiler/lint/walk_rules.blood",
+  "compiler/llvm/body/cow_hoist.blood",
+  "compiler/llvm/body/fn_emit.blood",
+  "compiler/llvm/body/function.blood",
+  "compiler/llvm/body/jump_thread.blood",
+  "compiler/llvm/body/ops.blood",
+  "compiler/llvm/body/places.blood",
+  "compiler/llvm/body/range_guard.blood",
+  "compiler/llvm/body/tail_fail.blood",
+  "compiler/llvm/buf.blood",
   "compiler/llvm/buf_push_within_cap_tests.blood",
+  "compiler/llvm/jump_thread_tests.blood",
   "compiler/llvm/llvm_abi_tests.blood",
+  "compiler/llvm/llvm_body.blood",
+  "compiler/llvm/llvm_body_tests.blood",
   "compiler/llvm/llvm_calls_owned_move_tests.blood",
   "compiler/llvm/llvm_wasm32_tests.blood",
+  "compiler/llvm/range_guard_tests.blood",
   "compiler/own/count_holes_shadow_tests.blood",
   "compiler/own/loop_source_tests.blood",
   "compiler/own/mode/solve.blood",
