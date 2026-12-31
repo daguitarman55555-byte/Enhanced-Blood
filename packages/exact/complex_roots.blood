@@ -60,7 +60,7 @@ priv fn negated_remainder(a: [std.bigint.BigInt], b: [std.bigint.BigInt]) -> Vec
         mod_trim(mut r)
     }
     if r.len() == 0u64 { return r }
-    let c = integer_content(r.view_of())?.abs().neg()
+    let c = integer_content(r.view_of()).abs().neg()
     for i in 0u64..r.len() {
         r[i] = r[i].div(c)?
         if r[i].bit_len() > SIGN_BITS { fail EvalError.Limit {} }
