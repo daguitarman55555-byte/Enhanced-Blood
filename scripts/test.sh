@@ -18,6 +18,8 @@ fi
 bash scripts/build-probe.sh upstream tests/bigint_probe.blood bigprobe "$PWD/build/bigint-probe"
 bash scripts/build-probe.sh upstream tests/number_theory_probe.blood numprobe "$PWD/build/number-theory-probe"
 bash scripts/build-probe.sh upstream tests/ln_sort_probe.blood lnsort "$PWD/build/ln-sort-probe"
+python3 tests/range_guard_fuzz.py gen 1 40 60 build/range-guard.blood
+bash scripts/build-probe.sh upstream build/range-guard.blood rgfuzz "$PWD/build/range-guard-probe"
 
 # The suites only read the built programs, so they run side by side.
 exe="$PWD/build/exact"; logs="$(mktemp -d)"; trap 'rm -rf "$logs"' EXIT
@@ -30,6 +32,7 @@ done
 start bigint python3 tests/bigint_large_differential.py "$PWD/build/bigint-probe"
 start number_theory python3 tests/number_theory_differential.py "$PWD/build/number-theory-probe"
 start ln_sort python3 tests/ln_sort_differential.py "$PWD/build/ln-sort-probe"
+start range_guard python3 tests/range_guard_fuzz.py run 1 40 60 "$PWD/build/range-guard-probe"
 start word_model python3 tests/word_arithmetic_model.py
 start batch python3 tests/batch_cases.py "$exe" "$PWD/build/cases.json"
 start code_map python3 tests/code_map_contract.py

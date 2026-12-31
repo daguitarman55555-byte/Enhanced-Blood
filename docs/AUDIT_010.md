@@ -58,7 +58,7 @@ Four agents wrote programs in Blood and recorded where the language got in the w
 - **0008.** Hints on mixed integer widths suggested `.to_u32()` on the wide side, which silently drops bits. They now widen the narrow
   side or name a checked conversion; 38 `to_*_checked` functions fail with `Overflow`. New lint `brace_name_literal`.
 
-## Compiler patches 0009 to 0011
+## Compiler patches 0009 to 0012
 
 - **0009.** A failed test names its exact line, the compared values, the locals, the calls that led there and, when one small change
   makes it pass, the suspect lines. Failures alike share one block. `blood --json` answers `{"ok":..,"diagnostics":[..]}` with one
@@ -71,6 +71,11 @@ Four agents wrote programs in Blood and recorded where the language got in the w
   (one copy). 17 functions of the compiler, apps and `pkg/regex` changed, 14 of them to lend; `std` needed none. Known gap: a closure
   `|| -> str` that returns a slice of something it captured is still accepted. Also fixes a regression inside 0009, where the built-in
   `.to_owned()` hid a type's own.
+- **0012.** Before an innermost counted loop, one flag says whether every covered index and unsigned `+`, `-`, `*` stays in range for the
+  whole loop. Each check becomes `flag ? false : failed`, and LLVM splits the loop on the flag. A false flag leaves the old checks, so the
+  result, the trap, its line and the writes before it do not change; no float operation is touched. The argument is in the docs of
+  `compiler/llvm/body/range_guard.blood`. Left alone: loops with calls or inner loops, wrapping arithmetic, signed values, `wasm32`,
+  step-counted builds. Release builds pass `-unswitch-threshold=200` to LLVM, which rebuilds cached release objects once.
 
 Still refused: `r.1` on a tuple whose other item has no type yet, `let (a, b) = (0, 3)`, and `for p in all { if p < lo { lo = p } }`.
 

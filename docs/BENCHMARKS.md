@@ -138,3 +138,21 @@ Already sorted `u64` lists of 33 to 128 items were up to 0.5 ns per item slower 
 
 Suspects are printed in 66 of those 112 runs. On the 55 runs held out from tuning the first suspect is right in 20, of 24 with suspects.
 A failing run takes about 0.2 to 0.4 s longer; passing tests and compiled programs do not change. The two missing lines are crashes inside C under `--release`.
+
+## Loops with checked indexes (patch 0012)
+
+`benchmarks/loop_ranges.blood`, one core of a busy machine, best of 15 rounds, the slower of two runs. Both sides are self-built compilers with
+Clang 23.1.8; the only difference is patch 0012. Picoseconds per inner step, equal results:
+
+| Inner steps | Heat, before | after | FFT pass, before | after | Row sums, before | after |
+| --: | --: | --: | --: | --: | --: | --: |
+| 4 | 735 | 691 | 1,133 | **1,423** | 262 | 179 |
+| 8 | 652 | 381 | 951 | 778 | 217 | 169 |
+| 16 | 606 | 286 | 1,050 | 539 | 204 | 123 |
+| 32 | 584 | 208 | 904 | 418 | 200 | 109 |
+| 256 | 577 | 191 | 904 | 356 | 217 | 158 |
+| 4,096 | 559 | 194 | 874 | 340 | 197 | 186 |
+
+Loops of only a few steps can lose: the FFT pass at 4 steps is 26% slower, because the range test runs at every entry. The patch's author measured
+5 to 17% on whole programs made of such loops, and programs 3 to 8% larger. By the author's measurement the 1000 by 1000 heat step now equals C
+(10.1 ms each, 27.9 before) and an FFT of 65,536 points is within 5% of it.

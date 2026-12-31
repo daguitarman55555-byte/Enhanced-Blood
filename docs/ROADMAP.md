@@ -97,6 +97,8 @@ This is a scoped engineering milestone, not a claim of completion or a measured 
 - [x] Compiler patches 0006 to 0008: loop sources, literal inference, safe number hints, `brace_name_literal` lint; exact `gcd`, `gcd_ext`, `mul_mod`, `pow_mod`.
 - [x] Patches 0009 and 0010: failed tests explained by line, values and suspects; compact `--json`; faster integer sorts; `ln` within 0.51 ulp; cancel races in `Semaphore` and `Channel` closed.
 - [x] Patch 0011: a function that returns a borrowed `str` says `-> view str`; no hidden copy on return.
+- [x] Patch 0012: a counted loop tests its index range once and drops the checks inside when the range fits.
+- [ ] Patch 0012 for signed counters, loops with calls and `wasm32`; no loss in loops of under eight steps.
 
 ## Phase 5 - rendering, simulation and machine learning
 
