@@ -1,0 +1,53 @@
+diff --git a/compiler/llvm/body/range_guard.blood b/compiler/llvm/body/range_guard.blood
+--- a/compiler/llvm/body/range_guard.blood
++++ b/compiler/llvm/body/range_guard.blood
+@@ -607,16 +607,19 @@
+         inst_push(mut out, fe, "  %rg_o_$n = or i1 $any, $b")
+         any = "%rg_o_$n"
+     }
++    // Keep the opacity barrier on the long-loop path. Short loops cannot
++    // use the proof, so enter the normal checked loop with a literal false.
++    let n = fresh_tmp(mut fe)
++    inst_push(mut out, fe, "  %rg_z_$n = zext i1 $any to i32")
++    inst_push(mut out, fe, "  %rg_a_$n = call i32 asm \"\", \"=r,0\"(i32 %rg_z_$n) nounwind readnone willreturn")
+     if split is .Some(at) {
++        inst_push(mut out, fe, "  %rg_good_$n = icmp eq i32 %rg_a_$n, 0")
+         inst_push(mut out, fe, "  br label %rg_end_$at")
+         out.push("rg_end_$at:\n")
+-        inst_push(mut out, fe, "  %rg_e_$at = phi i1 [ true, %rg_try_$at ], [ $any, %rg_all_$at ]")
+-        any = "%rg_e_$at"
++        inst_push(mut out, fe, "  ${range_flag(g.header)} = phi i1 [ false, %rg_try_$at ], [ %rg_good_$n, %rg_all_$at ]")
++    } else {
++        inst_push(mut out, fe, "  ${range_flag(g.header)} = icmp eq i32 %rg_a_$n, 0")
+     }
+-    let n = fresh_tmp(mut fe)
+-    inst_push(mut out, fe, "  %rg_z_$n = zext i1 $any to i32")
+-    inst_push(mut out, fe, "  %rg_a_$n = call i32 asm \"\", \"=r,0\"(i32 %rg_z_$n) nounwind readnone willreturn")
+-    inst_push(mut out, fe, "  ${range_flag(g.header)} = icmp eq i32 %rg_a_$n, 0")
+ }
+ 
+ /// The condition a check branches on: `cond` itself, or, for a check the active flag covers,
+diff --git a/compiler/llvm/range_guard_tests.blood b/compiler/llvm/range_guard_tests.blood
+--- a/compiler/llvm/range_guard_tests.blood
++++ b/compiler/llvm/range_guard_tests.blood
+@@ -12,7 +12,7 @@
+     li_test_emit(id, ir_judge_host_target(), steps, unchecked, false, 1u64, li_test_copy_fn(cfg))?
+ }
+ 
+-priv const RG_FLAG: str = "  %rg_ok_1 = icmp eq i32 "
++priv const RG_FLAG: str = "  %rg_ok_1 = phi i1 "
+ priv const RG_USE: str = " = select i1 %rg_ok_1, i1 false, i1 "
+ 
+ test "range guard: one flag before the loop covers both sums and both indexes" {
+@@ -26,7 +26,10 @@
+     assert ir.count("${RG_USE}%ovb_") >= 2
+     // A counter range of fewer than eight values keeps the flag false.
+     assert ir.count("icmp ult i64 %rg_n_") == 1 && ir.contains(", 7\n")
+-    assert ir.count(" = phi i1 [ true, %rg_try_") == 1
++    assert ir.count(" = phi i1 [ false, %rg_try_") == 1
++    // The opacity barrier is in the long path, not after the join.
++    assert ir.count("call i32 asm") == 1
++    assert ir.split("\nrg_end_")[0].contains("call i32 asm")
+     // Every trap is still there, for the copy of the loop whose flag is false.
+     assert ir.contains("br i1 %rg_c_")
+     // Each value the flag reads is frozen on its own, so an unset one cannot hide a failed term.

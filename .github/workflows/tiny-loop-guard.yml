@@ -1,0 +1,98 @@
+name: Tiny-loop opacity-barrier experiment
+on:
+  push:
+    branches: [draft/tiny-loop-guard-v012]
+  workflow_dispatch:
+permissions:
+  contents: read
+concurrency:
+  group: tiny-loop-guard
+  cancel-in-progress: true
+jobs:
+  release-gate:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    env:
+      BLOOD_JOBS: '2'
+      BLOOD_OBJ_CACHE: '0'
+    steps:
+      - name: Check out exact candidate and pinned upstream
+        shell: bash
+        run: |
+          set -euo pipefail
+          git init .
+          git remote add origin https://github.com/daguitarman55555-byte/Enhanced-Blood.git
+          git fetch --depth=1 origin "$GITHUB_SHA"
+          git checkout --detach FETCH_HEAD
+          git submodule update --init --depth=1 upstream
+          test "$(git -C upstream rev-parse HEAD)" = 5e39bf1df33b6f948a10ad29dc8060682bf0233d
+      - name: Install LLVM 19 and verify pinned bootstrap
+        shell: bash
+        run: |
+          set -euo pipefail
+          sudo apt-get update -q
+          sudo apt-get install -y --no-install-recommends clang-19 llvm-19 lld-19 libclang-cpp19
+          archive="$RUNNER_TEMP/blood-bootstrap.tar.gz"
+          curl --fail --location --retry 3 --max-time 180 https://github.com/anomalyco/blood/releases/download/v0.0.26/blood-0.0.26-linux-x86_64.tar.gz -o "$archive"
+          printf '%s  %s\n' '48d8559540831112ae35d5699db990eec5176566eee8e3ac29505fd34e62c1e6' "$archive" | sha256sum -c -
+          mkdir -p "$RUNNER_TEMP/bootstrap"
+          tar -xzf "$archive" -C "$RUNNER_TEMP/bootstrap"
+          bin="$(find "$RUNNER_TEMP/bootstrap" -type f -name blood -perm -u=x -print -quit)"
+          test -n "$bin"
+          printf '%s\n' "$(dirname "$bin")" /usr/lib/llvm-19/bin >> "$GITHUB_PATH"
+      - name: Validate patch application twice and report host
+        shell: bash
+        run: |
+          set -euo pipefail
+          blood --version
+          clang --version
+          free -h
+          nproc
+          lscpu
+          sha256sum patches/*.patch
+          bash scripts/apply-patches.sh
+          bash scripts/apply-patches.sh
+          git -C upstream diff --check
+          mkdir -p "$RUNNER_TEMP/s1" "$RUNNER_TEMP/s2" "$RUNNER_TEMP/s3"
+      - name: Build baseline and candidate compilers
+        shell: bash
+        run: |
+          set -euo pipefail
+          root="$PWD"
+          git -C upstream worktree add --detach "$RUNNER_TEMP/baseline" 5e39bf1df33b6f948a10ad29dc8060682bf0233d
+          for p in patches/00*.patch; do
+            case "$p" in *0017*) continue;; esac
+            git -C "$RUNNER_TEMP/baseline" apply "$root/$p"
+          done
+          mkdir -p "$RUNNER_TEMP/base-bin" "$RUNNER_TEMP/new-bin"
+          (cd "$RUNNER_TEMP/baseline"; export BLOOD_CACHE_DIR="$RUNNER_TEMP/cache-base"; blood build blood.drive.main --db "$RUNNER_TEMP/db-base" -o "$RUNNER_TEMP/base-bin/blood")
+          (cd upstream; export BLOOD_CACHE_DIR="$RUNNER_TEMP/cache-new"; blood build blood.drive.main --db "$RUNNER_TEMP/db-new" -o "$RUNNER_TEMP/new-bin/blood")
+      - name: Targeted compiler tests (IR judge may require LLVM 23)
+        shell: bash
+        continue-on-error: true
+        run: |
+          set -euo pipefail
+          export PATH="$RUNNER_TEMP/new-bin:$PATH"
+          export BLOOD_CACHE_DIR="$RUNNER_TEMP/cache-tests"
+          cd upstream
+          blood test compiler/llvm/range_guard_tests.blood
+      - name: Independent Python model fuzzing with candidate compiler
+        shell: bash
+        run: |
+          set -euo pipefail
+          export PATH="$RUNNER_TEMP/new-bin:$PATH"
+          export BLOOD_CACHE_DIR="$RUNNER_TEMP/cache-fuzz"
+          mkdir -p build
+          for seed in 1901 1902 1903 1904; do
+            python3 tests/range_guard_fuzz.py gen "$seed" 40 60 build/range17.blood
+            bash scripts/build-probe.sh upstream build/range17.blood rgfuzz "$PWD/build/range17"
+            python3 tests/range_guard_fuzz.py run "$seed" 40 60 "$PWD/build/range17"
+          done
+      - name: Paired tiny and large loop benchmarks
+        shell: bash
+        run: |
+          set -euo pipefail
+          export BLOOD_CACHE_DIR="$RUNNER_TEMP/cache-pair"
+          PATH="$RUNNER_TEMP/base-bin:$PATH" bash scripts/build-probe.sh "$RUNNER_TEMP/baseline" benchmarks/loop_ranges.blood loopranges "$RUNNER_TEMP/loop-base"
+          PATH="$RUNNER_TEMP/new-bin:$PATH" bash scripts/build-probe.sh upstream benchmarks/loop_ranges.blood loopranges "$RUNNER_TEMP/loop-new"
+          python3 benchmarks/compare_loop_guard.py "$RUNNER_TEMP/loop-base" "$RUNNER_TEMP/loop-new"
