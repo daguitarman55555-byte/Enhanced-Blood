@@ -1,0 +1,80 @@
+diff --git a/pkg/blas/quantized.blood b/pkg/blas/quantized.blood
+index 9c4513c..7be6a6e 100644
+--- a/pkg/blas/quantized.blood
++++ b/pkg/blas/quantized.blood
+@@ -72,3 +72,50 @@ pub fn gemv_i8_exact_par(m: u64, n: u64, a: [i8], lda: u64, x: [i8], mut y: [i64
+         }
+     } })
+ }
++
++/// Experimental explicit vector kernel: four independent SDOT accumulators per 64 values.
++priv fn dot_i8_simd_valid(n: u64, x: [i8], y: [i8]) -> i64 {
++    let total: i64 = 0
++    let at: u64 = 0
++    while at < n {
++        let count = std.num.min(I8_BLOCK, n - at)
++        let end = at + count
++        let xs = x[at..end]
++        let ys = y[at..end]
++        let a0 = std.simd.i32x4.splat(0)
++        let a1 = std.simd.i32x4.splat(0)
++        let a2 = std.simd.i32x4.splat(0)
++        let a3 = std.simd.i32x4.splat(0)
++        let limit = count / 64u64 * 64u64
++        let j = 0u64
++        while j < limit {
++            a0 = std.simd.i8x16.sdot(a0, std.simd.i8x16.load_slice(xs,j), std.simd.i8x16.load_slice(ys,j))
++            a1 = std.simd.i8x16.sdot(a1, std.simd.i8x16.load_slice(xs,j+16u64), std.simd.i8x16.load_slice(ys,j+16u64))
++            a2 = std.simd.i8x16.sdot(a2, std.simd.i8x16.load_slice(xs,j+32u64), std.simd.i8x16.load_slice(ys,j+32u64))
++            a3 = std.simd.i8x16.sdot(a3, std.simd.i8x16.load_slice(xs,j+48u64), std.simd.i8x16.load_slice(ys,j+48u64))
++            j += 64u64
++        }
++        let left = std.simd.i32x4.wrapping_add(a0,a1)
++        let right = std.simd.i32x4.wrapping_add(a2,a3)
++        // Every lane sum and reduction is bounded by the same I8_BLOCK proof.
++        let sum = std.simd.i32x4.reduce_add(std.simd.i32x4.wrapping_add(left,right))
++        for i in limit..count {
++            sum = sum.wrapping_add(xs[i].to_i32().wrapping_mul(ys[i].to_i32()))
++        }
++        total = total.wrapping_add(sum.to_i64())
++        at = end
++    }
++    total
++}
++
++pub fn gemv_i8_exact_simd(m: u64, n: u64, a: [i8], lda: u64, x: [i8], mut y: [i64]) fails { Error } {
++    validate_i8_gemv(m, n, lda, a, x, y.len())?
++    if n == 0u64 {
++        for i in 0u64..m { y[i] = 0 }
++        return
++    }
++    for i in 0u64..m {
++        let at = i * lda
++        y[i] = dot_i8_simd_valid(n, a[at..at+n], x)
++    }
++}
+diff --git a/pkg/blas/quantized_tests.blood b/pkg/blas/quantized_tests.blood
+index 713ef48..4e53527 100644
+--- a/pkg/blas/quantized_tests.blood
++++ b/pkg/blas/quantized_tests.blood
+@@ -47,3 +47,20 @@ test "exact i8 gemv: parallel result matches independent scalar i64 sums" {
+     }
+     assert y[m] == 19
+ }
++
++test "explicit i8 SIMD dot: every tail, extreme signed bytes and multiple blocks" {
++    let n = 196613u64
++    let x = Vec.filled<i8>(n, -128i8)
++    let y = Vec.filled<i8>(n, 127i8)
++    for size in 0u64..130u64 {
++        assert dot_i8_simd_valid(size,x,x) == size.to_i64() * 16384i64
++        assert dot_i8_simd_valid(size,x,y) == -size.to_i64() * 16256i64
++    }
++    for size in [65535u64,65536,65537,131071,131072,131073,n] {
++        assert dot_i8_simd_valid(size,x,x) == dot_i8_valid(size,x,x)
++        assert dot_i8_simd_valid(size,x,y) == dot_i8_valid(size,x,y)
++    }
++    let a: Vec<i8> = Vec.from_fn(n, |i| -> i8 { ((i * 19 % 256).to_i64() - 128).to_i8() })
++    let b: Vec<i8> = Vec.from_fn(n, |i| -> i8 { ((i * 71 % 256).to_i64() - 128).to_i8() })
++    assert dot_i8_simd_valid(n,a,b) == dot_i8_valid(n,a,b)
++}
