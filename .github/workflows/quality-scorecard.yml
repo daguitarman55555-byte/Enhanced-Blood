@@ -89,6 +89,8 @@ jobs:
         run: |
           set -euo pipefail
           (cd upstream; blood test pkg/blas/row_sums_u32_tests.blood pkg/blas/row_sums_width4_tests.blood pkg/blas/row_sums_width8_tests.blood pkg/blas/quantized_gemm_tests.blood std/sort_ordered_regression_tests.blood std/sort_tests.blood --engine native)
+          bash scripts/build-probe.sh upstream benchmarks/gpu_gemm_probe.blood gpugemmproof "$RUNNER_TEMP/gpu-gemm-release" blas
+          python3 tests/gpu_gemm_exact.py --model-only --blood "$RUNNER_TEMP/gpu-gemm-release"
           python3 benchmarks/quality/build_native.py --label released --out build/quality/released
           python3 benchmarks/quality/native_scorecard.py --exe "blood-before=$PWD/build/quality/before/blood-before" --exe "blood-released=$PWD/build/quality/released/blood-released" --exe "blood-specialized-released=$PWD/build/quality/released/blood-specialized-released" --exe "blood-host-released=$PWD/build/quality/released/blood-host-released" --exe "c-gcc=$PWD/build/quality/released/c-gcc" --exe "c-clang=$PWD/build/quality/released/c-clang" --exe "c-gcc-adaptive=$PWD/build/quality/released/c-gcc-adaptive" --exe "c-clang-adaptive=$PWD/build/quality/released/c-clang-adaptive" --report build/quality/paired.json
       - name: Screen generic production API for material regressions
@@ -115,6 +117,8 @@ jobs:
         run: |
           set -euo pipefail
           export PATH="$RUNNER_TEMP/enhanced-bin:$PATH"
+          bash scripts/build-probe.sh upstream benchmarks/gpu_gemm_probe.blood gpugemmproof "$RUNNER_TEMP/gpu-gemm-enhanced" blas
+          python3 tests/gpu_gemm_exact.py --model-only --blood "$RUNNER_TEMP/gpu-gemm-enhanced"
           python3 benchmarks/quality/build_native.py --label enhanced --out build/quality/enhanced
           (cd upstream; blood test pkg/blas/quantized_gemm_tests.blood --engine native)
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02

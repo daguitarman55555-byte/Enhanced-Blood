@@ -43,7 +43,7 @@ validated on Linux x86-64/ARM64, Windows x86-64 and macOS ARM64.
   lanes and safely handles nonmultiples of 8 and the zero-contraction case.
   CPU tiled model checks 42 shapes against Python integers (including >i32
   accumulation and output sentinel padding). A physical OpenCL GPU is a separate
-  required test; no CPU fallback counts.
+  required test; no CPU fallback counts. A deterministic native Blood probe compares ten fixed shapes, including padding, to exactly the same Python oracle. The manual isolated GPU workflow uses this reference and performs all 42 physical-device checks.
 - Incremental benchmark compiles 16 source helpers with isolated DB and cache
   roots, with the native object cache disabled and enabled. It records startup
   median, initial build, two unchanged rebuilds, body edit, signature edit,
@@ -115,7 +115,8 @@ clang -x cl -cl-std=CL1.2 -Wall -Wextra -Werror -fsyntax-only gpu/gemm_exact_bt.
 python3 benchmarks/quality/incremental.py --out build/quality/incremental-local
 python3 benchmarks/quality/build_native.py --label enhanced --out build/quality/local
 # Real GPU only, requires pyopencl + numpy + device ICD:
-python3 tests/gpu_gemm_exact.py
+bash scripts/build-probe.sh upstream benchmarks/gpu_gemm_probe.blood gpugemmproof "$PWD/build/gpu-gemm" blas
+python3 tests/gpu_gemm_exact.py --blood "$PWD/build/gpu-gemm"
 ```
 
 CI: quality-scorecard jobs publish release and enhanced native and incremental

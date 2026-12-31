@@ -4,6 +4,7 @@ import argparse
 import json
 from pathlib import Path
 import random
+import subprocess
 import time
 
 TILE=8
@@ -49,6 +50,9 @@ def fixtures():
         lda,ldb,ldc=k+3,k+5,n+2
         a=[rng.randrange(-128,128) for _ in range(m*lda)]
         b=[rng.randrange(-128,128) for _ in range(n*ldb)]
+        if z<10:
+            a=[(i*19+i//256*37)%256-128 for i in range(m*lda)]
+            b=[(i*71+i//256*23)%256-128 for i in range(n*ldb)]
         if z==9:a=[-128]*len(a);b=[-128]*len(b)
         c=[99]*(m*ldc)
         yield m,n,k,lda,ldb,ldc,a,b,c
@@ -56,6 +60,7 @@ def fixtures():
 def main():
     p=argparse.ArgumentParser()
     p.add_argument("--model-only",action="store_true")
+    p.add_argument("--blood",type=Path,help="native Blood reference executable")
     args=p.parse_args()
     cases=[]
     for case in fixtures():
@@ -63,7 +68,19 @@ def main():
         assert model(*case)==want,case[:6]
         cases.append((case,want))
     print(f"PASS: {len(cases)} CPU tiled model cases; physical GPU not yet validated",flush=True)
+    if args.blood:
+        rows={}
+        raw=subprocess.check_output([str(args.blood.resolve(strict=True))],text=True,timeout=120)
+        for line in raw.splitlines():
+            m,n,k,i,v=map(int,line.split(","))
+            key=(m,n,k,i)
+            if key in rows:raise ValueError("duplicate native output")
+            rows[key]=v
+        expected={(c[0],c[1],c[2],i):v for c,want in cases[:10] for i,v in enumerate(want)}
+        if rows!=expected:raise AssertionError("native Blood GEMM differs from independent reference")
+        print(f"PASS: native Blood exact GEMM, all {len(expected)} output/padding values",flush=True)
     if args.model_only:return
+    if not args.blood:p.error("real GPU validation requires --blood reference executable")
     import numpy as np
     import pyopencl as cl
     devices=[]
