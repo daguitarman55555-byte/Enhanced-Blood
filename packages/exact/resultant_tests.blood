@@ -1,0 +1,28 @@
+namespace exact
+
+priv fn resultant_test_poly(xs: [i64]) -> Vec<rational.Rational> {
+    xs.to_vec().map(|x: i64| -> rational.Rational { rational.Rational.from_i64(x) })
+}
+
+test "resultant: orientation, constants and common factors" {
+    let f = resultant_test_poly([-2i64, 0, 1])
+    let g = resultant_test_poly([-3i64, 1])
+    let r = polynomial_resultant(f.view_of(), g.view_of())?
+    assert r == rational.Rational.from_i64(7)
+    assert verify_polynomial_resultant(f.view_of(), g.view_of(), r)?
+    assert !verify_polynomial_resultant(f.view_of(), g.view_of(), r.neg())?
+    let h = resultant_test_poly([-2i64, 1])
+    assert polynomial_resultant(h.view_of(), g.view_of())? == rational.Rational.from_i64(-1)
+    assert polynomial_resultant(g.view_of(), h.view_of())?.is_one()
+    assert polynomial_resultant(f.view_of(), f.view_of())?.is_zero()
+    let c = resultant_test_poly([2i64])
+    assert polynomial_resultant(c.view_of(), f.view_of())? == rational.Rational.from_i64(4)
+    assert polynomial_resultant(c.view_of(), c.view_of())?.is_one()
+}
+
+test "discriminant: simple, repeated and nonreal roots" {
+    assert polynomial_discriminant(resultant_test_poly([2i64,3,1]).view_of())?.is_one()
+    assert polynomial_discriminant(resultant_test_poly([1i64,2,1]).view_of())?.is_zero()
+    assert polynomial_discriminant(resultant_test_poly([1i64,0,1]).view_of())? == rational.Rational.from_i64(-4)
+    assert polynomial_discriminant(resultant_test_poly([5i64,7]).view_of())?.is_one()
+}

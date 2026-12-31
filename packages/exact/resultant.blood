@@ -1,0 +1,77 @@
+/// Rational polynomial resultants and discriminants. Coefficients are in ascending order.
+namespace exact
+
+/// Bound both computation and the independent dense Sylvester verifier.
+pub const RESULTANT_MAX_DEGREE_SUM: u64 = 32u64
+
+priv fn resultant_input(a: [rational.Rational], b: [rational.Rational]) -> (Vec<rational.Rational>, Vec<rational.Rational>) fails { EvalError } {
+    let f = poly_copy(a, RESULTANT_MAX_DEGREE_SUM + 1u64)?
+    let g = poly_copy(b, RESULTANT_MAX_DEGREE_SUM + 1u64)?
+    // The zero polynomial has no finite degree; do not silently pick a convention.
+    if poly_zero(f.view_of()) || poly_zero(g.view_of()) { fail EvalError.Domain {} }
+    if f.len() + g.len() - 2u64 > RESULTANT_MAX_DEGREE_SUM { fail EvalError.Limit {} }
+    (move f, move g)
+}
+
+priv fn resultant_pow(x: rational.Rational, n: u64) -> rational.Rational fails { EvalError } {
+    let out = rational.Rational.one()
+    let base = x.clone()
+    let k = n
+    while k > 0u64 {
+        if k % 2u64 == 1u64 { out = bounded(move out.mul(base))? }
+        k /= 2u64
+        if k > 0u64 { base = bounded(move base.mul(base))? }
+    }
+    out
+}
+
+/// Euclidean recurrence: Res(f,g) = (-1)^(mn) lc(g)^(m-deg(r)) Res(g,r),
+/// where r = f mod g and m,n are degrees. A nonzero constant g gives g^m.
+/// A zero remainder with nonconstant g certifies a common complex root.
+pub fn polynomial_resultant(a: [rational.Rational], b: [rational.Rational]) -> rational.Rational fails { EvalError, std.DivByZero } {
+    let (f, g) = resultant_input(a, b)?
+    let res = rational.Rational.one()
+    while g.len() > 1u64 {
+        let m = f.len() - 1u64
+        let n = g.len() - 1u64
+        let part = polynomial_divide(f.view_of(), g.view_of())?
+        if poly_zero(part.remainder.view_of()) { return rational.Rational.zero() }
+        let k = part.remainder.len() - 1u64
+        if (m * n) % 2u64 == 1u64 { res = res.neg() }
+        res = bounded(move res.mul(resultant_pow(g[n], m - k)?))?
+        f = move g
+        g = move part.remainder
+    }
+    bounded(move res.mul(resultant_pow(g[0], f.len() - 1u64)?))?
+}
+
+/// Independent verification: form the Sylvester matrix and eliminate it over Q.
+/// Constant/constant has a 0-by-0 Sylvester determinant, conventionally 1.
+pub fn verify_polynomial_resultant(a: [rational.Rational], b: [rational.Rational], value: rational.Rational) -> bool fails { EvalError, std.DivByZero } {
+    let (f, g) = resultant_input(a, b)?
+    let m = f.len() - 1u64
+    let n = g.len() - 1u64
+    let size = m + n
+    if size == 0u64 { return value.is_one() }
+    let matrix = Vec.filled<rational.Rational>(size * size, rational.Rational.zero())
+    for row in 0u64..n {
+        for j in 0u64..f.len() { matrix[row * size + row + j] = f[m - j].clone() }
+    }
+    for row in 0u64..m {
+        for j in 0u64..g.len() { matrix[(n + row) * size + row + j] = g[n - j].clone() }
+    }
+    determinant(matrix.view_of(), size)? == value
+}
+
+/// Disc(f) = (-1)^(n(n-1)/2) Res(f,f')/lc(f); degree must be positive.
+pub fn polynomial_discriminant(a: [rational.Rational]) -> rational.Rational fails { EvalError, std.DivByZero } {
+    let f = poly_copy(a, RESULTANT_MAX_DEGREE_SUM + 1u64)?
+    if f.len() < 2u64 { fail EvalError.Domain {} }
+    let n = f.len() - 1u64
+    if 2u64 * n - 1u64 > RESULTANT_MAX_DEGREE_SUM { fail EvalError.Limit {} }
+    let d = differentiate(f.view_of(), 1u64)?
+    let r = polynomial_resultant(f.view_of(), d.view_of())?
+    if !verify_polynomial_resultant(f.view_of(), d.view_of(), r)? { fail EvalError.Certificate {} }
+    let value = bounded(move r.div(f[n])?)?
+    if (n * (n - 1u64) / 2u64) % 2u64 == 1u64 { value.neg() } else { value }
+}
