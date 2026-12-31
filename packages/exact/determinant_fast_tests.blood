@@ -48,3 +48,27 @@ test "integer characteristic polynomial and inverse agree with rational referenc
         }
     }
 }
+
+test "final trace-only characteristic polynomial at the 16-by-16 solver limit" {
+    let n=16u64
+    let value=rational.Rational.from_i64(2).div_i64(3)?
+    let a=Vec.filled<rational.Rational>(n*n,rational.Rational.zero())
+    for i in 0u64..n { a[i*n+i]=value.clone() }
+    let w=matrix_facts(a.view_of(),n)?
+    let expected_det=rational.Rational.one()
+    for _i in 0u64..n { expected_det=expected_det.mul(value) }
+    assert w.determinant==expected_det
+    assert w.trace==rational.Rational.from_i64(32).div_i64(3)?
+    let coef=rational.Rational.one()
+    assert w.charpoly[n]==coef
+    for k in 1u64..(n+1u64) {
+        coef=coef.mul(value.neg()).mul(rational.Rational.from_i64((n-k+1u64).to_i64())).div_i64(k.to_i64())?
+        assert w.charpoly[n-k]==coef
+    }
+    for i in 0u64..n {
+        for j in 0u64..n {
+            assert w.inverse[i*n+j]==(if i==j { rational.Rational.from_i64(3).div_i64(2)? } else { rational.Rational.zero() })
+        }
+    }
+    assert verify_matrix_facts(a.view_of(),n,w)?
+}

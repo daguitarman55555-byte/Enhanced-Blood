@@ -168,8 +168,8 @@ pub fn matrix_facts(a: [rational.Rational], n: u64) -> MatrixFacts fails { EvalE
     let m=Vec.filled<std.bigint.BigInt>(n*n,std.bigint.BigInt.zero())
     for i in 0u64..n { m[i*n+i]=one.clone() }
     let d_power=one.clone()
-    let constant=std.bigint.BigInt.zero()
-    for k in 1u64..(n+1u64) {
+    // The final Faddeev-LeVerrier step only needs tr(B*M), not B*M.
+    for k in 1u64..n {
         let am=Vec.filled<std.bigint.BigInt>(n*n,std.bigint.BigInt.zero())
         for i in 0u64..n {
             for r in 0u64..n {
@@ -186,10 +186,26 @@ pub fn matrix_facts(a: [rational.Rational], n: u64) -> MatrixFacts fails { EvalE
         if !rem.is_zero() { fail EvalError.Certificate {} }
         if d!=one { d_power=d_power.mul(d) }
         p[n-k]=bounded(move rational.Rational.from_bigint_ratio(c,d_power)?)?
-        if k==n { constant=move c; break }
         m=move am
         for i in 0u64..n { m[i*n+i]=m[i*n+i].add(c) }
     }
+    // tr(B*M) = sum_{i,r} B[i,r]*M[r,i]. Retain M for the adjugate.
+    // This avoids allocating the last n*n intermediate BigInts and computing
+    // off-diagonal entries which are never read. The integer path has no
+    // per-intermediate rational bound; the original rational fallback is intact.
+    let final_trace=std.bigint.BigInt.zero()
+    for i in 0u64..n {
+        let diagonal=std.bigint.BigInt.zero()
+        for r in 0u64..n {
+            if b[i*n+r].is_zero() || m[r*n+i].is_zero() { continue }
+            diagonal=diagonal.add(b[i*n+r].mul(m[r*n+i]))
+        }
+        final_trace=final_trace.add(diagonal)
+    }
+    let (constant,rem)=final_trace.neg().div_rem(std.bigint.BigInt.from_i64(n.to_i64()))?
+    if !rem.is_zero() { fail EvalError.Certificate {} }
+    if d!=one { d_power=d_power.mul(d) }
+    p[0]=bounded(move rational.Rational.from_bigint_ratio(constant,d_power)?)?
     let trace=p[n-1u64].neg()
     let det=if n%2u64==0u64 { p[0].clone() } else { p[0].neg() }
     let inverse=Vec.new<rational.Rational>()

@@ -25,5 +25,9 @@ jobs:
           python3 -c 'import pyopencl, numpy'
           bash scripts/apply-patches.sh
           bash scripts/build-probe.sh upstream benchmarks/gpu_exact_probe.blood gpuintproof "$RUNNER_TEMP/gpu-blood" blas
+          bash scripts/build-probe.sh upstream benchmarks/gpu_gemm_probe.blood gpugemmproof "$RUNNER_TEMP/gpu-gemm" blas
       - name: GPU vs Blood vs independent integer oracle
-        run: python3 tests/gpu_exact_opencl.py --blood "$RUNNER_TEMP/gpu-blood"
+        run: |
+          set -euo pipefail
+          python3 tests/gpu_exact_opencl.py --blood "$RUNNER_TEMP/gpu-blood"
+          python3 tests/gpu_gemm_exact.py --blood "$RUNNER_TEMP/gpu-gemm"

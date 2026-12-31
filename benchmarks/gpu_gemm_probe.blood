@@ -1,0 +1,17 @@
+namespace gpugemmproof
+pub fn main() needs { std.sys.Stdio } fails { std.sys.IoError, blas.Error } {
+    for (m,n,k) in [(0u64,0u64,0u64),(0,5,7),(3,0,8),(1,1,0),(1,1,1),(7,8,9),(8,9,7),(9,7,8),(17,19,33),(3,2,65537)] {
+        let lda=k+3u64
+        let ldb=k+5u64
+        let ldc=n+2u64
+        let a:Vec<i8> = Vec.from_fn(m*lda,|i| -> i8 {
+            if k==65537u64 { -128i8 } else { (((i*19u64+i/256u64*37u64)%256u64).to_i64()-128i64).to_i8() }
+        })
+        let b:Vec<i8> = Vec.from_fn(n*ldb,|i| -> i8 {
+            if k==65537u64 { -128i8 } else { (((i*71u64+i/256u64*23u64)%256u64).to_i64()-128i64).to_i8() }
+        })
+        let c=Vec.filled<i64>(m*ldc,99)
+        blas.gemm_i8_exact_bt(m,n,k,a,lda,b,ldb,mut c,ldc)?
+        for i in 0u64..c.len() { std.sys.Stdio.write_out("$m,$n,$k,$i,${c[i]}\n")? }
+    }
+}
