@@ -75,24 +75,23 @@ priv fn poly_combine(a: [rational.Rational], b: [rational.Rational], subtract: b
     out
 }
 
-/// `gcd(|a|, |b|)` through the rational package's fraction reduction.
-priv fn integer_gcd(a: std.bigint.BigInt, b: std.bigint.BigInt) -> std.bigint.BigInt fails { std.DivByZero } {
-    if a.is_zero() { return b.abs() }
-    if b.is_zero() { return a.abs() }
-    a.div(rational.Rational.from_bigint_ratio(a, b)?.num())?.abs()
+/// Direct nonnegative BigInt gcd; no temporary reduced fraction or extra division.
+priv fn integer_gcd(a: std.bigint.BigInt, b: std.bigint.BigInt) -> std.bigint.BigInt {
+    a.gcd(b)
 }
 
 /// The positive rational that scales nonzero `p` to a primitive integer polynomial.
 priv fn primitive_scale(p: [rational.Rational]) -> rational.Rational fails { EvalError, std.DivByZero } {
-    let den = std.bigint.BigInt.one()
+    let one=std.bigint.BigInt.one()
+    let den = one.clone()
     let content = std.bigint.BigInt.zero()
     for c in p {
         if c.is_zero() { continue }
         let d = c.den()
-        den = den.mul(d.div(integer_gcd(den, d)?)?)
+        if d!=one { den = den.mul(d.div(integer_gcd(den, d))?) }
         if den.bit_len() > 65_536u64 { fail EvalError.Limit {} }
         // Reduced fractions: the gcd of the values is gcd(numerators) / lcm(denominators).
-        content = integer_gcd(content, c.num())?
+        if content!=one { content = integer_gcd(content, c.num()) }
     }
     rational.Rational.from_bigint_ratio(den, content)?
 }

@@ -1,0 +1,99 @@
+name: Final matrix and kernel experiment gates
+on:
+  push:
+    branches: [draft/final-10-matrix-kernels]
+  workflow_dispatch:
+permissions:
+  contents: read
+concurrency:
+  group: final-10-matrix-kernels
+  cancel-in-progress: true
+jobs:
+  release-gate:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    env:
+      BLOOD_JOBS: '2'
+      BLOOD_OBJ_CACHE: '0'
+    steps:
+      - name: Check out exact candidate and pinned upstream
+        shell: bash
+        run: |
+          set -euo pipefail
+          git init .
+          git remote add origin https://github.com/daguitarman55555-byte/Enhanced-Blood.git
+          git fetch --depth=1 origin "$GITHUB_SHA"
+          git checkout --detach FETCH_HEAD
+          git submodule update --init --depth=1 upstream
+          test "$(git -C upstream rev-parse HEAD)" = 5e39bf1df33b6f948a10ad29dc8060682bf0233d
+      - name: Install LLVM 19 and verify pinned bootstrap
+        shell: bash
+        run: |
+          set -euo pipefail
+          sudo apt-get update -q
+          sudo apt-get install -y --no-install-recommends clang-19 llvm-19 lld-19 libclang-cpp19
+          archive="$RUNNER_TEMP/blood-bootstrap.tar.gz"
+          curl --fail --location --retry 3 --max-time 180 https://github.com/anomalyco/blood/releases/download/v0.0.26/blood-0.0.26-linux-x86_64.tar.gz -o "$archive"
+          printf '%s  %s\n' '48d8559540831112ae35d5699db990eec5176566eee8e3ac29505fd34e62c1e6' "$archive" | sha256sum -c -
+          mkdir -p "$RUNNER_TEMP/bootstrap"
+          tar -xzf "$archive" -C "$RUNNER_TEMP/bootstrap"
+          bin="$(find "$RUNNER_TEMP/bootstrap" -type f -name blood -perm -u=x -print -quit)"
+          test -n "$bin"
+          printf '%s\n' "$(dirname "$bin")" /usr/lib/llvm-19/bin >> "$GITHUB_PATH"
+      - name: Validate patch application twice and report host
+        shell: bash
+        run: |
+          set -euo pipefail
+          blood --version
+          clang --version
+          free -h
+          nproc
+          lscpu
+          sha256sum patches/*.patch
+          bash scripts/apply-patches.sh
+          bash scripts/apply-patches.sh
+          git -C upstream diff --check
+          mkdir -p "$RUNNER_TEMP/s1" "$RUNNER_TEMP/s2" "$RUNNER_TEMP/s3"
+      - name: Exact quantized and code-index regression tests
+        shell: bash
+        run: |
+          set -euo pipefail
+          python3 tests/code_index_cache_model.py
+          python3 tests/matrix_fraction_free_model.py
+          oracle=upstream/pkg/blas/quantized_oracle_tests.blood
+          test ! -e "$oracle"
+          trap 'rm -f "$oracle"' EXIT
+          python3 tests/quantized_oracle.py "$oracle"
+          (cd upstream; blood test pkg/blas/quantized_tests.blood pkg/blas/quantized_rows4_tests.blood pkg/blas/quantized_oracle_tests.blood)
+      - name: Same-host C and Blood exact integer benchmark
+        shell: bash
+        run: |
+          set -euo pipefail
+          bash scripts/build-probe.sh upstream benchmarks/quantized.blood quantbench "$RUNNER_TEMP/quantbench" blas
+          clang -O3 -march=native benchmarks/quantized_c.c -o "$RUNNER_TEMP/quantbench-c"
+          python3 benchmarks/compare_quantized.py "$RUNNER_TEMP/quantbench" "$RUNNER_TEMP/quantbench-c"
+          bash scripts/build-probe.sh upstream benchmarks/quantized_fair.blood quantfair "$RUNNER_TEMP/quantfair" blas
+          gcc -O3 -march=native -fopenmp benchmarks/quantized_fair_c.c -o "$RUNNER_TEMP/quantfair-c"
+          python3 benchmarks/compare_quantized_fair.py "$RUNNER_TEMP/quantfair" "$RUNNER_TEMP/quantfair-c"
+      - name: Full integrated released-compiler sysroot test
+        shell: bash
+        run: |
+          set -euo pipefail
+          timeout 1800 bash scripts/test-enhanced-toolchain.sh
+      - name: Paired exact solver benchmark with previous version
+        shell: bash
+        run: |
+          set -euo pipefail
+          store="$(find "$PWD/build" -maxdepth 1 -type d -name 'enhanced-std.*' -print -quit)"
+          test -n "$store"
+          export BLOOD_STD_STORE="$store"
+          cp build/exact "$RUNNER_TEMP/exact-candidate"
+          git fetch --depth=1 origin 47f29e72e8baf620bb78b28eb5cf7a57bffb44a1
+          paths=(packages/exact/matrix.blood packages/exact/poly_algebra.blood packages/exact/factor.blood)
+          trap 'git restore --source=HEAD -- "${paths[@]}";' EXIT
+          for p in "${paths[@]}"; do git show 47f29e72e8baf620bb78b28eb5cf7a57bffb44a1:"$p" > "$p"; done
+          # Do not include tests referencing the new private helper in the old build.
+          mv packages/exact/determinant_fast_tests.blood "$RUNNER_TEMP/determinant_fast_tests.blood"
+          trap 'git restore --source=HEAD -- "${paths[@]}"; mv "$RUNNER_TEMP/determinant_fast_tests.blood" packages/exact/' EXIT
+          blood build exact.main -o "$RUNNER_TEMP/exact-before"
+          python3 benchmarks/compare_exact.py "$RUNNER_TEMP/exact-before" "$RUNNER_TEMP/exact-candidate"
