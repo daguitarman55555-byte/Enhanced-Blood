@@ -1,0 +1,175 @@
+diff --git a/compiler/llvm/body/range_guard.blood b/compiler/llvm/body/range_guard.blood
+index b451852..b081c96 100644
+--- a/compiler/llvm/body/range_guard.blood
++++ b/compiler/llvm/body/range_guard.blood
+@@ -398,6 +398,12 @@ priv fn range_find_counter(x: RangeFn, abi: AbiMemo, mut s: RangeScan, cond: u32
+     s.by_reg.clear()
+ }
+ 
++/// A statically tiny or empty range cannot amortize a versioned loop.
++/// This is only a profitability decision: declining optimization preserves every original check.
++priv fn range_span_is_tiny(start: u64, end: u64) -> bool {
++    end <= start || end - start < RANGE_MIN_SPAN
++}
++
+ /// Finds every innermost loop with checks one flag can cover.
+ priv fn plan_range_guards(
+     c: FnCtx, m: BirModule, abi: AbiMemo, ops: Vec<BirOp>, blocks: Vec<DebugBlock>, frame: ValueFrame,
+@@ -455,7 +461,14 @@ priv fn plan_range_guards(
+         }
+         s.dom = range_dominators(s, pred_off, pred_from, nb)
+         range_find_counter(x, abi, mut s, lp.cond, lp.then_bb)
+-        if s.counter != RANGE_NONE { range_collect(x, abi, move s, nowrap_adds, mut plan) }
++        if s.counter != RANGE_NONE {
++            // Known constant endpoints need no runtime versioning decision. Do not emit
++            // the guard, its inline assembly or any additional branches for short loops.
++            if s.nodes[s.bound.to_u64()].kind is .Const { bits }
++                && range_entry_const(x, s, s.counter, 0) is .Some(first)
++                && range_span_is_tiny(first, bits) { continue }
++            range_collect(x, abi, move s, nowrap_adds, mut plan)
++        }
+     }
+     plan.checks.sort_by({ a, b => a.inst.cmp(b.inst) })
+     plan
+diff --git a/compiler/llvm/range_guard_tests.blood b/compiler/llvm/range_guard_tests.blood
+index 6a1bd23..261efd5 100644
+--- a/compiler/llvm/range_guard_tests.blood
++++ b/compiler/llvm/range_guard_tests.blood
+@@ -83,3 +83,15 @@ test "range guard: a loop may move a unit out of a slot, as an `if` does, but no
+     assert !range_op_ok(f, wm, .TakeSlot { dst: 0, slot: 2 })
+     assert !range_op_ok(f, wm, .DropSlot { slot: 1 })
+ }
++
++
++test "range guard: static profitability has safe boundary arithmetic" {
++    assert range_span_is_tiny(0, 0)
++    assert range_span_is_tiny(9, 1)
++    assert range_span_is_tiny(0, 4)
++    assert range_span_is_tiny(3, 10)
++    assert !range_span_is_tiny(3, 11)
++    assert !range_span_is_tiny(0, std.u64.MAX)
++    assert range_span_is_tiny(std.u64.MAX - 7, std.u64.MAX)
++    assert !range_span_is_tiny(std.u64.MAX - 8, std.u64.MAX)
++}
+diff --git a/pkg/blas/fast.blood b/pkg/blas/fast.blood
+index 92b2842..0c8f6be 100644
+--- a/pkg/blas/fast.blood
++++ b/pkg/blas/fast.blood
+@@ -181,6 +181,27 @@ priv fn panels_f32(b: [f32], at: u64, bs_p: u64, bs_j: u64, kc: u64, nc: u64, nr
+     out
+ }
+ 
++/// Pack disjoint, whole B panels concurrently. Each worker uses the original packer,
++/// including its zero padding and transpose handling; no floating-point order changes.
++priv fn panels_parallel_f32(b: [f32], at: u64, bs_p: u64, bs_j: u64, kc: u64, nc: u64, nr: u64) -> Vec<f32> needs { std.tasks.Tasks } {
++    let workers = std.tasks.Tasks.width()
++    let count = (nc + nr - 1) / nr
++    // Avoid scheduling the extra phase for small panels or single-worker providers.
++    if workers <= 1 || count < 4 || kc * nc < 262144u64 {
++        return panels_f32(b, at, bs_p, bs_j, kc, nc, nr)
++    }
++    let stride = nr * kc
++    let group = std.num.max(1u64, count / workers / 2u64)
++    let out: Vec<f32> = Vec.filled(count * stride, 0.0)
++    std.tasks.par_for_chunks_mut<f32>(mut out[..], group * stride, { g: u64, mut part: [f32] => {
++        for q in 0..part.len() / stride {
++            let j = (g * group + q) * nr
++            pack_f32(b, at + j * bs_j, bs_p, bs_j, kc, std.num.min(nr, nc - j), nr, mut part[q * stride..(q + 1) * stride])
++        }
++    } })
++    out
++}
++
+ /// `C += alpha * op(A) * op(B)` on one thread in tiles of `t`; the strides are `(row, column)`
+ /// steps of `op(A)` and `op(B)`.
+ priv fn product_f32(t: Tile, sa: (u64, u64), sb: (u64, u64), m: u64, n: u64, k: u64, alpha: f32, a: [f32], b: [f32], mut c: [f32], ldc: u64) {
+@@ -360,6 +381,27 @@ priv fn panels_f64(b: [f64], at: u64, bs_p: u64, bs_j: u64, kc: u64, nc: u64, nr
+     out
+ }
+ 
++/// Pack disjoint, whole B panels concurrently. Each worker uses the original packer,
++/// including its zero padding and transpose handling; no floating-point order changes.
++priv fn panels_parallel_f64(b: [f64], at: u64, bs_p: u64, bs_j: u64, kc: u64, nc: u64, nr: u64) -> Vec<f64> needs { std.tasks.Tasks } {
++    let workers = std.tasks.Tasks.width()
++    let count = (nc + nr - 1) / nr
++    // Avoid scheduling the extra phase for small panels or single-worker providers.
++    if workers <= 1 || count < 4 || kc * nc < 262144u64 {
++        return panels_f64(b, at, bs_p, bs_j, kc, nc, nr)
++    }
++    let stride = nr * kc
++    let group = std.num.max(1u64, count / workers / 2u64)
++    let out: Vec<f64> = Vec.filled(count * stride, 0.0)
++    std.tasks.par_for_chunks_mut<f64>(mut out[..], group * stride, { g: u64, mut part: [f64] => {
++        for q in 0..part.len() / stride {
++            let j = (g * group + q) * nr
++            pack_f64(b, at + j * bs_j, bs_p, bs_j, kc, std.num.min(nr, nc - j), nr, mut part[q * stride..(q + 1) * stride])
++        }
++    } })
++    out
++}
++
+ /// `C += alpha * op(A) * op(B)` on one thread in tiles of `t`; the strides are `(row, column)`
+ /// steps of `op(A)` and `op(B)`.
+ priv fn product_f64(t: Tile, sa: (u64, u64), sb: (u64, u64), m: u64, n: u64, k: u64, alpha: f64, a: [f64], b: [f64], mut c: [f64], ldc: u64) {
+@@ -616,7 +658,7 @@ pub layer FastPar: Blas needs { std.tasks.Tasks } {
+         let used = (m - 1) * ldc + n
+         for (jc, nc) in spans(n, NC) {
+             for (pc, kc) in spans(k, KC) {
+-                let panels = panels_f32(b, pc * bs_p + jc * bs_j, bs_p, bs_j, kc, nc, t.nr_f32)
++                let panels = panels_parallel_f32(b, pc * bs_p + jc * bs_j, bs_p, bs_j, kc, nc, t.nr_f32)
+                 std.tasks.par_for_chunks_mut<f32>(mut c[..used], block * ldc, { g: u64, mut part: [f32] => {
+                     let ic = g * block
+                     rows_f32(t, alpha, a, ic * as_i + pc * as_p, as_i, as_p, kc, panels, jc, nc, std.num.min(block, m - ic), mut part, ldc)
+@@ -655,7 +697,7 @@ pub layer FastPar: Blas needs { std.tasks.Tasks } {
+         let used = (m - 1) * ldc + n
+         for (jc, nc) in spans(n, NC) {
+             for (pc, kc) in spans(k, KC) {
+-                let panels = panels_f64(b, pc * bs_p + jc * bs_j, bs_p, bs_j, kc, nc, t.nr_f64)
++                let panels = panels_parallel_f64(b, pc * bs_p + jc * bs_j, bs_p, bs_j, kc, nc, t.nr_f64)
+                 std.tasks.par_for_chunks_mut<f64>(mut c[..used], block * ldc, { g: u64, mut part: [f64] => {
+                     let ic = g * block
+                     rows_f64(t, alpha, a, ic * as_i + pc * as_p, as_i, as_p, kc, panels, jc, nc, std.num.min(block, m - ic), mut part, ldc)
+diff --git a/pkg/blas/fast_tests.blood b/pkg/blas/fast_tests.blood
+index dee5e32..0257ded 100644
+--- a/pkg/blas/fast_tests.blood
++++ b/pkg/blas/fast_tests.blood
+@@ -226,3 +226,39 @@ test "dgemm: both register tiles return the same bits for fractional entries" {
+         assert small == large
+     }
+ }
++
++
++test "f32 B panel parallel packing equals serial with transpose, padding and tail" {
++    let seed: u64 = 71
++    let nc = 1025u64
++    let kc = 256u64
++    // Nonzero start plus extra unused elements in each row.
++    for (bs_p, bs_j, n) in [(nc + 3, 1u64, (nc + 3) * kc), (1u64, kc + 3, (kc + 3) * nc)] {
++        let b = draw_f32(n + 5, mut seed, false)
++        for nr in [8u64, 16u64, 32u64] {
++            let serial = panels_f32(b, 5, bs_p, bs_j, kc, nc, nr)
++            let parallel = provide { std.tasks.Tasks = std.tasks.PoolTasks } {
++                panels_parallel_f32(b, 5, bs_p, bs_j, kc, nc, nr)
++            }
++            assert serial == parallel
++        }
++    }
++}
++
++
++test "f64 B panel parallel packing equals serial with transpose, padding and tail" {
++    let seed: u64 = 71
++    let nc = 1025u64
++    let kc = 256u64
++    // Nonzero start plus extra unused elements in each row.
++    for (bs_p, bs_j, n) in [(nc + 3, 1u64, (nc + 3) * kc), (1u64, kc + 3, (kc + 3) * nc)] {
++        let b = draw_f64(n + 5, mut seed, false)
++        for nr in [8u64, 16u64, 32u64] {
++            let serial = panels_f64(b, 5, bs_p, bs_j, kc, nc, nr)
++            let parallel = provide { std.tasks.Tasks = std.tasks.PoolTasks } {
++                panels_parallel_f64(b, 5, bs_p, bs_j, kc, nc, nr)
++            }
++            assert serial == parallel
++        }
++    }
++}
