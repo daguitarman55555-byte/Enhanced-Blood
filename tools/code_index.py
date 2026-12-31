@@ -222,19 +222,22 @@ class View:
             for a,k in row: self.out[a].append([b,k])
         self.lookup = None
         if indexed:
-            self.lookup = collections.defaultdict(list)
+            self.lookup = {}
             self.files = collections.defaultdict(list)
             self.lower_names = []
             for i, n in enumerate(self.names):
                 f = index["files"][index["symbols"][i][1]]
-                self.lookup[n].append(i)
-                qualified = f+"::"+n
-                if qualified != n: self.lookup[qualified].append(i)
+                old = self.lookup.get(n)
+                if old is None: self.lookup[n] = i
+                elif isinstance(old, int): self.lookup[n] = [old,i]
+                else: old.append(i)
                 self.files[f].append(i)
-                self.lower_names.append(n.lower())
+                lower = n.lower()
+                self.lower_names.append(n if lower == n else lower)
     def find(self, name):
-        if self.lookup is not None:
-            hit = self.lookup.get(name, [])
+        if self.lookup is not None and "::" not in name:
+            found = self.lookup.get(name)
+            hit = [found] if isinstance(found,int) else (found or [])
         else:
             hit = [i for i,n in enumerate(self.names) if n==name or self.x["files"][self.x["symbols"][i][1]]+"::"+n==name]
         if not hit: hit = [i for i,n in enumerate(self.names) if n.endswith("."+name)]

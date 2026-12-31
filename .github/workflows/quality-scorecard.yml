@@ -6,8 +6,8 @@ on:
 permissions:
   contents: read
 concurrency:
-  group: quality-scorecard-${{ github.ref }}
-  cancel-in-progress: true
+  group: quality-scorecard-v2-${{ github.ref }}
+  cancel-in-progress: false
 jobs:
   index-quality:
     runs-on: ubuntu-24.04
@@ -20,6 +20,7 @@ jobs:
         run: |
           set -euo pipefail
           python3 tests/code_index_batch_contract.py
+          python3 tests/ordered_radix_model.py
           mkdir -p build/quality
           python3 benchmarks/quality/index_batch.py | tee build/quality/index.json
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
@@ -48,7 +49,7 @@ jobs:
         run: |
           set -euo pipefail
           sudo apt-get update -q
-          sudo apt-get install -y --no-install-recommends clang-19 llvm-19 lld-19 libclang-cpp19 libomp-19-dev
+          sudo apt-get install -y --no-install-recommends clang-19 llvm-19 lld-19 libclang-cpp19 libomp-19-dev time
           archive="$RUNNER_TEMP/blood-bootstrap.tar.gz"
           curl --fail --location --retry 3 --max-time 180 https://github.com/anomalyco/blood/releases/download/v0.0.26/blood-0.0.26-linux-x86_64.tar.gz -o "$archive"
           printf '%s  %s\n' '48d8559540831112ae35d5699db990eec5176566eee8e3ac29505fd34e62c1e6' "$archive" | sha256sum -c -
@@ -71,11 +72,19 @@ jobs:
           bash scripts/apply-patches.sh
           git -C upstream diff --check
           mkdir -p "$RUNNER_TEMP/s1" "$RUNNER_TEMP/s2" "$RUNNER_TEMP/s3"
-      - name: Native row reduction correctness and release-compiler screening
+      - name: Same-host baseline before direction scan and width-four experiments
         run: |
           set -euo pipefail
-          (cd upstream; blood test pkg/blas/row_sums_u32_tests.blood)
+          git -C upstream apply -R "$PWD/patches/0019-ordered-scan-and-four-row-candidate.patch"
+          python3 benchmarks/quality/build_native.py --label before --out build/quality/before
+          git -C upstream apply "$PWD/patches/0019-ordered-scan-and-four-row-candidate.patch"
+          git -C upstream diff --check
+      - name: Native correctness and same-host release-compiler screening
+        run: |
+          set -euo pipefail
+          (cd upstream; blood test pkg/blas/row_sums_u32_tests.blood pkg/blas/row_sums_width4_tests.blood std/sort_ordered_regression_tests.blood std/sort_tests.blood --engine native)
           python3 benchmarks/quality/build_native.py --label released --out build/quality/released
+          python3 benchmarks/quality/native_scorecard.py --exe "blood-before=$PWD/build/quality/before/blood-before" --exe "blood-released=$PWD/build/quality/released/blood-released" --exe "c-gcc=$PWD/build/quality/released/c-gcc" --exe "c-clang=$PWD/build/quality/released/c-clang" --report build/quality/paired.json
       - name: Publish release-compiler screening immediately
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
         with:
@@ -83,6 +92,9 @@ jobs:
           path: |
             build/quality/released/build.json
             build/quality/released/runtime.json
+            build/quality/before/build.json
+            build/quality/before/runtime.json
+            build/quality/paired.json
       - name: Build enhanced compiler
         run: |
           set -euo pipefail

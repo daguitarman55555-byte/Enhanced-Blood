@@ -9,7 +9,7 @@ hardware and concurrency. Report every workload, including losses.
 | --- | --- | --- |
 | Exact arithmetic | independent Python integer/rational oracles, certified solver output | zero mismatches; explicit unsupported answers |
 | Native throughput | per-shape median versus faster of GCC and Clang | aim >=1.0x; report every miss |
-| Peak memory | per-process RSS measured by wait4 | reduce; no claim about aggregate worker memory |
+| Peak memory | per-process RSS measured by a fresh GNU time launcher | reduce; no claim about aggregate worker memory |
 | Build latency | elapsed build with fresh Blood DB, observed OS cache | lower, measure repeat builds separately later |
 | Binary size | executable bytes | reduce without stripping necessary capabilities |
 | API code size | source bytes and lines | descriptive; not a proxy for correctness |
@@ -34,7 +34,7 @@ this benchmark. No claim that source lengths are semantically equivalent or that
 The Python harness checks all 96,528 output integers per execution against an independent oracle.
 Each executable runs seven interleaved processes, each reporting nine calls per workload. It records
 sample timings, per-case medians, per-case ratio to the faster C compiler, process wall time (includes
-serialization), peak RSS (maximum individual process), binary bytes, compile command/version and
+serialization), peak RSS (maximum individual process via a fresh GNU time launcher; null if unavailable), binary bytes, compile command/version and
 observed build time. Compile-time samples are descriptive single builds with a fresh Blood database,
 not cold-machine reproducibility claims. The runtime scorecard can require per-case C parity using `--require-parity` (it writes the report before failing); the exploratory CI records misses without treating them as correctness failures. The runtime scorecard does not certify exact floating point,
 concurrency or arbitrary math. C reference and Python verifier passed locally; Blood validation runs
@@ -62,3 +62,21 @@ Synthetic query workload: 180 mixed queries, five interleaved paired samples eac
 Graph construction memory is measured separately with Python allocation tracing, excluded from timings. All outputs equal to the prior single-query algorithm, and 272 valid contract requests passed.
 These are local timing observations on synthetic graph snapshots, not a measured full compiler index,
 model intelligence score or comparison against another language's tooling.
+
+## Additional experimental optimizations
+
+Patch 0019 specializes the monotonic radix scan after the first strict comparison and removes
+per-row slice creation for contiguous four-wide u32 reductions. The previous implementation remains
+available in PR #4. These are **candidates** until the same-host paired benchmark and native tests
+succeed. The monotonic scan is independently modeled across exhaustive small alphabets and random
+word sequences; the width-four branch follows the existing validated matrix-span and overflow proof.
+
+The initial release-screen report used direct wait4 for RSS, which inherited the larger Python
+launcher's RSS floor for small binaries. Its RSS results are not valid for ranking. The revised
+measurement uses a fresh GNU time launcher and records an unavailable RSS as null instead of
+inventing a number. The first release-screen throughput measurements remain informative; the revised
+scorecard reruns all cases with the same input oracle. Compact batch lookup stores only one name
+entry per symbol and uses qualified-name fallback; this reduces graph-construction allocation
+by approximately 54–57% versus the first batch implementation in local paired measurements.
+
+Independent monotonic-scan model completed 379,504 classifications and reversals with zero discrepancies. Native execution and paired performance remain required.

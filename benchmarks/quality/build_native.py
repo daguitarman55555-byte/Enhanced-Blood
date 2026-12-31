@@ -11,7 +11,7 @@ def source_metrics(path):
 def main():
     p=argparse.ArgumentParser(description=__doc__)
     p.add_argument("--blood",default="blood")
-    p.add_argument("--label",required=True,choices=("released","enhanced"))
+    p.add_argument("--label",required=True,choices=("released","enhanced","before"))
     p.add_argument("--out",required=True,type=pathlib.Path)
     a=p.parse_args()
     dest=a.out.resolve();dest.mkdir(parents=True,exist_ok=True)
@@ -50,7 +50,7 @@ def main():
             "blood_jobs":os.environ.get("BLOOD_JOBS"),"records":records,
             "notes":["One observed build per compiler; fresh Blood DB but installed dependencies and OS caches may be warm.",
               "Source length is descriptive, not a language-quality ranking. Compiler driver and dependencies differ.",
-              "Peak RSS is the maximum single process, not aggregate memory."]}
+              "Peak RSS from GNU time is the maximum single process, not aggregate memory; missing measurement is null."]}
     (dest/"build.json").write_text(json.dumps(report,indent=2)+"\n")
     print(json.dumps(report,indent=2))
     # Include all executables and emit the native report as a separately readable artifact.

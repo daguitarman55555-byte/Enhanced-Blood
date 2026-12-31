@@ -1,14 +1,19 @@
 """Full-output verified native quality scorecard (Linux).
 Kernel samples, elapsed process time, peak individual process RSS, artifact size.
 Every case is reported separately; no cherry-picked geometric mean."""
-import argparse,json,os,pathlib,platform,signal,statistics,subprocess,tempfile,time
+import argparse,json,os,pathlib,platform,shutil,signal,statistics,subprocess,tempfile,time
 
 def measured(cmd, timeout=300, cwd=None):
     # One direct wait4 per child; one subprocess tree per measurement. RSS is
     # maximum individual process RSS, not the sum of concurrent processes.
-    with tempfile.TemporaryFile() as stdout,tempfile.TemporaryFile() as stderr:
+    with tempfile.TemporaryDirectory() as d,tempfile.TemporaryFile() as stdout,tempfile.TemporaryFile() as stderr:
+        # Direct wait4 can inherit the Python parent's high-water RSS at fork.
+        # A fresh native GNU time launcher avoids that large artificial floor.
+        timer=shutil.which("time")
+        rss_path=pathlib.Path(d)/"rss"
+        launch=[timer,"-f","%M","-o",str(rss_path),"--",*cmd] if timer else cmd
         t=time.perf_counter_ns()
-        p=subprocess.Popen(cmd,stdout=stdout,stderr=stderr,cwd=cwd,start_new_session=True)
+        p=subprocess.Popen(launch,stdout=stdout,stderr=stderr,cwd=cwd,start_new_session=True)
         deadline=time.monotonic()+timeout
         while True:
             pid,status,usage=os.wait4(p.pid,os.WNOHANG)
@@ -24,7 +29,8 @@ def measured(cmd, timeout=300, cwd=None):
         stdout.seek(0);stderr.seek(0)
         raw=stdout.read();err=stderr.read()
         if p.returncode:raise RuntimeError(f"{cmd}: {p.returncode}: {err[-4000:]!r}")
-        return raw,{"wall_ns":elapsed,"peak_rss_kib":usage.ru_maxrss}
+        rss=int(rss_path.read_text().strip()) if timer else None
+        return raw,{"wall_ns":elapsed,"peak_rss_kib":rss,"rss_method":"GNU time native launcher" if timer else "unavailable"}
 
 def value(i,n,mode):
     if mode==1:return i%16
@@ -79,16 +85,17 @@ def main():
         cases.append({"workload":key[0],"size":key[1],"mode":key[2],"values_checked_each_run":len(expected[key]),
                       "median_ns_per_call":rates,"speed_vs_best_c":ratios,
                       "at_least_c_parity":{k:v>=1.0 for k,v in ratios.items()},
+                      "speed_vs_blood_before":{k:rates["blood-before"]/v for k,v in rates.items() if k.startswith("blood-") and k!="blood-before"} if "blood-before" in rates else {},
                       "samples_ns":{k:[x[key] for x in samples] for k,samples in timings.items()}})
     report={"schema":"blood-quality-native/1","platform":platform.platform(),"cpu":platform.processor(),
        "samples":a.samples,"all_outputs_exact":True,
        "resources":{k:{"artifact_bytes":pathlib.Path(bins[k]).stat().st_size,
                         "median_wall_ns":statistics.median(x["wall_ns"] for x in v),
-                        "median_peak_rss_kib":statistics.median(x["peak_rss_kib"] for x in v),
+                        "median_peak_rss_kib":statistics.median(x["peak_rss_kib"] for x in v) if all(x["peak_rss_kib"] is not None for x in v) else None,
                         "samples":v} for k,v in resources.items()},
        "cases":cases,"notes":["C comparator uses equivalent checked shape and exact reduction proof, optimized radix sort; not every possible C algorithm.",
        "Process wall time includes full output serialization; kernel timing excludes input preparation.",
-       "RSS is maximum individual process RSS, not aggregate process tree memory. Linux only."] }
+       "RSS via a fresh GNU time launcher is maximum individual process RSS, not aggregate process tree memory. If GNU time is absent RSS is unavailable. Wall time includes launcher overhead. Linux only."] }
     a.report.parent.mkdir(parents=True,exist_ok=True)
     a.report.write_text(json.dumps(report,indent=2)+"\n")
     for c in cases:print(c["workload"],c["size"],c["mode"],c["median_ns_per_call"],c["speed_vs_best_c"])
