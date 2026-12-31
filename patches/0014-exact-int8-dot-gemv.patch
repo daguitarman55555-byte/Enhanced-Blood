@@ -80,7 +80,7 @@ index 0000000..9c4513c
 +}
 diff --git a/pkg/blas/quantized_tests.blood b/pkg/blas/quantized_tests.blood
 new file mode 100644
-index 0000000..a165dfd
+index 0000000..713ef48
 --- /dev/null
 +++ b/pkg/blas/quantized_tests.blood
 @@ -0,0 +1,49 @@
@@ -89,8 +89,8 @@ index 0000000..a165dfd
 +test "exact i8 dot: signs, minima, maxima, zero and length errors" {
 +    assert dot_i8_exact(0, [], [])? == 0
 +    assert dot_i8_exact(4, [-128i8, -128i8, 127i8, 127i8], [-128i8, 127i8, -128i8, 127i8])? == 1
-+    expect_err(try dot_i8_exact(3, [1i8, 2i8], [1i8, 2i8, 3i8]), .BufferTooSmall { expected: 3, actual: 2 })
-+    expect_err(try dot_i8_exact(MAX_EXACT_I8_DOT + 1, [], []), .DimensionOverflow)
++    expect_err(try { let _ = dot_i8_exact(3, [1i8, 2i8], [1i8, 2i8, 3i8])? }, .BufferTooSmall { expected: 3, actual: 2 })
++    expect_err(try { let _ = dot_i8_exact(MAX_EXACT_I8_DOT + 1, [], [])? }, .DimensionOverflow)
 +}
 +
 +test "exact i8 dot: multiple blocks exceed i32 range without overflow" {
