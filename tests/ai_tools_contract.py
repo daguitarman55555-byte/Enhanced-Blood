@@ -30,6 +30,16 @@ with tempfile.TemporaryDirectory() as tmp:
     q=lambda *a:tool("code_index.py","--root",w,"--out","i.json","query",*a)
     assert [r[0] for r in q("impact","demo.P.twice")["rows"]]==["demo.t","demo.use_it"] and q("tests","demo.double")["total"]==1
     b=q("brief","demo.P.twice");assert b["ownership"]=={"p":"borrow"} and b["reaching_tests"]==1
+    # Batch over actual compiler-derived graph: compare to the original CLI.
+    batch_requests=[{"id":j,"query":what,"name":name} for j,(what,name) in enumerate(
+        [("brief","demo.P.twice"),("impact","demo.P.twice"),("tests","demo.double"),
+         ("file","a.blood"),("find","demo"),("effects","demo.P.twice")])]
+    batch=subprocess.run([sys.executable,str(R/"tools/code_index.py"),"--root",str(w),"--out","i.json","batch"],
+        input="".join(json.dumps(x)+"\n" for x in batch_requests),text=True,capture_output=True,timeout=30,check=True)
+    responses=[json.loads(x) for x in batch.stdout.splitlines()]
+    assert len(responses)==len(batch_requests)
+    for request,response in zip(batch_requests,responses):
+        assert response=={"id":request["id"],"ok":True,"result":q(request["query"],request["name"])},response
     # Execution limits.
     def ex(code,*a):
         (w/"s.blood").write_text("namespace s\n"+code);return tool("ai_exec.py",w/"s.blood",*a,ok=(0,1))

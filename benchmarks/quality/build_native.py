@@ -1,0 +1,61 @@
+"""Build and measure each compiler with a fresh Blood database.
+Linux only; individual peak RSS, not aggregate memory across compiler workers."""
+import argparse,json,os,pathlib,shutil,sys,tempfile
+from native_scorecard import measured
+ROOT=pathlib.Path(__file__).resolve().parents[2]
+
+def source_metrics(path):
+    raw=path.read_bytes()
+    return {"bytes":len(raw),"lines":len(raw.splitlines())}
+
+def main():
+    p=argparse.ArgumentParser(description=__doc__)
+    p.add_argument("--blood",default="blood")
+    p.add_argument("--label",required=True,choices=("released","enhanced"))
+    p.add_argument("--out",required=True,type=pathlib.Path)
+    a=p.parse_args()
+    dest=a.out.resolve();dest.mkdir(parents=True,exist_ok=True)
+    db_source=ROOT/"benchmarks/quality/native.blood"
+    c_source=ROOT/"benchmarks/quality/native.c"
+    up=ROOT/"upstream";app=up/"apps/enhanced-probe-qualityprobe"
+    app.mkdir() # refuses to overwrite an existing app
+    records={}
+    try:
+        shutil.copyfile(db_source,app/"main.blood")
+        (app/"package.blood").write_text('Package { name: "enhanced-probe-qualityprobe", entry: "qualityprobe.main", deps: [Dep { name: "blas", caps: [] }], caps: [.Stdio], test_caps: [] }\n')
+        with tempfile.TemporaryDirectory() as tmp:
+            b=shutil.which(a.blood)
+            if not b:raise RuntimeError("Blood compiler missing")
+            b=str(pathlib.Path(b).resolve())
+            label="blood-"+a.label
+            exe=dest/label
+            cmd=[b,"build","qualityprobe.main","--db",str(pathlib.Path(tmp)/"db"),"-o",str(exe)]
+            _,metric=measured(cmd,timeout=900,cwd=up)
+            version,_=measured([b,"--version"])
+            records[label]={"command":cmd,"compiler_version":version.decode().strip(),**metric,
+                            "source":source_metrics(db_source),"binary_bytes":exe.stat().st_size}
+    finally:
+        shutil.rmtree(app)
+    for compiler in ("gcc","clang"):
+        c=shutil.which(compiler)
+        if not c:raise RuntimeError(compiler+" missing")
+        label="c-"+compiler
+        exe=dest/label
+        cmd=[c,"-std=c17","-Wall","-Wextra","-Werror","-O3","-march=native",str(c_source),"-o",str(exe)]
+        _,metric=measured(cmd,timeout=300)
+        version,_=measured([c,"--version"])
+        records[label]={"command":cmd,"compiler_version":version.decode().splitlines()[0],**metric,
+                        "source":source_metrics(c_source),"binary_bytes":exe.stat().st_size}
+    report={"schema":"blood-quality-build/1","blood_obj_cache":os.environ.get("BLOOD_OBJ_CACHE"),
+            "blood_jobs":os.environ.get("BLOOD_JOBS"),"records":records,
+            "notes":["One observed build per compiler; fresh Blood DB but installed dependencies and OS caches may be warm.",
+              "Source length is descriptive, not a language-quality ranking. Compiler driver and dependencies differ.",
+              "Peak RSS is the maximum single process, not aggregate memory."]}
+    (dest/"build.json").write_text(json.dumps(report,indent=2)+"\n")
+    print(json.dumps(report,indent=2))
+    # Include all executables and emit the native report as a separately readable artifact.
+    import subprocess
+    subprocess.run([sys.executable,str(ROOT/"benchmarks/quality/native_scorecard.py"),
+                    *[arg for label in records for arg in ("--exe",label+"="+str(dest/label))],
+                    "--report",str(dest/"runtime.json")],check=True)
+if __name__=="__main__":main()

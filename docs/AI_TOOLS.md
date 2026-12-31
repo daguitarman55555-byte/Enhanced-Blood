@@ -31,6 +31,25 @@ Limits: a whole-tree index of the compiler has not been built, because each symb
 query. Index the packages you work on. Edges marked as candidates may include calls through a trait.
 Control flow and data flow inside a function are not recorded.
 
+## Persistent batch graph queries
+
+For repeated AI queries, load and index the graph only once:
+
+~~~sh
+printf '%s\n' '{"id":1,"query":"brief","name":"exact.solve_linear"}' '{"id":2,"query":"impact","name":"rational.Rational.add"}' | python3 tools/code_index.py batch
+~~~
+
+Each nonblank input line yields exactly one JSON response; successful responses contain
+`ok: true` and `result` with the same shape as the single-query CLI. Invalid lines return
+`ok: false` and an error without ending the session. Optional IDs are echoed. Request
+limits are integers from 1 to 10,000. The graph is a snapshot: rebuild and restart the batch
+after source edits. This service is local tooling, not a hostile-input security boundary.
+
+Measured on synthetic 502–20,002-symbol index-shaped DAGs: approximately 14–46x higher
+throughput for 180 mixed queries versus constructing a graph per query, with identical
+responses. This is query performance, not compiler source indexing time, nor a comparison
+against C. Reproduce: `python3 benchmarks/quality/index_batch.py`.
+
 ## Bounded runs: `tools/ai_exec.py`
 
 ~~~sh

@@ -39,6 +39,7 @@ start code_map python3 tests/code_map_contract.py
 start audit_resume python3 tests/audit_resume_contract.py
 start source_inventory python3 tests/source_inventory_contract.py
 start ai_tools python3 tests/ai_tools_contract.py
+start index_batch python3 tests/code_index_batch_contract.py
 start index_cache_model python3 tests/code_index_cache_model.py
 start resultant_oracle python3 tests/resultant_oracle.py "$exe"
 failed=0

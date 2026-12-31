@@ -1,0 +1,51 @@
+namespace qualityprobe
+
+priv fn value(i:u64,n:u64,mode:u64) -> u32 {
+    if mode==1u64 { return (i%16u64).to_u32() }
+    if mode==2u64 { return i.to_u32() }
+    if mode==3u64 { return (n-i).to_u32() }
+    ((i.wrapping_mul(2654435761u64) ^ (i+17u64).wrapping_mul(2246822519u64)) & 4294967295u64).to_u32()
+}
+@inline(never)
+priv fn rows(m:u64,n:u64,a:[u32],mut y:[u64]) fails { blas.Error } {
+    blas.row_sums_u32_exact(m,n,a,n,mut y)?
+}
+pub fn main() needs { std.sys.Stdio } fails { std.sys.IoError, blas.Error } {
+    let out=std.bytes.Bytes.new()
+    let total=65536u64
+    for n in [4u64,8,16,64,256,4096] {
+        let m=total/n
+        let a:Vec<u32> = Vec.from_fn(total,|i| -> u32 { value(i,total,0u64) })
+        let y=Vec.filled<u64>(m,0)
+        let elapsed:u64=0
+        for r in 0u64..9 {
+            a[0]=value(0u64,total,0u64) ^ r.to_u32()
+            let start=std.perf.now_ns()
+            rows(m,n,a,mut y)?
+            elapsed+=std.perf.now_ns()-start
+            let _=std.u64.black_box(y[r%m])
+        }
+        out.push_str("row,$n,0,$elapsed")
+        for v in y { out.push_str(",$v") }
+        out.push_str("\n")
+    }
+    for n in [256u64,16384] {
+        for mode in 0u64..4 {
+            let input:Vec<u32> = Vec.from_fn(n,|i| -> u32 { value(i,n,mode) })
+            let elapsed:u64=0
+            for r in 0u64..9 {
+                let a=input.clone()
+                let start=std.perf.now_ns()
+                a.sort()
+                elapsed+=std.perf.now_ns()-start
+                let _=std.u64.black_box(a[r%n].to_u64())
+                if r==8u64 {
+                    out.push_str("sort,$n,$mode,$elapsed")
+                    for v in a { out.push_str(",$v") }
+                    out.push_str("\n")
+                }
+            }
+        }
+    }
+    std.sys.Stdio.write_out(out.view_of())?
+}
