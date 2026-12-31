@@ -40,6 +40,7 @@ start audit_resume python3 tests/audit_resume_contract.py
 start source_inventory python3 tests/source_inventory_contract.py
 start ai_tools python3 tests/ai_tools_contract.py
 start index_cache_model python3 tests/code_index_cache_model.py
+start resultant_oracle python3 tests/resultant_oracle.py "$exe"
 failed=0
 for i in "${!pids[@]}"; do
     if wait "${pids[$i]}"; then tail -n 1 "$logs/${names[$i]}"; else failed=1; echo "FAILED: ${names[$i]}"; cat "$logs/${names[$i]}"; fi
