@@ -1,0 +1,135 @@
+diff --git a/pkg/blas/quantized.blood b/pkg/blas/quantized.blood
+new file mode 100644
+index 0000000..9c4513c
+--- /dev/null
++++ b/pkg/blas/quantized.blood
+@@ -0,0 +1,74 @@
++/// Exact integer kernels for symmetric quantized tensor inference.
++/// Quantization itself is approximate; these functions compute the integer contraction exactly.
++namespace blas
++
++/// Largest contraction length whose absolute sum of i8 products is guaranteed to fit i64.
++pub const MAX_EXACT_I8_DOT: u64 = 562949953421311u64
++priv const I8_BLOCK: u64 = 65536u64
++
++/// Both inputs contain at least n elements, and n is at most MAX_EXACT_I8_DOT.
++/// Each term is in [-16256, 16384]. Every partial i32 sum in a 65536-element
++/// block is in [-1065353216, 1073741824]. Every partial i64 total is bounded
++/// by n * 16384 <= i64.MAX. Wrapping operations thus cannot actually wrap.
++priv fn dot_i8_valid(n: u64, x: [i8], y: [i8]) -> i64 {
++    let total: i64 = 0
++    let at: u64 = 0
++    while at < n {
++        let count = std.num.min(I8_BLOCK, n - at)
++        let end = at + count
++        let xs = x[at..end]
++        let ys = y[at..end]
++        let sum: i32 = 0
++        for i in 0u64..count {
++            sum = sum.wrapping_add(xs[i].to_i32().wrapping_mul(ys[i].to_i32()))
++        }
++        total = total.wrapping_add(sum.to_i64())
++        at = end
++    }
++    total
++}
++
++/// Exact signed i8 dot product over the first n entries, with no saturation or rounding.
++pub fn dot_i8_exact(n: u64, x: [i8], y: [i8]) -> i64 fails { Error } {
++    if n > MAX_EXACT_I8_DOT { fail Error.DimensionOverflow }
++    validate_binary_vec(n, 1, x.len(), 1, y.len())?
++    dot_i8_valid(n, x, y)
++}
++
++priv fn validate_i8_gemv(m: u64, n: u64, lda: u64, a: [i8], x: [i8], y_len: u64) fails { Error } {
++    if n > MAX_EXACT_I8_DOT { fail Error.DimensionOverflow }
++    validate_matrix(m, n, lda, a.len())?
++    validate_vec(n, 1, x.len())?
++    validate_vec(m, 1, y_len)?
++}
++
++/// Exact row-major multiplication of an m-by-n signed i8 weight matrix by an i8 vector.
++/// Validates the complete shape before writing. Extra output entries remain unchanged.
++pub fn gemv_i8_exact(m: u64, n: u64, a: [i8], lda: u64, x: [i8], mut y: [i64]) fails { Error } {
++    validate_i8_gemv(m, n, lda, a, x, y.len())?
++    if n == 0 {
++        for i in 0u64..m { y[i] = 0 }
++        return
++    }
++    for i in 0u64..m {
++        let at = i * lda
++        y[i] = dot_i8_valid(n, a[at..at + n], x)
++    }
++}
++
++/// Row parallel variant with identical integer output regardless of worker count.
++/// A task owns only its disjoint output rows; inputs are read-only.
++pub fn gemv_i8_exact_par(m: u64, n: u64, a: [i8], lda: u64, x: [i8], mut y: [i64]) needs { std.tasks.Tasks } fails { Error } {
++    validate_i8_gemv(m, n, lda, a, x, y.len())?
++    let workers = std.tasks.Tasks.width()
++    if workers <= 1 || m < 4 || n == 0 || m * n < 262144u64 {
++        return gemv_i8_exact(m, n, a, lda, x, mut y)?
++    }
++    let group = std.num.max(1u64, m / workers / 4u64)
++    std.tasks.par_for_chunks_mut<i64>(mut y[..m], group, { g: u64, mut part: [i64] => {
++        for j in 0u64..part.len() {
++            let at = (g * group + j) * lda
++            part[j] = dot_i8_valid(n, a[at..at + n], x)
++        }
++    } })
++}
+diff --git a/pkg/blas/quantized_tests.blood b/pkg/blas/quantized_tests.blood
+new file mode 100644
+index 0000000..a165dfd
+--- /dev/null
++++ b/pkg/blas/quantized_tests.blood
+@@ -0,0 +1,49 @@
++namespace blas
++
++test "exact i8 dot: signs, minima, maxima, zero and length errors" {
++    assert dot_i8_exact(0, [], [])? == 0
++    assert dot_i8_exact(4, [-128i8, -128i8, 127i8, 127i8], [-128i8, 127i8, -128i8, 127i8])? == 1
++    expect_err(try dot_i8_exact(3, [1i8, 2i8], [1i8, 2i8, 3i8]), .BufferTooSmall { expected: 3, actual: 2 })
++    expect_err(try dot_i8_exact(MAX_EXACT_I8_DOT + 1, [], []), .DimensionOverflow)
++}
++
++test "exact i8 dot: multiple blocks exceed i32 range without overflow" {
++    let n = 196613u64
++    let x = Vec.filled<i8>(n, -128i8)
++    let y = Vec.filled<i8>(n, 127i8)
++    for size in [65535u64, 65536, 65537, 131072, n] {
++        assert dot_i8_exact(size, x, x)? == size.to_i64() * 16384i64
++        assert dot_i8_exact(size, x, y)? == -size.to_i64() * 16256i64
++    }
++}
++
++test "exact i8 gemv: non-contiguous rows, validation and output padding" {
++    let a: Vec<i8> = [1i8, -2i8, 3i8, 99i8, -4i8, 5i8, -6i8, 99i8]
++    let x: Vec<i8> = [7i8, -8i8, 9i8]
++    let y = Vec.filled<i64>(3, 99)
++    gemv_i8_exact(2, 3, a, 4, x, mut y)?
++    assert y == [50i64, -122i64, 99i64]
++    expect_err(try gemv_i8_exact(2, 3, a, 2, x, mut y), .InvalidLeadingDim { expected: 3, actual: 2 })
++    assert y == [50i64, -122i64, 99i64]
++    gemv_i8_exact(2, 0, [], 1, [], mut y)?
++    assert y == [0i64, 0i64, 99i64]
++}
++
++test "exact i8 gemv: parallel result matches independent scalar i64 sums" {
++    let m = 71u64
++    let n = 4097u64
++    let lda = n + 3
++    let a: Vec<i8> = Vec.from_fn(m * lda, |i| -> i8 { ((i * 19 % 256).to_i64() - 128).to_i8() })
++    let x: Vec<i8> = Vec.from_fn(n, |i| -> i8 { ((i * 71 % 256).to_i64() - 128).to_i8() })
++    let y = Vec.filled<i64>(m + 1, 19)
++    let serial = y.clone()
++    gemv_i8_exact(m, n, a, lda, x, mut serial)?
++    provide { std.tasks.Tasks = std.tasks.PoolTasks } { gemv_i8_exact_par(m, n, a, lda, x, mut y)? }
++    assert y == serial
++    for i in 0u64..m {
++        let want: i64 = 0
++        for j in 0u64..n { want += a[i * lda + j].to_i64() * x[j].to_i64() }
++        assert y[i] == want
++    }
++    assert y[m] == 19
++}
