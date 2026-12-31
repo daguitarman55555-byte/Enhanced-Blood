@@ -31,7 +31,7 @@ jobs:
         run: |
           set -euo pipefail
           sudo apt-get update -q
-          sudo apt-get install -y --no-install-recommends clang-19 llvm-19 lld-19 libclang-cpp19
+          sudo apt-get install -y --no-install-recommends clang-19 llvm-19 lld-19 libclang-cpp19 libomp-19-dev
           archive="$RUNNER_TEMP/blood-bootstrap.tar.gz"
           curl --fail --location --retry 3 --max-time 180 https://github.com/anomalyco/blood/releases/download/v0.0.26/blood-0.0.26-linux-x86_64.tar.gz -o "$archive"
           printf '%s  %s\n' '48d8559540831112ae35d5699db990eec5176566eee8e3ac29505fd34e62c1e6' "$archive" | sha256sum -c -
@@ -74,7 +74,8 @@ jobs:
           python3 benchmarks/compare_quantized.py "$RUNNER_TEMP/quantbench" "$RUNNER_TEMP/quantbench-c"
           bash scripts/build-probe.sh upstream benchmarks/quantized_fair.blood quantfair "$RUNNER_TEMP/quantfair" blas
           gcc -O3 -march=native -fopenmp benchmarks/quantized_fair_c.c -o "$RUNNER_TEMP/quantfair-c"
-          python3 benchmarks/compare_quantized_fair.py "$RUNNER_TEMP/quantfair" "$RUNNER_TEMP/quantfair-c"
+          clang -O3 -march=native -fopenmp benchmarks/quantized_fair_c.c -o "$RUNNER_TEMP/quantfair-clang"
+          python3 benchmarks/compare_quantized_fair.py "$RUNNER_TEMP/quantfair" "$RUNNER_TEMP/quantfair-c" "$RUNNER_TEMP/quantfair-clang"
       - name: Full integrated released-compiler sysroot test
         shell: bash
         run: |

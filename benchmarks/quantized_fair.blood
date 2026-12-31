@@ -17,6 +17,8 @@ pub fn main() needs { std.sys.Stdio } fails { std.sys.IoError, blas.Error } {
         let serial = want.clone()
         let par = want.clone()
         let fused = want.clone()
+        let fused_par=want.clone()
+        let best_fused_par=std.u64.MAX
         let width:u64=0
         provide { std.tasks.Tasks = std.tasks.PoolTasks } { width=std.tasks.Tasks.width() }
         let best_fused=std.u64.MAX
@@ -36,10 +38,13 @@ pub fn main() needs { std.sys.Stdio } fails { std.sys.IoError, blas.Error } {
             let t3=std.perf.now_ns()
             blas.gemv_i8_exact_rows4(m,n,a,n,x,mut fused)?
             best_fused=std.num.min(best_fused,std.perf.now_ns()-t3)
-            assert want == serial && want == par && want==fused
+            let t4=std.perf.now_ns()
+            provide { std.tasks.Tasks = std.tasks.PoolTasks } { blas.gemv_i8_exact_rows4_par(m,n,a,n,x,mut fused_par)? }
+            best_fused_par=std.num.min(best_fused_par,std.perf.now_ns()-t4)
+            assert want == serial && want == par && want==fused && want==fused_par
         }
         let checksum: i64 = 0
         for value in want { checksum += value }
-        std.sys.Stdio.write_out("$m,$n,$best_ref,$best_ser,$best_par,$best_fused,$width,$checksum\n")?
+        std.sys.Stdio.write_out("$m,$n,$best_ref,$best_ser,$best_par,$best_fused,$best_fused_par,$width,$checksum\n")?
     }
 }

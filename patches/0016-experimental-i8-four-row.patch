@@ -2,7 +2,7 @@ diff --git a/pkg/blas/quantized_rows4.blood b/pkg/blas/quantized_rows4.blood
 new file mode 100644
 --- /dev/null
 +++ b/pkg/blas/quantized_rows4.blood
-@@ -0,0 +1,61 @@
+@@ -0,0 +1,85 @@
 +/// Experimental 4-row fused exact int8 GEMV. Same bounds as dot_i8_valid.
 +/// Independent accumulators share each input-vector load; the block length
 +/// ensures every i32 partial sum fits exactly, including -128 * -128.
@@ -42,10 +42,11 @@ new file mode 100644
 +    (t0,t1,t2,t3)
 +}
 +
-+/// Candidate only: kept separate from gemv_i8_exact until paired evidence.
-+pub fn gemv_i8_exact_rows4(m:u64,n:u64,a:[i8],lda:u64,x:[i8],mut y:[i64]) fails { Error } {
-+    validate_i8_gemv(m,n,lda,a,x,y.len())?
-+    if n==0u64 { return gemv_i8_exact(m,n,a,lda,x,mut y)? }
++priv fn gemv_rows4_valid(m:u64,n:u64,a:[i8],lda:u64,x:[i8],mut y:[i64]) {
++    if n==0u64 {
++        for j in 0u64..m { y[j]=0 }
++        return
++    }
 +    let i:u64=0
 +    while m-i>=4u64 {
 +        let p0=i*lda
@@ -64,11 +65,34 @@ new file mode 100644
 +        y[j]=dot_i8_valid(n,a[p..p+n],x)
 +    }
 +}
++
++/// Candidate only: kept separate from gemv_i8_exact until paired evidence.
++pub fn gemv_i8_exact_rows4(m:u64,n:u64,a:[i8],lda:u64,x:[i8],mut y:[i64]) fails { Error } {
++    validate_i8_gemv(m,n,lda,a,x,y.len())?
++    gemv_rows4_valid(m,n,a,lda,x,mut y)
++}
++
++/// Disjoint output chunks, each with fused 4-row groups and a scalar tail.
++pub fn gemv_i8_exact_rows4_par(m:u64,n:u64,a:[i8],lda:u64,x:[i8],mut y:[i64]) needs { std.tasks.Tasks } fails { Error } {
++    validate_i8_gemv(m,n,lda,a,x,y.len())?
++    let workers=std.tasks.Tasks.width()
++    if workers<=1u64 || m<4u64 || n==0u64 || m*n<262144u64 {
++        gemv_rows4_valid(m,n,a,lda,x,mut y)
++        return
++    }
++    let group=std.num.max(4u64,m/workers/16u64*4u64)
++    std.tasks.par_for_chunks_mut<i64>(mut y[..m],group,{ g:u64,mut part:[i64] => {
++        let start=g*group
++        let at=start*lda
++        let end=(start+part.len()-1u64)*lda+n
++        gemv_rows4_valid(part.len(),n,a[at..end],lda,x,mut part)
++    } })
++}
 diff --git a/pkg/blas/quantized_rows4_tests.blood b/pkg/blas/quantized_rows4_tests.blood
 new file mode 100644
 --- /dev/null
 +++ b/pkg/blas/quantized_rows4_tests.blood
-@@ -0,0 +1,16 @@
+@@ -0,0 +1,18 @@
 +namespace blas
 +
 +test "fused four-row GEMV matches exact baseline including padding and multiple blocks" {
@@ -81,6 +105,8 @@ new file mode 100644
 +            let got=expected.clone()
 +            gemv_i8_exact(m,n,a,lda,x,mut expected)?
 +            gemv_i8_exact_rows4(m,n,a,lda,x,mut got)?
++            assert got==expected && got[m]==19
++            provide { std.tasks.Tasks = std.tasks.PoolTasks } { gemv_i8_exact_rows4_par(m,n,a,lda,x,mut got)? }
 +            assert got==expected && got[m]==19
 +        }
 +    }
