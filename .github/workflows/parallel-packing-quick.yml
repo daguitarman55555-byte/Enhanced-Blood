@@ -1,4 +1,4 @@
-name: Parallel B panel packing: isolated benchmark
+name: Parallel B panel packing benchmark
 on:
   push:
     branches: [draft/parallel-packing-quick]
