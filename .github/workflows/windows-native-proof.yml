@@ -1,0 +1,115 @@
+name: Corrected native Windows gate
+on:
+  push:
+    branches: [draft/windows-native-v013]
+  workflow_dispatch:
+permissions:
+  contents: read
+concurrency:
+  group: windows-native-${{ github.ref }}
+  cancel-in-progress: false
+jobs:
+  native:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - runner: windows-2025
+            platform: windows-x86_64
+            arch: AMD64
+            seed_hash: 5a1b0c39c73243f5371d05e60f9f9880255f1d8e3b5069a86c4c77f4bf81b914
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 90
+    env:
+      BLOOD_JOBS: '2'
+      BLOOD_THREADS: '2'
+      BLOOD_OBJ_CACHE: '0'
+      BLOOD_TEST_TIMEOUT_MS: '120000'
+    steps:
+      - name: Preserve LF on native checkouts
+        shell: bash
+        run: |
+          git config --global core.autocrlf false
+          git config --global core.eol lf
+          git config --global core.symlinks false
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          submodules: true
+          persist-credentials: false
+      - name: Verify source, host and apply patches
+        shell: bash
+        run: |
+          set -euo pipefail
+          test "$(git -C upstream rev-parse HEAD)" = 5e39bf1df33b6f948a10ad29dc8060682bf0233d
+          bash scripts/apply-patches.sh
+          bash scripts/apply-patches.sh
+          git -C upstream diff --check
+      - name: Linux ARM64 compiler toolchain
+        if: runner.os == 'Linux'
+        shell: bash
+        run: |
+          test "$(uname -m)" = aarch64
+          sudo apt-get update -q
+          sudo apt-get install -y --no-install-recommends clang-19 llvm-19 lld-19 libclang-cpp19
+          echo /usr/lib/llvm-19/bin >> "$GITHUB_PATH"
+      - name: macOS ARM64 compiler toolchain
+        if: runner.os == 'macOS'
+        shell: bash
+        run: |
+          test "$(uname -sm)" = "Darwin arm64"
+          xcode-select -p
+          clang --version
+      - name: Enter native MSVC environment
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: |
+          $ErrorActionPreference='Stop'
+          $vswhere="C:\Program Files (x86)\Microsoft Visual Studio\Installer\vswhere.exe"
+          $vsPath=& $vswhere -latest -products '*' -requires Microsoft.VisualStudio.Component.VC.Tools.x86.x64 -property installationPath
+          if (!$vsPath) { throw "MSVC x64 not installed" }
+          Import-Module (Join-Path $vsPath 'Common7\Tools\Microsoft.VisualStudio.DevShell.dll')
+          Enter-VsDevShell -VsInstallPath $vsPath -Arch amd64 -HostArch amd64 -SkipAutomaticLocation | Out-Null
+          foreach ($p in ($env:PATH -split ';')) { if ($p -and $p -notlike '*WindowsApps*') { $p >> $env:GITHUB_PATH } }
+          foreach ($v in @('INCLUDE','LIB','LIBPATH','WindowsSdkDir','WindowsSDKVersion','VCToolsInstallDir')) {
+            $value=[Environment]::GetEnvironmentVariable($v)
+            if ($value) { "$v=$value" >> $env:GITHUB_ENV }
+          }
+          clang --version
+          lld-link --version
+      - name: Provision pinned Windows LLVM
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: |
+          $ErrorActionPreference='Stop'
+          $archive=Join-Path $env:RUNNER_TEMP 'clang+llvm-21.1.8-x86_64-pc-windows-msvc.tar.xz'
+          $url='https://github.com/llvm/llvm-project/releases/download/llvmorg-21.1.8/clang+llvm-21.1.8-x86_64-pc-windows-msvc.tar.xz'
+          curl.exe -fsSL --retry 3 -o $archive $url
+          if ($LASTEXITCODE -ne 0) { throw 'LLVM download failed' }
+          if ((Get-FileHash -LiteralPath $archive -Algorithm SHA256).Hash.ToLowerInvariant() -ne '749d22f565fcd5718dbed06512572d0e5353b502c03fe1f7f17ee8b8aca21a47') { throw 'LLVM archive hash mismatch' }
+          $root=Join-Path $env:RUNNER_TEMP 'llvm-21.1.8'
+          New-Item -ItemType Directory -Path $root | Out-Null
+          tar.exe -xf $archive --strip-components=1 -C $root
+          if ($LASTEXITCODE -ne 0) { throw 'LLVM extraction failed' }
+          $bin=Join-Path $root 'bin'
+          $dll=Join-Path $bin 'LLVM-C.dll'
+          if (!(Test-Path $dll)) { throw 'LLVM-C.dll missing' }
+          $bin >> $env:GITHUB_PATH
+          "BLOOD_LLVM_DLL=$dll" >> $env:GITHUB_ENV
+          "BLOOD_LIBLLVM=$dll" >> $env:GITHUB_ENV
+          & (Join-Path $bin 'clang.exe') --version
+      - name: Native Unix compiler/solver validation
+        if: runner.os != 'Windows'
+        shell: bash
+        env:
+          TARGET_PLATFORM: ${{ matrix.platform }}
+          HOST_ARCH: ${{ matrix.arch }}
+          SEED_HASH: ${{ matrix.seed_hash }}
+        run: python tests/native_platform_gate.py
+      - name: Native Windows compiler/solver validation
+        if: runner.os == 'Windows'
+        shell: pwsh
+        env:
+          TARGET_PLATFORM: ${{ matrix.platform }}
+          HOST_ARCH: ${{ matrix.arch }}
+          SEED_HASH: ${{ matrix.seed_hash }}
+        run: python tests/native_platform_gate.py

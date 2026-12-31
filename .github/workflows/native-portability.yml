@@ -133,15 +133,45 @@ jobs:
           if (!$vsPath) { throw "MSVC x64 not installed" }
           Import-Module (Join-Path $vsPath 'Common7\Tools\Microsoft.VisualStudio.DevShell.dll')
           Enter-VsDevShell -VsInstallPath $vsPath -Arch amd64 -HostArch amd64 -SkipAutomaticLocation | Out-Null
-          foreach ($p in ($env:PATH -split ';')) { if ($p) { $p >> $env:GITHUB_PATH } }
+          foreach ($p in ($env:PATH -split ';')) { if ($p -and $p -notlike '*WindowsApps*') { $p >> $env:GITHUB_PATH } }
           foreach ($v in @('INCLUDE','LIB','LIBPATH','WindowsSdkDir','WindowsSDKVersion','VCToolsInstallDir')) {
             $value=[Environment]::GetEnvironmentVariable($v)
             if ($value) { "$v=$value" >> $env:GITHUB_ENV }
           }
           clang --version
           lld-link --version
-      - name: Download pinned native seed and run enhanced compiler/solver validation
+      - name: Provision pinned Windows LLVM
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: |
+          $ErrorActionPreference='Stop'
+          $archive=Join-Path $env:RUNNER_TEMP 'clang+llvm-21.1.8-x86_64-pc-windows-msvc.tar.xz'
+          $url='https://github.com/llvm/llvm-project/releases/download/llvmorg-21.1.8/clang+llvm-21.1.8-x86_64-pc-windows-msvc.tar.xz'
+          curl.exe -fsSL --retry 3 -o $archive $url
+          if ($LASTEXITCODE -ne 0) { throw 'LLVM download failed' }
+          if ((Get-FileHash -LiteralPath $archive -Algorithm SHA256).Hash.ToLowerInvariant() -ne '749d22f565fcd5718dbed06512572d0e5353b502c03fe1f7f17ee8b8aca21a47') { throw 'LLVM archive hash mismatch' }
+          $root=Join-Path $env:RUNNER_TEMP 'llvm-21.1.8'
+          New-Item -ItemType Directory -Path $root | Out-Null
+          tar.exe -xf $archive --strip-components=1 -C $root
+          if ($LASTEXITCODE -ne 0) { throw 'LLVM extraction failed' }
+          $bin=Join-Path $root 'bin'
+          $dll=Join-Path $bin 'LLVM-C.dll'
+          if (!(Test-Path $dll)) { throw 'LLVM-C.dll missing' }
+          $bin >> $env:GITHUB_PATH
+          "BLOOD_LLVM_DLL=$dll" >> $env:GITHUB_ENV
+          "BLOOD_LIBLLVM=$dll" >> $env:GITHUB_ENV
+          & (Join-Path $bin 'clang.exe') --version
+      - name: Native Unix compiler/solver validation
+        if: runner.os != 'Windows'
         shell: bash
+        env:
+          TARGET_PLATFORM: ${{ matrix.platform }}
+          HOST_ARCH: ${{ matrix.arch }}
+          SEED_HASH: ${{ matrix.seed_hash }}
+        run: python tests/native_platform_gate.py
+      - name: Native Windows compiler/solver validation
+        if: runner.os == 'Windows'
+        shell: pwsh
         env:
           TARGET_PLATFORM: ${{ matrix.platform }}
           HOST_ARCH: ${{ matrix.arch }}
