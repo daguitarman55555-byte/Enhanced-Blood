@@ -83,6 +83,8 @@ priv fn format_real_root_result(w: RealRootCertificate,json: bool) -> str {
 }
 
 priv fn dispatch(args: [str], json: bool) -> str fails { EvalError, std.Malformed, std.DivByZero, std.Overflow } {
+    if args.len()!=0u64 && args[0]=="congruence" { return congruence_command(args,json)? }
+    if args.len()!=0u64 && args[0]=="diophantine" { return diophantine_command(args,json)? }
     if args.len() == 1u64 {
         let value = evaluate(args[0])?
         return rational_result(value, json)
@@ -354,7 +356,7 @@ priv fn dispatch(args: [str], json: bool) -> str fails { EvalError, std.Malforme
         }
     }
     if json { return status("INVALID", "usage", true) }
-    "USAGE exact 'expression' | poly-diff order c0 c1 ... | poly-integrate order c0 c1 ... | poly-at x c0 c1 ... | poly-div countA a0 ... b0 ... | poly-gcd countA a0 ... b0 ... | rational-simplify countA a0 ... b0 ... | quadratic a b c | real-roots c0 c1 ... | square-free c0 c1 ... | inequality lt|le|gt|ge c0 c1 ... | real-roots-details bits c0 c1 ... | symbolic expression | symbolic-integrate expression | symbolic-solve expression | symbolic-solve-details bits expression | symbolic-diff order expression | symbolic-at x expression | linear rows cols augmented-row-major | factor c0 c1 ... | resultant countA a0 ... b0 ... | discriminant c0 c1 ... | complex-roots c0 c1 ... | matrix n a11 a12 ... | rational-limit point|inf|-inf countA a0 ... b0 ... | simplify E | expand E | equal E F | diff x[,y] E [order] | gradient x,y E | hessian x,y E | jacobian x,y F G ... | divergence x,y F G | curl x,y,z F G H | integrate x E | substitute x VALUE E | series x CENTER ORDER E | enclose DIGITS E | --batch (tab-separated commands on stdin, one per line)"
+    "USAGE exact 'expression' | poly-diff order c0 c1 ... | poly-integrate order c0 c1 ... | poly-at x c0 c1 ... | poly-div countA a0 ... b0 ... | poly-gcd countA a0 ... b0 ... | rational-simplify countA a0 ... b0 ... | quadratic a b c | real-roots c0 c1 ... | square-free c0 c1 ... | inequality lt|le|gt|ge c0 c1 ... | real-roots-details bits c0 c1 ... | symbolic expression | symbolic-integrate expression | symbolic-solve expression | symbolic-solve-details bits expression | symbolic-diff order expression | symbolic-at x expression | linear rows cols augmented-row-major | factor c0 c1 ... | resultant countA a0 ... b0 ... | discriminant c0 c1 ... | complex-roots c0 c1 ... | matrix n a11 a12 ... | rational-limit point|inf|-inf countA a0 ... b0 ... | simplify E | expand E | equal E F | diff x[,y] E [order] | gradient x,y E | hessian x,y E | jacobian x,y F G ... | divergence x,y F G | curl x,y,z F G H | integrate x E | substitute x VALUE E | series x CENTER ORDER E | enclose DIGITS E | congruence a m b n | diophantine a b c | --batch (tab-separated commands on stdin, one per line)"
 }
 
 /// Answers one command given as its words, with the words after `--json` as a JSON object.
@@ -394,7 +396,10 @@ priv fn batch() needs { std.sys.Stdio } fails { std.sys.IoError } {
         let from = 0u64
         let out = std.text.with_capacity(256u64)
         while std.bytes.find_byte_opt(pending.view_of()[from..], 10u8) is .Some(length) {
-            match try std.bytes.to_str(pending.view_of()[from..from + length]) {
+            // Native Windows pipes may deliver CRLF; strip exactly the line terminator, not argument content.
+            let end = if length != 0u64 && pending.view_of()[from + length - 1u64] == 13u8 { from + length - 1u64 } else { from + length }
+            if length > MAX_BATCH_LINE { std.sys.Stdio.write_out("RESOURCE_LIMIT line length\n")?; return }
+            match try std.bytes.to_str(pending.view_of()[from..end]) {
                 .Ok(line) => out.push(answer(line.split("\t"))),
                 .Err(_) => out.push("INVALID text encoding"),
             }

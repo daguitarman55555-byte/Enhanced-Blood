@@ -1,0 +1,77 @@
+diff --git a/pkg/blas/row_sums_simd.blood b/pkg/blas/row_sums_simd.blood
+new file mode 100644
+index 0000000..35cb2a3
+--- /dev/null
++++ b/pkg/blas/row_sums_simd.blood
+@@ -0,0 +1,46 @@
++namespace blas
++
++/// Splitting a u32 into its two 16-bit halves permits two eight-lane u32
++/// sums without an expensive u32-to-u64 widening for every element.
++/// A block has <=65536 words; its low and high totals each fit in u32:
++/// 65536*65535 = 4294901760. The recombined u64 total is exact under
++/// MAX_EXACT_U32_SUM_LEN, including all intermediate nonnegative prefixes.
++@inline
++priv fn sum_u32_split_simd_valid(xs:[u32]) -> u64 {
++    let total=0u64
++    let at=0u64
++    let mask=std.simd.u32x8.splat(65535u32)
++    while xs.len()-at>=8u64 {
++        let groups=std.num.min(xs.len()-at,65536u64)/8u64
++        let end=at+groups*8u64
++        let block=xs[at..end]
++        let lo=std.simd.u32x8.splat(0u32)
++        let hi=std.simd.u32x8.splat(0u32)
++        for g in 0u64..groups {
++            let v=std.simd.u32x8.load_slice(block,g*8u64)
++            lo=lo.wrapping_add(v & mask)
++            hi=hi.wrapping_add(v.rotate_right(16u32) & mask)
++        }
++        let partial=lo.reduce_add().to_u64() + (hi.reduce_add().to_u64()<<16)
++        total=total.wrapping_add(partial)
++        at=end
++    }
++    for i in at..xs.len() { total=total.wrapping_add(xs[i].to_u64()) }
++    total
++}
++
++/// Opt-in SIMD experiment. The generic reduction is unchanged pending
++/// equal-output performance screening across all native architectures.
++pub fn row_sums_u32_exact_simd(m:u64,n:u64,a:[u32],lda:u64,mut y:[u64]) fails { Error } {
++    if n>MAX_EXACT_U32_SUM_LEN { fail Error.DimensionOverflow }
++    validate_matrix(m,n,lda,a.len())?
++    validate_vec(m,1,y.len())?
++    if n==0u64 {
++        for i in 0u64..m { y[i]=0u64 }
++        return
++    }
++    for i in 0u64..m {
++        let at=i*lda
++        y[i]=sum_u32_split_simd_valid(a[at..at+n])
++    }
++}
+diff --git a/pkg/blas/row_sums_simd_tests.blood b/pkg/blas/row_sums_simd_tests.blood
+new file mode 100644
+index 0000000..d88c802
+--- /dev/null
++++ b/pkg/blas/row_sums_simd_tests.blood
+@@ -0,0 +1,19 @@
++namespace blas
++
++test "exact SIMD split reduction: lanes, block boundary, signed-looking bits and padding" {
++    for n in [0u64,1,7,8,9,15,16,63,64,65,4096,65535,65536,65537,131079] {
++        let m=3u64
++        let lda=n+3u64
++        let a:Vec<u32> = Vec.from_fn(m*lda,|i| -> u32 {
++            if i/lda==0u64 { std.u32.MAX }
++            else { (i.wrapping_mul(2654435761u64)%4294967296u64).to_u32() }
++        })
++        let y=Vec.filled<u64>(m+1,99)
++        let want=y.clone()
++        row_sums_u32_exact(m,n,a,lda,mut want)?
++        row_sums_u32_exact_simd(m,n,a,lda,mut y)?
++        assert y==want
++        assert y[0]==n*4294967295u64
++        assert y[m]==99u64
++    }
++}

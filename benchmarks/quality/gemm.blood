@@ -1,0 +1,31 @@
+namespace gemmquality
+
+pub fn main() needs { std.sys.Stdio } fails { std.sys.IoError, blas.Error } {
+    let out=std.bytes.Bytes.new()
+    for (m,n,k) in [(1u64,512u64,1024u64),(8,128,1024),(32,128,512),(1,4096,1024),(64,128,1024),(128,256,512)] {
+        let a:Vec<i8> = Vec.from_fn(m*k,|i| -> i8 { ((i*19u64%256u64).to_i64()-128i64).to_i8() })
+        let b:Vec<i8> = Vec.from_fn(n*k,|i| -> i8 { ((i*71u64%256u64).to_i64()-128i64).to_i8() })
+        let c=Vec.filled<i64>(m*n,0)
+        for mode in 0u64..2u64 {
+            let elapsed=0u64
+            for r in 0u64..3u64 {
+                a[0]=(-128i64+r.to_i64()).to_i8()
+                let t=std.perf.now_ns()
+                if mode==0u64 {
+                    blas.gemm_i8_exact_bt(m,n,k,a,k,b,k,mut c,n)?
+                } else {
+                    provide { std.tasks.Tasks = std.tasks.PoolTasks } {
+                        blas.gemm_i8_exact_bt_par(m,n,k,a,k,b,k,mut c,n)?
+                    }
+                }
+                elapsed+=std.perf.now_ns()-t
+                let v=c[r%(m*n)]
+                let _=std.u64.black_box((if v<0i64 { -v } else { v }).to_u64())
+            }
+            out.push_str("$m,$n,$k,$mode,$elapsed,0")
+            for v in c { out.push_str(",$v") }
+            out.push_str("\n")
+        }
+    }
+    std.sys.Stdio.write_out(out.view_of())?
+}

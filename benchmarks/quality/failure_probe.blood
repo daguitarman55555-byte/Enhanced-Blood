@@ -1,0 +1,8 @@
+namespace failurequality
+
+pub fn main() needs { std.sys.Stdio } fails { std.sys.IoError } {
+    let xs:Vec<u64>=[7u64]
+    let i=std.u64.black_box(3u64)
+    let v=xs[i]
+    std.sys.Stdio.write_out(std.bytes.of_str("$v\n"))?
+}

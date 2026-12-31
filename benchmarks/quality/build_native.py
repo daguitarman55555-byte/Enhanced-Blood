@@ -34,15 +34,23 @@ def main():
                 if original.count(marker)!=1:raise RuntimeError("benchmark wrapper changed")
                 specialized=original.replace(marker,"    if n==4u64 { blas.row_sums_u32_exact_contiguous4(m,a,mut y)?; return };\n"+marker)
                 variants.append(("blood-specialized-"+a.label,specialized,""))
+                simd=original.replace(marker,"    if n>=16u64 { blas.row_sums_u32_exact_simd(m,n,a,n,mut y)?; return };\n"+marker).replace("                a.sort()","                std.slice.sort_u32_simd(mut a[..])")
+                variants.append(("blood-simd-"+a.label,simd,"native"))
+                sort_only=original.replace("                a.sort()","                std.slice.sort_u32_simd(mut a[..])")
+                variants.append(("blood-sort-simd-"+a.label,sort_only,""))
                 variants.append(("blood-host-"+a.label,original,"native"))
+                if a.label=="enhanced":
+                    variants.extend([("blood-thin-"+a.label,original,""),("blood-full-"+a.label,original,"")])
             for label,source,cpu in variants:
                 env=os.environ.copy()
                 env["BLOOD_CPU"]=cpu
+                env.pop("BLOOD_NO_LTO",None)
+                env["BLOOD_LTO"]="thin" if label.startswith("blood-thin-") else "full" if label.startswith("blood-full-") else "off"
                 (app/"main.blood").write_text(source)
                 exe=dest/label
                 cmd=[b,"build","qualityprobe.main","--db",str(pathlib.Path(tmp)/("db-"+label)),"-o",str(exe)]
                 _,metric=measured(cmd,timeout=900,cwd=up,env=env)
-                records[label]={"command":cmd,"compiler_version":version.decode().strip(),"blood_cpu":cpu or "default",**metric,
+                records[label]={"command":cmd,"compiler_version":version.decode().strip(),"blood_cpu":cpu or "default","blood_lto":env["BLOOD_LTO"],**metric,
                                 "source":source_metrics(app/"main.blood"),"binary_bytes":exe.stat().st_size}
     finally:
         shutil.rmtree(app)

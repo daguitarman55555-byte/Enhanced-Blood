@@ -1,7 +1,7 @@
 name: Enhanced Blood native portability and strict LLVM judge
 on:
   push:
-    branches: [draft/portability-performance-gpu-v013, main]
+    branches: [draft/portability-performance-gpu-v013, draft/competitive-native-v016, main]
   workflow_dispatch:
 permissions:
   contents: read
