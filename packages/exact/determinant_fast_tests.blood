@@ -1,0 +1,31 @@
+namespace exact
+
+test "fraction-free determinant agrees with independent rational elimination" {
+    let cases = 0u64
+    for n in 1u64..9u64 {
+        for seed in 0u64..24u64 {
+            let a = Vec.with_capacity<rational.Rational>(n*n)
+            for i in 0u64..n*n {
+                let numerator = ((i*i*17+i*seed*31+seed*seed*7)%37).to_i64()-18i64
+                let den = if seed%3u64==0u64 { 1i64 } else { ((i*13+seed*7)%19+1u64).to_i64() }
+                a.push(rational.Rational.from_i64(numerator).div_i64(den)?)
+            }
+            // Explicit singular cases including dead pivot columns.
+            if n>1u64 && seed%4u64==0u64 {
+                for j in 0u64..n { a[j]=a[n+j].clone() }
+            }
+            assert determinant(a.view_of(),n)? == determinant_rational(a.view_of(),n)?
+            cases+=1u64
+        }
+    }
+    assert cases==192u64
+}
+
+test "fraction-free determinant handles row pivot and rational sign" {
+    let a = [rational.Rational.zero(),rational.Rational.from_i64(2).div_i64(3)?,rational.Rational.from_i64(5),rational.Rational.from_i64(-7)]
+    assert determinant(a,2u64)? == rational.Rational.from_i64(-10).div_i64(3)?
+    let w = matrix_facts(a,2u64)?
+    assert verify_matrix_facts(a,2u64,w)?
+    w.determinant = w.determinant.neg()
+    assert !verify_matrix_facts(a,2u64,w)?
+}

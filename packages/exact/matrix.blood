@@ -25,7 +25,7 @@ priv fn mat_mul(a: [rational.Rational], b: [rational.Rational], n: u64) -> Vec<r
 }
 
 /// Determinant by elimination with row exchanges.
-priv fn determinant(input: [rational.Rational], n: u64) -> rational.Rational fails { EvalError, std.DivByZero } {
+priv fn determinant_rational(input: [rational.Rational], n: u64) -> rational.Rational fails { EvalError, std.DivByZero } {
     let m = input.to_vec()
     let det = rational.Rational.one()
     for c in 0u64..n {
@@ -48,6 +48,69 @@ priv fn determinant(input: [rational.Rational], n: u64) -> rational.Rational fai
         }
     }
     det
+}
+
+/// Fraction-free Bareiss elimination after clearing each row's denominators.
+/// The fast path is deliberately bounded: each input numerator/denominator has at
+/// most 64 bits, row lcm <= 512 bits and n <= 32. Hadamard bounds each minor
+/// by 2^(32*(576+3)), well inside the solver's 65536-bit output policy.
+/// Other inputs retain the original rational-elimination path and its limits.
+priv fn determinant(input: [rational.Rational], n: u64) -> rational.Rational fails { EvalError, std.DivByZero } {
+    if n == 0u64 { return rational.Rational.one() }
+    if n > 32u64 { return determinant_rational(input,n)? }
+    let a = Vec.with_capacity<std.bigint.BigInt>(n*n)
+    let one = std.bigint.BigInt.one()
+    let scale = one.clone()
+    for r in 0u64..n {
+        let den = one.clone()
+        for c in 0u64..n {
+            let v = input[r*n+c]
+            let (nb,db) = v.bit_lengths()
+            if nb>64u64 || db>64u64 { return determinant_rational(input,n)? }
+            let d = v.den()
+            if d!=one {
+                if den==one { den=move d } else { den=den.mul(d.div(den.gcd(d))?) }
+            }
+            if den.bit_len()>512u64 { return determinant_rational(input,n)? }
+        }
+        if den!=one { scale = scale.mul(den) }
+        for c in 0u64..n {
+            let v = input[r*n+c]
+            if den==one { a.push(v.num()) } else { a.push(v.num().mul(den.div(v.den())?)) }
+        }
+    }
+    let prev = one.clone()
+    let negative = false
+    for k in 0u64..(n-1u64) {
+        let p = k
+        while p<n && a[p*n+k].is_zero() { p+=1u64 }
+        if p==n { return rational.Rational.zero() }
+        if p!=k {
+            for j in k..n { a.swap(p*n+j,k*n+j) }
+            negative = !negative
+        }
+        let pivot = a[k*n+k].clone()
+        let divide = prev!=one
+        let same = pivot==prev
+        for i in (k+1u64)..n {
+            let left = a[i*n+k].clone()
+            for j in (k+1u64)..n {
+                // Even when left=0 the row must be scaled by pivot/prev.
+                if left.is_zero() && same { continue }
+                let numerator = a[i*n+j].mul(pivot).sub(left.mul(a[k*n+j]))
+                if !divide {
+                    a[i*n+j] = move numerator
+                } else {
+                    let (q,rem) = numerator.div_rem(prev)?
+                    if !rem.is_zero() { fail EvalError.Certificate {} }
+                    a[i*n+j] = move q
+                }
+            }
+        }
+        prev = move pivot
+    }
+    let det = a[n*n-1u64].clone()
+    bounded(move rational.Rational.from_bigint_ratio(if negative { det.neg() } else { move det },scale)?)?
 }
 
 /// Faddeev-LeVerrier: characteristic polynomial, determinant and adjugate together, for `n <= 16`.
@@ -89,8 +152,10 @@ pub fn verify_matrix_facts(a: [rational.Rational], n: u64, w: MatrixFacts) -> bo
         for i in 0u64..n { shifted[i * n + i] = shifted[i * n + i].add_i64(k.to_i64()) }
         let d = determinant(shifted.view_of(), n)?
         if d != polynomial_at(w.charpoly.view_of(), rational.Rational.from_u64(k))? { return false }
+        // det(-A)=(-1)^n det(A); reuse the already independent k=0 evaluation.
+        if k==0u64 && w.determinant != (if n%2u64==0u64 { d.clone() } else { d.neg() }) { return false }
     }
-    if w.determinant != determinant(a, n)? || w.trace != w.charpoly[n - 1u64].neg() { return false }
+    if w.trace != w.charpoly[n - 1u64].neg() { return false }
     if w.determinant.is_zero() { return w.inverse.len() == 0u64 }
     if w.inverse.len() != n * n { return false }
     let product = mat_mul(a, w.inverse.view_of(), n)?
