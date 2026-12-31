@@ -6,7 +6,7 @@ mkdir -p build
 blood check exact.main
 blood test packages/exact
 blood build exact.main -o "$PWD/build/exact"
-(cd upstream; blood test pkg/blas/blas_tests.blood pkg/blas/fast_tests.blood pkg/blas/quantized_tests.blood std/sync std/bigint_tests.blood pkg/rational \
+(cd upstream; blood test pkg/blas/blas_tests.blood pkg/blas/fast_tests.blood pkg/blas/quantized_tests.blood pkg/blas/quantized_rows4_tests.blood pkg/blas/row_sums_u32_tests.blood std/sync std/bigint_tests.blood pkg/rational \
     std/bits_tests.blood std/num_checked_tests.blood compiler/own/loop_source_tests.blood compiler/check/untyped_lit_use_tests.blood \
     std/math_tests.blood std/slice_tests.blood std/sort_tests.blood)
 # Programs only the patched compiler accepts, run for their values by both engines.

@@ -1,0 +1,29 @@
+name: Real GPU exact integer proof (manual, no CPU fallback)
+on:
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  device-proof:
+    # Requires a registered, isolated GPU runner owned by the repository maintainer.
+    # Do not add pull_request triggers or run untrusted pull requests on self-hosted hardware.
+    runs-on: [self-hosted, linux, blood-gpu]
+    timeout-minutes: 25
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          submodules: true
+          persist-credentials: false
+      - name: Verify local prerequisites and pinned source
+        run: |
+          set -euo pipefail
+          test "$(git -C upstream rev-parse HEAD)" = 5e39bf1df33b6f948a10ad29dc8060682bf0233d
+          blood --version
+          python3 -c 'import pyopencl, numpy'
+          bash scripts/apply-patches.sh
+          bash scripts/build-probe.sh upstream benchmarks/gpu_exact_probe.blood gpuintproof "$RUNNER_TEMP/gpu-blood" blas
+      - name: GPU vs Blood vs independent integer oracle
+        run: python3 tests/gpu_exact_opencl.py --blood "$RUNNER_TEMP/gpu-blood"
