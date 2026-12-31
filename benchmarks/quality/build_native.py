@@ -28,18 +28,24 @@ def main():
             b=str(pathlib.Path(b).resolve())
             version,_=measured([b,"--version"])
             original=db_source.read_text()
-            variants=[("blood-"+a.label,original)]
+            variants=[("blood-"+a.label,original,"")]
             if a.label!="before":
                 marker="    blas.row_sums_u32_exact(m,n,a,n,mut y)?"
                 if original.count(marker)!=1:raise RuntimeError("benchmark wrapper changed")
                 specialized=original.replace(marker,"    if n==4u64 { blas.row_sums_u32_exact_contiguous4(m,a,mut y)?; return };\n"+marker)
-                variants.append(("blood-specialized-"+a.label,specialized))
-            for label,source in variants:
+                variants.append(("blood-specialized-"+a.label,specialized,""))
+                unrolled=original.replace(marker,"    if n>=16u64 { blas.row_sums_u32_exact_unrolled(m,n,a,n,mut y)?; return };\n"+marker)
+                variants.append(("blood-unrolled-"+a.label,unrolled,""))
+                variants.append(("blood-host-"+a.label,original,"native"))
+                variants.append(("blood-unrolled-host-"+a.label,unrolled,"native"))
+            for label,source,cpu in variants:
+                env=os.environ.copy()
+                env["BLOOD_CPU"]=cpu
                 (app/"main.blood").write_text(source)
                 exe=dest/label
                 cmd=[b,"build","qualityprobe.main","--db",str(pathlib.Path(tmp)/("db-"+label)),"-o",str(exe)]
-                _,metric=measured(cmd,timeout=900,cwd=up)
-                records[label]={"command":cmd,"compiler_version":version.decode().strip(),**metric,
+                _,metric=measured(cmd,timeout=900,cwd=up,env=env)
+                records[label]={"command":cmd,"compiler_version":version.decode().strip(),"blood_cpu":cpu or "default",**metric,
                                 "source":source_metrics(app/"main.blood"),"binary_bytes":exe.stat().st_size}
     finally:
         shutil.rmtree(app)
@@ -69,3 +75,4 @@ def main():
                     *[arg for label in records for arg in ("--exe",label+"="+str(dest/label))],
                     "--report",str(dest/"runtime.json")],check=True)
 if __name__=="__main__":main()
+

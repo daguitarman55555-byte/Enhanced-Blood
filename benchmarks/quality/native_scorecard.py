@@ -3,7 +3,7 @@ Kernel samples, elapsed process time, peak individual process RSS, artifact size
 Every case is reported separately; no cherry-picked geometric mean."""
 import argparse,json,os,pathlib,platform,shutil,signal,statistics,subprocess,tempfile,time
 
-def measured(cmd, timeout=300, cwd=None):
+def measured(cmd, timeout=300, cwd=None, env=None):
     # One direct wait4 per child; one subprocess tree per measurement. RSS is
     # maximum individual process RSS, not the sum of concurrent processes.
     with tempfile.TemporaryDirectory() as d,tempfile.TemporaryFile() as stdout,tempfile.TemporaryFile() as stderr:
@@ -13,7 +13,7 @@ def measured(cmd, timeout=300, cwd=None):
         rss_path=pathlib.Path(d)/"rss"
         launch=[timer,"-f","%M","-o",str(rss_path),"--",*cmd] if timer else cmd
         t=time.perf_counter_ns()
-        p=subprocess.Popen(launch,stdout=stdout,stderr=stderr,cwd=cwd,start_new_session=True)
+        p=subprocess.Popen(launch,stdout=stdout,stderr=stderr,cwd=cwd,env=env,start_new_session=True)
         deadline=time.monotonic()+timeout
         while True:
             pid,status,usage=os.wait4(p.pid,os.WNOHANG)
@@ -108,3 +108,4 @@ def main():
             any(not all(c["at_least_c_parity"].values()) for c in cases)):
         raise SystemExit("FAIL: one or more workloads below C parity, or comparator missing; report retained")
 if __name__=="__main__":main()
+
