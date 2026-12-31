@@ -46,6 +46,9 @@ jobs:
           set -euo pipefail
           bash scripts/apply-patches.sh
           mkdir -p build
+          store="$(mktemp -d "$PWD/build/enhanced-std.XXXXXX")"
+          (cd upstream; blood build --std-store "$store")
+          export BLOOD_STD_STORE="$store"
           blood test packages/exact
           blood build exact.main -o "$PWD/build/exact"
           python3 tests/resultant_oracle.py "$PWD/build/exact"
