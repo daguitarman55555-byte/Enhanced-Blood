@@ -206,9 +206,13 @@ priv fn ModField.degree_set(f: ModField, p: [std.bigint.BigInt]) -> u64 fails { 
     set & every
 }
 
-priv fn integer_content(p: [std.bigint.BigInt]) -> std.bigint.BigInt fails { std.DivByZero } {
+priv fn integer_content(p: [std.bigint.BigInt]) -> std.bigint.BigInt {
     let g = std.bigint.BigInt.zero()
-    for c in p { g = integer_gcd(g, c)? }
+    let one=std.bigint.BigInt.one()
+    for c in p {
+        g = integer_gcd(g,c)
+        if g==one { break }
+    }
     if p[p.len() - 1u64].is_neg() { g.neg() } else { g }
 }
 
@@ -276,7 +280,7 @@ priv fn factor_square_free(input: [std.bigint.BigInt]) -> Vec<Vec<std.bigint.Big
             far[n + 1u64] = std.bigint.BigInt.one()
             for i in pick { product = f.mul(product.view_of(), pieces[i].view_of(), far.view_of())? }
             for i in 0u64..product.len() { if product[i] > half { product[i] = product[i].sub(f.p) } }
-            let c = integer_content(product.view_of())?
+            let c = integer_content(product.view_of())
             for i in 0u64..product.len() { product[i] = product[i].div(c)? }
             if integer_quotient(rest.view_of(), product.view_of())? is .Some(q) {
                 out.push(move product)
