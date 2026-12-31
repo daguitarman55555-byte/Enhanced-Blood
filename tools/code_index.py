@@ -7,11 +7,11 @@ from source text. Text is used only to choose which targets must be asked again 
   code_index.py build  [PATH...]          full or incremental update of build/code-index.json
   code_index.py query  callers|callees|impact|depends|tests|file|find|brief|effects NAME
 """
-import argparse, collections, hashlib, json, os, pathlib, re, sys, time
+import argparse, collections, hashlib, json, os, pathlib, re, shutil, subprocess, sys, time
 sys.path.insert(0,str(pathlib.Path(__file__).resolve().parent))
 from code_map import atomic_write, batches, canonical, identifiers, is_std, reports, run
 
-SCHEMA = "blood-index/1"
+SCHEMA = "blood-index/2"
 KINDS = ("reference","call_or_candidate")
 WORD = re.compile(rb"[A-Za-z_][A-Za-z0-9_]*")
 
@@ -26,6 +26,50 @@ def scan(root, files):
         words[f] = {w.decode() for w in WORD.findall(data)}
     return hashes, words
 
+def digest(path):
+    with path.open("rb") as f:
+        return hashlib.file_digest(f, "sha256").hexdigest()
+
+def workspace_sources(root, own):
+    """Include previously unseen out-of-scope callers and package declarations."""
+    other = {}
+    for directory, dirs, files in os.walk(root, followlinks=False):
+        dirs[:] = sorted(d for d in dirs if d != ".git")
+        for name in files:
+            if name.endswith(".blood"):
+                p = pathlib.Path(directory) / name
+                rel = p.relative_to(root).as_posix()
+                if rel not in own:
+                    other[rel] = digest(p)
+    return other
+
+def store_identity(root):
+    selected = os.environ.get("BLOOD_STD_STORE")
+    if not selected:
+        return ""
+    store = (root/selected).resolve()
+    if store.is_file():
+        return digest(store)
+    h = hashlib.sha256()
+    for p in sorted(store.rglob("*")):
+        if p.is_file():
+            h.update(p.relative_to(store).as_posix().encode())
+            h.update(b"\0")
+            h.update(bytes.fromhex(digest(p)))
+    return h.hexdigest()
+
+def compiler_identity(compiler, root, timeout):
+    # Resolve relative PATH entries as the compiler subprocess (cwd=root) does.
+    search = os.pathsep.join(str(root/p) if not os.path.isabs(p) else p
+                            for p in os.get_exec_path())
+    candidate = str(root/compiler) if os.path.dirname(compiler) else shutil.which(compiler, path=search)
+    if not candidate:
+        raise RuntimeError("Blood compiler not found")
+    executable = pathlib.Path(candidate).resolve()
+    version = subprocess.run([str(executable), "--version"], cwd=root, capture_output=True,
+                             text=True, timeout=timeout, check=True).stdout.strip()
+    return str(executable), version, digest(executable)
+
 def ask(compiler, root, names, by_name, timeout, batch):
     """Incoming edges {(source id, target id): kind} plus lines, for uniquely named targets."""
     edges, lines, extern, missing = {}, {}, {}, set()
@@ -33,10 +77,14 @@ def ask(compiler, root, names, by_name, timeout, batch):
         for part in batches(names,batch):
             rows, absent = reports(run(compiler,root,["show","--callers","--kind",kind,*part],timeout,True))
             missing.update(absent)
+            seen = set()
             for row in rows:
                 ids = by_name.get(row["target"],())
                 if len(ids) != 1:
                     continue
+                if row["target"] not in part:
+                    raise RuntimeError("compiler returned an unrequested target")
+                seen.add(row["target"])
                 target = next(iter(ids))
                 for c in row["callers"]:
                     key = c["file"]+"::"+c["name"]
@@ -44,6 +92,7 @@ def ask(compiler, root, names, by_name, timeout, batch):
                     lines[key] = c.get("line") or 0
                     pair = (key,target)
                     edges[pair] = max(rank,edges.get(pair,0))
+            missing.update(set(part)-seen)
     return edges, lines, extern, missing
 
 def unpack(index):
@@ -70,8 +119,8 @@ def pack(nodes, edges, meta):
                         nodes[k].get("signature",""),nodes[k].get("doc",""),int(bool(nodes[k].get("external")))] for k in order],
             "callers":[sorted(r) for r in callers]}
 
-def build(root, out, paths, include_std, timeout, batch, fresh):
-    compiler = os.environ.get("BLOOD_BIN","blood")
+def build(root, out, paths, include_std, timeout, batch, fresh, heuristic=False):
+    compiler, version, binary_hash = compiler_identity(os.environ.get("BLOOD_BIN","blood"),root,timeout)
     outline = run(compiler,root,["map","--outline","--all",*paths],timeout)
     if not include_std:
         outline = [r for r in outline if not is_std(r["file"])]
@@ -80,8 +129,11 @@ def build(root, out, paths, include_std, timeout, batch, fresh):
         raise RuntimeError("the compiler reported no definitions for this scope")
     own = sorted({n["file"] for n in nodes.values()})
     hashes, words = scan(root,own)
-    unique = sorted(n for n,ids in by_name.items() if len(ids)==1 and not n.startswith("-"))
-    meta = {"paths":paths,"include_std":include_std,"compiler":os.popen(f"{compiler} --version").read().strip()}
+    duplicated = set(duplicates)
+    unique = sorted(n for n,ids in by_name.items() if len(ids)==1 and not ids & duplicated and not n.startswith("-"))
+    other = workspace_sources(root, hashes)
+    meta = {"paths":paths,"include_std":include_std,"compiler":version,"compiler_sha256":binary_hash,
+            "std_store":store_identity(root),"heuristic":heuristic}
     old = None
     if not fresh and out.exists():
         try:
@@ -90,6 +142,7 @@ def build(root, out, paths, include_std, timeout, batch, fresh):
                 old = None
         except (OSError,ValueError):
             old = None
+    full_refresh = old is None
     if old is None:
         names, kept, changed = unique, {}, own
         old_nodes = {}
@@ -114,18 +167,26 @@ def build(root, out, paths, include_std, timeout, batch, fresh):
         now, _ = scan(root,[f for f in ext_hash if (root/f).is_file()])
         dirty |= {f for f in ext_hash if now.get(f)!=ext_hash[f]}
         kept = {(a,b):k for (a,b),k in old_edges.items() if b in nodes and b not in again and a.split("::",1)[0] not in dirty}
-        if any(now.get(f)!=ext_hash[f] for f in ext_hash):
+        external_changed = any(now.get(f)!=ext_hash[f] for f in ext_hash) or old["workspace_other_hashes"]!=other
+        # Lexical invalidation cannot prove all semantic dependencies after an edit. In
+        # strict/default mode requery all targets after any source change; unchanged builds
+        # still reuse every edge and skip all compiler caller queries.
+        if external_changed or (not heuristic and (changed or gone or moved)):
             names, kept = unique, {}
+            full_refresh = True
     fresh_edges, lines, extern, missing = ask(compiler,root,names,by_name,timeout,batch) if names else ({},{},{},set())
+    if old is not None and not full_refresh:
+        missing.update(set(old["unresolved"]) & (set(unique)-set(names)))
     edges = {**kept,**fresh_edges}
     for a,b in edges:
         if a not in nodes:
             nodes[a] = extern.get(a) or old_nodes[a]
     for k,n in nodes.items():
-        n["line"] = lines.get(k) or ((old_nodes.get(k) or {}).get("line") if n["file"] not in changed else 0) or 0
+        n["line"] = lines.get(k) or ((old_nodes.get(k) or {}).get("line") if not full_refresh and n["file"] not in changed else 0) or 0
     outside = sorted({n["file"] for n in nodes.values()}-set(own))
     ext_hashes, _ = scan(root,[f for f in outside if (root/f).is_file()])
-    meta.update(hashes=hashes,external_hashes=ext_hashes,unresolved=sorted(missing|set(duplicates)|{n for n,i in by_name.items() if len(i)!=1}))
+    meta.update(hashes=hashes,external_hashes=ext_hashes,workspace_other_hashes=other,
+                unresolved=sorted(missing|set(duplicates)|(set(by_name)-set(unique))))
     index = pack(nodes,edges,meta)
     atomic_write(out,canonical(index)+"\n")
     return index, {"mode":"full" if old is None else "incremental","changed_files":len(changed),
@@ -206,6 +267,7 @@ def cli():
     b.add_argument("paths",nargs="*")
     b.add_argument("--include-std",action="store_true")
     b.add_argument("--fresh",action="store_true",help="ignore the previous index")
+    b.add_argument("--heuristic",action="store_true",help="opt in to lexical incremental invalidation; may miss semantic edges after edits")
     b.add_argument("--timeout",type=int,default=600)
     b.add_argument("--batch-size",type=int,default=512)
     q = sub.add_parser("query")
@@ -220,13 +282,13 @@ def cli():
         if a.verb=="build":
             if any(x.startswith("-") for x in a.paths) or not 1<=a.batch_size<=4096: p.error("invalid path or batch size")
             start = time.perf_counter()
-            _, info = build(root,out,a.paths,a.include_std,a.timeout,a.batch_size,a.fresh)
+            _, info = build(root,out,a.paths,a.include_std,a.timeout,a.batch_size,a.fresh,a.heuristic)
             print(canonical({**info,"elapsed_ms":round((time.perf_counter()-start)*1000)}))
         else:
             index = json.loads(out.read_text(encoding="utf-8"))
             if index.get("schema")!=SCHEMA: raise ValueError("unsupported index schema; rebuild")
             print(canonical(query(index,a.what,a.name,max(1,a.limit))))
-    except (RuntimeError,OSError,ValueError,KeyError) as exc:
+    except (RuntimeError,OSError,ValueError,KeyError,subprocess.SubprocessError) as exc:
         print(f"code-index: {exc}",file=sys.stderr)
         return 1
     return 0

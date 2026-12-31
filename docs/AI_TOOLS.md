@@ -11,8 +11,11 @@ python3 tools/code_index.py query brief exact.solve_linear
 python3 tools/code_index.py query impact rational.Rational.add
 ~~~
 
-`build` writes `build/code-index.json` (`blood-index/1`) and asks the compiler again only about targets an
-edit can have changed. `--fresh` rebuilds everything; the contract test proves both give the same file.
+`build` writes `build/code-index.json` (`blood-index/2`). The default refreshes all caller edges after a source or manifest edit,
+including newly introduced callers outside the selected scope. Unchanged builds reuse every edge.
+The index fingerprints the compiler executable and selected standard-library store. `--fresh` rebuilds everything.
+`--heuristic` opts into faster lexical invalidation; it may miss semantic dependencies after an edit.
+Rebuild existing version-1 indices. The snapshot assumes the workspace and compiler inputs do not change during the build.
 
 | Query | Answer |
 | --- | --- |

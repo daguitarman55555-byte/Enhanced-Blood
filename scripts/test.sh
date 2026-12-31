@@ -6,7 +6,7 @@ mkdir -p build
 blood check exact.main
 blood test packages/exact
 blood build exact.main -o "$PWD/build/exact"
-(cd upstream; blood test pkg/blas/blas_tests.blood pkg/blas/fast_tests.blood std/sync std/bigint_tests.blood pkg/rational \
+(cd upstream; blood test pkg/blas/blas_tests.blood pkg/blas/fast_tests.blood pkg/blas/quantized_tests.blood std/sync std/bigint_tests.blood pkg/rational \
     std/bits_tests.blood std/num_checked_tests.blood compiler/own/loop_source_tests.blood compiler/check/untyped_lit_use_tests.blood \
     std/math_tests.blood std/slice_tests.blood std/sort_tests.blood)
 # Programs only the patched compiler accepts, run for their values by both engines.
@@ -39,6 +39,7 @@ start code_map python3 tests/code_map_contract.py
 start audit_resume python3 tests/audit_resume_contract.py
 start source_inventory python3 tests/source_inventory_contract.py
 start ai_tools python3 tests/ai_tools_contract.py
+start index_cache_model python3 tests/code_index_cache_model.py
 failed=0
 for i in "${!pids[@]}"; do
     if wait "${pids[$i]}"; then tail -n 1 "$logs/${names[$i]}"; else failed=1; echo "FAILED: ${names[$i]}"; cat "$logs/${names[$i]}"; fi

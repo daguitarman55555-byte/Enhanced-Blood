@@ -1,0 +1,38 @@
+namespace quantbench
+
+@inline(never)
+priv fn reference(m: u64, n: u64, a: [i8], x: [i8], mut out: [i64]) {
+    for i in 0u64..m {
+        let sum: i64 = 0
+        for j in 0u64..n { sum += a[i*n+j].to_i64()*x[j].to_i64() }
+        out[i] = sum
+    }
+}
+
+pub fn main() needs { std.sys.Stdio } fails { std.sys.IoError, blas.Error } {
+    for (m,n) in [(128u64, 512u64), (1024, 4096), (4096, 4096)] {
+        let a: Vec<i8> = Vec.from_fn(m*n, |i| -> i8 { ((i * 19 % 256).to_i64() - 128).to_i8() })
+        let x: Vec<i8> = Vec.from_fn(n, |i| -> i8 { ((i * 71 % 256).to_i64() - 128).to_i8() })
+        let want = Vec.filled<i64>(m, 0)
+        let serial = want.clone()
+        let par = want.clone()
+        let best_ref = std.u64.MAX
+        let best_ser = std.u64.MAX
+        let best_par = std.u64.MAX
+        for _r in 0u64..9 {
+            let t = std.perf.now_ns()
+            reference(m,n,a,x,mut want)
+            best_ref = std.num.min(best_ref, std.perf.now_ns()-t)
+            let t1 = std.perf.now_ns()
+            blas.gemv_i8_exact(m,n,a,n,x,mut serial)?
+            best_ser = std.num.min(best_ser, std.perf.now_ns()-t1)
+            let t2 = std.perf.now_ns()
+            provide { std.tasks.Tasks = std.tasks.PoolTasks } { blas.gemv_i8_exact_par(m,n,a,n,x,mut par)? }
+            best_par = std.num.min(best_par, std.perf.now_ns()-t2)
+            assert want == serial && want == par
+        }
+        let checksum: i64 = 0
+        for value in want { checksum += value }
+        std.sys.Stdio.write_out("$m,$n,$best_ref,$best_ser,$best_par,$checksum\n")?
+    }
+}
