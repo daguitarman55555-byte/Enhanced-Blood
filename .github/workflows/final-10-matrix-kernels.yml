@@ -89,7 +89,7 @@ jobs:
           export BLOOD_STD_STORE="$store"
           cp build/exact "$RUNNER_TEMP/exact-candidate"
           git fetch --depth=1 origin 47f29e72e8baf620bb78b28eb5cf7a57bffb44a1
-          paths=(packages/exact/matrix.blood packages/exact/poly_algebra.blood packages/exact/factor.blood)
+          paths=(packages/exact/matrix.blood packages/exact/poly_algebra.blood packages/exact/factor.blood packages/exact/complex_roots.blood)
           trap 'git restore --source=HEAD -- "${paths[@]}";' EXIT
           for p in "${paths[@]}"; do git show 47f29e72e8baf620bb78b28eb5cf7a57bffb44a1:"$p" > "$p"; done
           # Do not include tests referencing the new private helper in the old build.
