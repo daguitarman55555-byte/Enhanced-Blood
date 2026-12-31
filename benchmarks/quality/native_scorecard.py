@@ -64,6 +64,7 @@ def main():
     p.add_argument("--exe",action="append",required=True,help="LABEL=absolute executable path")
     p.add_argument("--samples",type=int,default=7)
     p.add_argument("--report",type=pathlib.Path,required=True)
+    p.add_argument("--require-no-regression",action="store_true",help="after report, fail if a candidate is over 5% slower than blood-before on any case")
     p.add_argument("--require-parity",action="store_true",help="after writing the report, fail if any Blood case is below 1x best C")
     a=p.parse_args()
     if not 3<=a.samples<=31:p.error("samples 3..31")
@@ -93,13 +94,16 @@ def main():
                         "median_wall_ns":statistics.median(x["wall_ns"] for x in v),
                         "median_peak_rss_kib":statistics.median(x["peak_rss_kib"] for x in v) if all(x["peak_rss_kib"] is not None for x in v) else None,
                         "samples":v} for k,v in resources.items()},
-       "cases":cases,"notes":["C comparator uses equivalent checked shape and exact reduction proof, optimized radix sort; not every possible C algorithm.",
+       "cases":cases,"notes":["C comparator uses equivalent checked shape and exact reduction proof, optimized simple and adaptive radix sort; not every possible C algorithm.",
        "Process wall time includes full output serialization; kernel timing excludes input preparation.",
        "RSS via a fresh GNU time launcher is maximum individual process RSS, not aggregate process tree memory. If GNU time is absent RSS is unavailable. Wall time includes launcher overhead. Linux only."] }
     a.report.parent.mkdir(parents=True,exist_ok=True)
     a.report.write_text(json.dumps(report,indent=2)+"\n")
     for c in cases:print(c["workload"],c["size"],c["mode"],c["median_ns_per_call"],c["speed_vs_best_c"])
     print(f"PASS: {len(cases)} cases, {sum(map(len,expected.values()))} output integers per execution; report {a.report}")
+    if a.require_no_regression and ("blood-before" not in bins or not any(k.startswith("blood-") and k!="blood-before" for k in bins) or
+            any(any(v<1/1.05 for v in c["speed_vs_blood_before"].values()) for c in cases)):
+        raise SystemExit("FAIL: per-case candidate regression greater than 5%, or baseline missing; report retained")
     if a.require_parity and (not any(k.startswith("c-") for k in bins) or not any(k.startswith("blood-") for k in bins) or
             any(not all(c["at_least_c_parity"].values()) for c in cases)):
         raise SystemExit("FAIL: one or more workloads below C parity, or comparator missing; report retained")

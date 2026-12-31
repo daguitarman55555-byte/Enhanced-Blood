@@ -1,5 +1,5 @@
 /* Optimized C comparator: same full-range unsigned data, exact checked shape
-   and prefix bound, four-pass stable radix sort with already-sorted fast path.
+   and prefix bound, stable radix sort with an already-sorted fast path and an optional adaptive descending/skipped-lane path.
    The timed region includes algorithm scratch allocation, excludes input copies. */
 #define _POSIX_C_SOURCE 200809L
 #include <stdint.h>
@@ -33,12 +33,31 @@ static bool rows(size_t m,size_t n,const uint32_t *restrict a,size_t len,uint64_
 __attribute__((noinline))
 static void radix(uint32_t *a,size_t n) {
     size_t i=1;
+#ifdef ADAPTIVE_RADIX
+    if(n<2)return;
+    while(i<n&&a[i-1]==a[i])i++;
+    if(i==n)return;
+    bool ascending=a[i-1]<a[i];
+    for(i++;i<n;i++){
+        if(ascending ? a[i-1]>a[i] : a[i-1]<a[i])break;
+    }
+    if(i==n){
+        if(!ascending)for(i=0;i<n/2;i++){uint32_t x=a[i];a[i]=a[n-1-i];a[n-1-i]=x;}
+        return;
+    }
+    uint32_t varies=0;
+    for(i=1;i<n;i++)varies|=a[i]^a[0];
+#else
     while(i<n&&a[i-1]<=a[i])i++;
     if(i==n||n<2)return;
+#endif
     if(n>SIZE_MAX/sizeof(*a))abort();
     uint32_t *tmp=malloc(n*sizeof(*tmp));if(!tmp)abort();
     uint32_t *src=a,*dst=tmp;
     for(unsigned shift=0;shift<32;shift+=8){
+#ifdef ADAPTIVE_RADIX
+        if(((varies>>shift)&255)==0)continue;
+#endif
         size_t count[256]={0},offset[256];
         for(i=0;i<n;i++)count[(src[i]>>shift)&255]++;
         size_t p=0;
@@ -46,7 +65,10 @@ static void radix(uint32_t *a,size_t n) {
         for(i=0;i<n;i++){uint32_t v=src[i];dst[offset[(v>>shift)&255]++]=v;}
         uint32_t *swap=src;src=dst;dst=swap;
     }
-    /* Four passes leave the result in a. */
+    /* Four passes leave the result in a; skipped lanes may not. */
+#ifdef ADAPTIVE_RADIX
+    if(src!=a)memcpy(a,src,n*sizeof(*a));
+#endif
     free(tmp);
 }
 static volatile uint64_t result_sink;

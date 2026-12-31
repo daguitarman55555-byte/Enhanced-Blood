@@ -39,13 +39,16 @@ def main():
     for compiler in ("gcc","clang"):
         c=shutil.which(compiler)
         if not c:raise RuntimeError(compiler+" missing")
-        label="c-"+compiler
-        exe=dest/label
-        cmd=[c,"-std=c17","-Wall","-Wextra","-Werror","-O3","-march=native",str(c_source),"-o",str(exe)]
-        _,metric=measured(cmd,timeout=300)
         version,_=measured([c,"--version"])
-        records[label]={"command":cmd,"compiler_version":version.decode().splitlines()[0],**metric,
-                        "source":source_metrics(c_source),"binary_bytes":exe.stat().st_size}
+        for adaptive in (False,True):
+            label="c-"+compiler+("-adaptive" if adaptive else "")
+            exe=dest/label
+            cmd=[c,"-std=c17","-Wall","-Wextra","-Werror","-O3","-march=native"]
+            if adaptive:cmd.append("-DADAPTIVE_RADIX")
+            cmd.extend([str(c_source),"-o",str(exe)])
+            _,metric=measured(cmd,timeout=300)
+            records[label]={"command":cmd,"compiler_version":version.decode().splitlines()[0],**metric,
+                            "source":source_metrics(c_source),"binary_bytes":exe.stat().st_size}
     report={"schema":"blood-quality-build/1","blood_obj_cache":os.environ.get("BLOOD_OBJ_CACHE"),
             "blood_jobs":os.environ.get("BLOOD_JOBS"),"records":records,
             "notes":["One observed build per compiler; fresh Blood DB but installed dependencies and OS caches may be warm.",

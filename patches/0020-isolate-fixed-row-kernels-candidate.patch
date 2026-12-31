@@ -1,0 +1,66 @@
+diff --git a/pkg/blas/row_sums_u32.blood b/pkg/blas/row_sums_u32.blood
+--- a/pkg/blas/row_sums_u32.blood
++++ b/pkg/blas/row_sums_u32.blood
+@@ -20,6 +20,26 @@
+     sum_u32_valid(xs)
+ }
+ 
++/// Shape validation is performed by row_sums_u32_exact. Keep the two fixed-width
++/// loops out of the generic loop's register-allocation/inlining decisions.
++@inline(never)
++priv fn rows4_u32_valid(m:u64,a:[u32],mut y:[u64]) {
++    for i in 0u64..m {
++        let at=i*4u64
++        y[i]=a[at].to_u64().wrapping_add(a[at+1u64].to_u64()).wrapping_add(a[at+2u64].to_u64()).wrapping_add(a[at+3u64].to_u64())
++    }
++}
++
++@inline(never)
++priv fn rows8_u32_valid(m:u64,a:[u32],mut y:[u64]) {
++    for i in 0u64..m {
++        let at=i*8u64
++        let lo=a[at].to_u64().wrapping_add(a[at+1u64].to_u64()).wrapping_add(a[at+2u64].to_u64()).wrapping_add(a[at+3u64].to_u64())
++        let hi=a[at+4u64].to_u64().wrapping_add(a[at+5u64].to_u64()).wrapping_add(a[at+6u64].to_u64()).wrapping_add(a[at+7u64].to_u64())
++        y[i]=lo.wrapping_add(hi)
++    }
++}
++
+ /// Exact u64 sums of m rows of n unsigned 32-bit integers, with padding.
+ /// Validate the whole shape first, then prove every per-row sum fits.
+ /// No output is written on shape or worst-case bound failure.
+@@ -31,13 +51,13 @@
+         for i in 0u64..m { y[i]=0u64 }
+         return
+     }
+-    // Width four is a hot small-row case. Avoid creating one slice per
+-    // contiguous row; matrix validation bounds every index and four u32 terms fit u64.
++    // Contiguous fixed-width cases need no per-row slice construction.
+     if n==4u64 && lda==4u64 {
+-        for i in 0u64..m {
+-            let at=i*4u64
+-            y[i]=a[at].to_u64().wrapping_add(a[at+1u64].to_u64()).wrapping_add(a[at+2u64].to_u64()).wrapping_add(a[at+3u64].to_u64())
+-        }
++        rows4_u32_valid(m,a,mut y)
++        return
++    }
++    if n==8u64 && lda==8u64 {
++        rows8_u32_valid(m,a,mut y)
+         return
+     }
+     for i in 0u64..m {
+diff --git a/pkg/blas/row_sums_width8_tests.blood b/pkg/blas/row_sums_width8_tests.blood
+new file mode 100644
+--- /dev/null
++++ b/pkg/blas/row_sums_width8_tests.blood
+@@ -0,0 +1,11 @@
++namespace blas
++
++test "eight-wide exact reduction: maximal terms and unused output" {
++    let a=Vec.filled<u32>(16, std.u32.MAX)
++    for i in 8u64..16 { a[i]=i.to_u32() }
++    let y=Vec.filled<u64>(3,99)
++    row_sums_u32_exact(2,8,a,8,mut y)?
++    assert y==[34359738360u64,92u64,99u64]
++    row_sums_u32_exact(0,8,[],8,mut y)?
++    assert y==[34359738360u64,92u64,99u64]
++}

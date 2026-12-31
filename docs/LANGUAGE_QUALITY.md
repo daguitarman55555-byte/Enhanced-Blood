@@ -80,3 +80,16 @@ entry per symbol and uses qualified-name fallback; this reduces graph-constructi
 by approximately 54–57% versus the first batch implementation in local paired measurements.
 
 Independent monotonic-scan model completed 379,504 classifications and reversals with zero discrepancies. Native execution and paired performance remain required.
+
+## First paired native candidate results and next revision
+
+On the same host patch 0019 improved four-wide reduction 3.28x, presorted 256/16384 items 1.29x/1.52x,
+and reversed 256/16384 items 1.43x/1.71x relative to prior Blood. All full outputs matched.
+However width 8 was 0.83x, and random 256-item sorting 0.94x; these misses are not hidden.
+Patch 0020 isolates the fixed-width kernels and adds an eight-wide specialization. It remains an
+unverified performance candidate. The scorecard adds a stricter comparator: GCC and Clang now each
+build both simple and adaptive C radix variants (adaptive detects descending input and skips uniform
+byte lanes). The original 15.27x reverse-sort advantage was over the simple comparator, and must not
+be extrapolated to adaptive C. Both C variants passed the independent Python oracle locally.
+A `--require-no-regression` option rejects greater than 5% per-case slowdowns relative to
+`blood-before` after preserving the report; exploratory CI logs the raw ratios for review.
