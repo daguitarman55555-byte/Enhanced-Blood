@@ -1,0 +1,39 @@
+namespace slbench
+priv fn next(mut s: u64) -> u64 { s = s ^ (s >> 12); s = s ^ (s << 25); s = s ^ (s >> 27); std.u64.wrapping_mul(s, 0x2545_f491_4f6c_dd1du64) }
+priv fn run<T: std.Ord + std.Copy>(name: str, n: u64, mut out: str, make: |u64| -> T) {
+    let best: u64 = std.u64.MAX
+    let reps: u64 = 2_000_000 / n + 1
+    let seed: u64 = 88172645463325252
+    for _r in 0u64..5u64 {
+        let spent: u64 = 0
+        for _k in 0u64..reps {
+            let a: Vec<T> = Vec.with_capacity<T>(n)
+            for _i in 0u64..n { a.push(make(next(mut seed))) }
+            let t = std.perf.now_ns()
+            a.sort()
+            spent += std.perf.now_ns() - t
+            let _ = std.u64.black_box(a.len())
+        }
+        best = std.num.min(best, spent * 1000 / (reps * n))
+    }
+    out.push("$name $n $best ps/item\n")
+}
+pub fn main() needs { std.sys.Stdio } fails { std.sys.IoError } {
+    let out = ""
+    for n in [100u64, 10_000u64, 1_000_000u64] {
+        run<u64>("u64", n, mut out, |r: u64| -> u64 { r })
+        run<i32>("i32", n, mut out, |r: u64| -> i32 { (r >> 32).to_u32().to_i32() })
+        run<u8>("u8", n, mut out, |r: u64| -> u8 { (r >> 56).to_u8() })
+    }
+    let best: u64 = std.u64.MAX
+    for _r in 0u64..7u64 {
+        let seed: u64 = 88172645463325252
+        let sum = 0.0f64
+        let t = std.perf.now_ns()
+        for _i in 0u64..1_000_000u64 { sum += std.f64.from_bits((next(mut seed) >> 12) | 0x3ff0_0000_0000_0000u64).ln() }
+        best = std.num.min(best, std.perf.now_ns() - t)
+        let _ = std.f64.black_box(sum)
+    }
+    out.push("ln ${best / 1000} ps/call\n")
+    std.sys.Stdio.write_out(out)?
+}

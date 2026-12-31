@@ -1,0 +1,29 @@
+kind: deadlock
+split: tune
+timeout: 3
+engines: vm
+values: 
+=== a.blood
+namespace pipe
+
+pub fn sum_all(n: u64) -> u64 needs { std.tasks.Tasks } {
+    let ch: std.sync.Channel<u64> = std.sync.Channel.new(0)
+    let total: u64 = 0
+    scope {
+        let feeder = fork {
+            for i in 0..n { let _ = ch.try_send(i) } //!BUG
+        }
+        for _ in 0..n + 1 {
+            total += ch.recv() ?? 0 //!FAIL
+        }
+        std.tasks.Task.join_ok(move feeder)
+    }
+    std.sync.Channel.release(move ch)
+    total
+}
+=== a_tests.blood
+namespace pipe
+
+test "sums a channel" {
+    provide { std.tasks.Tasks.Deterministic } { assert sum_all(3) == 3 }
+}

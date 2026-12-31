@@ -19,7 +19,7 @@ def has(src,dest):
     return any(a.endswith("::"+src) and b.endswith("::"+dest) and k=="call_or_candidate" for a,b,k in edges)
 assert has("exact.dispatch","exact.solve_linear")
 assert has("exact.dispatch","exact.verify_linear")
-assert has("exact.main","exact.dispatch")
+assert has("exact.main","exact.answer") and has("exact.answer","exact.dispatch")
 assert has("exact.solve_linear","exact.bounded")
 assert any(e["from"]=="packages/exact" and e["to"]=="upstream/pkg/rational" for e in g["module_edges"])
 assert any(n["kind"]=="test" for n in g["nodes"])

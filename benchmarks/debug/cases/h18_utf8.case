@@ -1,0 +1,17 @@
+kind: utf8 boundary
+split: held
+values: 2
+=== a.blood
+namespace label
+
+pub fn shorten(s: str, max: u64) -> str {
+    let end = if s.len() < max { s.len() } else { max } //!BUG
+    s[0..end].clone() //!FAIL
+}
+=== a_tests.blood
+namespace label
+
+test "shortens" {
+    assert shorten("abcdef", 3) == "abc"
+    assert shorten("né", 2) == "n"
+}

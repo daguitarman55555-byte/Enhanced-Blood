@@ -1,0 +1,27 @@
+kind: helper assert
+split: held
+values: abc
+=== a.blood
+namespace trim
+
+pub fn trim_end(s: str) -> str {
+    let n = s.len()
+    while n > 0 && s.byte(n - 1) == ' ' { n -= 1 } //!BUG
+    s[0..n].clone()
+}
+=== a_tests.blood
+namespace trim
+
+priv fn same(got: str, want: str) {
+    assert got == want //!FAIL
+}
+
+priv fn trims(raw: str, want: str) {
+    same(trim_end(raw), want)
+}
+
+test "trims ends" {
+    trims("a", "a")
+    trims("ab  ", "ab")
+    trims("abc\t", "abc")
+}

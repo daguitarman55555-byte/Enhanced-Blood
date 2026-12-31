@@ -5,6 +5,15 @@ pub enum EvalError {
     Syntax { at: u64 },
     Limit {},
     NonIntegerExponent {},
+    /// An order, size or count argument is negative or not an integer.
+    NotCount {},
+    /// A real function was applied outside its domain, such as the square root of a negative number.
+    Domain {},
+    UnknownName { at: u64 },
+    /// A numeric value was needed but the expression has a variable.
+    FreeVariable {},
+    /// The working precision cannot separate a value from zero; internal to `enclose`.
+    Undecided {},
     Unsupported {},
     Certificate {},
 }
@@ -98,6 +107,13 @@ priv fn expression(src: [u8], mut p: Parser, min_bp: u64, depth: u64, syntax_onl
             lhs.div(rhs)?
         } else {
             if !rhs.is_int() { fail EvalError.NonIntegerExponent {} }
+            // 0 and +-1 have constant-size powers for every integer exponent.
+            if lhs.is_int() && lhs.bit_lengths().0 <= 1u64 {
+                if lhs.is_zero() && rhs.is_neg() { fail std.DivByZero {} }
+                let even = rhs.num().trailing_zeros() is .Some(z) && z > 0u64
+                lhs = if rhs.is_zero() || (lhs.is_neg() && even) { rational.Rational.one() } else { lhs }
+                continue
+            }
             let (bits, _) = rhs.bit_lengths()
             if bits > 11u64 { fail EvalError.Limit {} }
             let (exp, _) = rhs.to_ratio_i64()?
@@ -131,6 +147,11 @@ pub fn evaluate(input: str) -> rational.Rational fails { EvalError, std.Malforme
     evaluate_mode(input, false) catch {
         EvalError.Syntax { at } => { fail EvalError.Syntax { at } },
         EvalError.Limit {} => { fail EvalError.Limit {} },
+        EvalError.NotCount {} => { fail EvalError.NotCount {} },
+        EvalError.Domain {} => { fail EvalError.Domain {} },
+        EvalError.UnknownName { at } => { fail EvalError.UnknownName { at } },
+        EvalError.FreeVariable {} => { fail EvalError.FreeVariable {} },
+        EvalError.Undecided {} => { fail EvalError.Undecided {} },
         EvalError.Unsupported {} => { fail EvalError.Unsupported {} },
         EvalError.Certificate {} => { fail EvalError.Certificate {} },
         EvalError.NonIntegerExponent {} => {

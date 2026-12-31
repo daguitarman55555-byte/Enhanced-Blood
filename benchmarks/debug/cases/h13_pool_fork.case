@@ -1,0 +1,25 @@
+kind: forked task
+split: held
+engines: native
+values: 25 | 100
+=== a.blood
+namespace jobs
+
+pub fn score(x: u64) -> u64 {
+    let base = x * x
+    if x > 4 { base -= 100 } //!BUG //!FAIL
+    base
+}
+
+pub fn scores(xs: Vec<u64>) -> Vec<u64> needs { std.tasks.Tasks } {
+    std.tasks.par_map(xs, { x => score(x) })
+}
+=== a_tests.blood
+namespace jobs
+
+test "squares six numbers" {
+    let xs: Vec<u64> = [1, 2, 3, 4, 5, 6]
+    provide { std.tasks.PoolTasks } {
+        assert scores(xs) == [1, 4, 9, 16, 25, 36]
+    }
+}

@@ -1,0 +1,45 @@
+namespace bigbench
+
+priv fn pseudo(seed: u64, limbs: u64) -> std.bigint.BigInt {
+    let s = std.text.with_capacity(limbs * 16u64)
+    let x = seed
+    for i in 0u64..limbs {
+        x = x.wrapping_mul(6364136223846793005u64).wrapping_add(1442695040888963407u64)
+        let v = (x ^ (x >> 29u64)) | (1u64 << 63u64)
+        s.push(std.bigint.BigInt.from_u64(v).to_str_radix(16u32))
+    }
+    std.bigint.BigInt.parse_radix(s, 16u32) ?? std.bigint.BigInt.zero()
+}
+
+/// `op,limbs,ns_per_op,check` rows. Each sample repeats the operation until 20 ms pass; the
+/// checksum lets two builds confirm that they computed the same values.
+pub fn main() needs { std.sys.Stdio, std.sys.Env } fails { std.sys.IoError, std.DivByZero, std.Malformed, std.Overflow } {
+    let args = std.os.args()
+    let ops = args[0]
+    let sizes = args[1].split(",")
+    for size in sizes {
+        let n = std.num.parse_u64(size)?
+        let a = pseudo(11u64, n)
+        let b = pseudo(77u64, n)
+        let wide = pseudo(5u64, 2u64 * n)
+        let text = a.to_str()
+        for op in ops.split(",") {
+            let check = 0u64
+            let reps = 0u64
+            let start = std.perf.now_ns()
+            let el = 0u64
+            while reps < 1u64 || (el < 20_000_000u64) {
+                let r = if op == "mul" { a.mul(b) }
+                    else if op == "sqr" { a.mul(a) }
+                    else if op == "div" { wide.div(b)? }
+                    else if op == "divrem" { let (_q, m) = wide.div_rem(b)?; m }
+                    else if op == "str" { std.bigint.BigInt.from_u64(std.Hash.hash(a.to_str())) }
+                    else { std.bigint.BigInt.parse(text)? }
+                check = std.Hash.hash(r).black_box()
+                reps += 1u64
+                el = std.perf.now_ns() - start
+            }
+            std.sys.Stdio.write_out("${op},${n},${el / reps},${check}\n")?
+        }
+    }
+}

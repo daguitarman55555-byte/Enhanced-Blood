@@ -1,0 +1,1001 @@
+diff --git a/apps/bbench/binary/ldd.blood b/apps/bbench/binary/ldd.blood
+index 1165ee82e..f0145ac5c 100644
+--- a/apps/bbench/binary/ldd.blood
++++ b/apps/bbench/binary/ldd.blood
+@@ -192,7 +192,7 @@ priv fn is_ld_loader_key(key: str) -> bool {
+         || key == "GLIBC_TUNABLES"
+ }
+ 
+-priv fn env_entry_key(entry: str) -> str {
++priv fn env_entry_key(entry: str) -> view str {
+     let eq: u64 = std.text.find_byte_in(entry, 0u64, entry.len(), '=')
+     if eq < entry.len() { entry[0..eq] } else { "" }
+ }
+@@ -235,7 +235,7 @@ fn build_ldd_env(inherited: [str], child_env: Option<[str]>) -> LddEnv {
+     let preload: str = env_value_of(eff, "LD_PRELOAD") ?? ""
+     let audit: str = env_value_of(eff, "LD_AUDIT") ?? ""
+     let has_loader_env: bool = for entry in eff {
+-        let key: str = env_entry_key(entry)
++        let key = env_entry_key(entry)
+         if is_ld_loader_key(key) && (env_value_of(eff, key) ?? "").len() > 0u64 {
+             break true
+         }
+@@ -250,7 +250,7 @@ fn build_ldd_env(inherited: [str], child_env: Option<[str]>) -> LddEnv {
+         }
+     }
+     for entry in eff {
+-        let key: str = env_entry_key(entry)
++        let key = env_entry_key(entry)
+         if !is_ld_loader_key(key) || key == "LD_AUDIT" {
+             continue
+         }
+diff --git a/apps/bjq/builtins/shapes.blood b/apps/bjq/builtins/shapes.blood
+index e10434446..b5439bb77 100644
+--- a/apps/bjq/builtins/shapes.blood
++++ b/apps/bjq/builtins/shapes.blood
+@@ -826,7 +826,7 @@ priv fn word_ignoring_case(s: str, word: str) -> bool {
+ }
+ 
+ /// The C-string boundary used by jq for JSON atom parsing and error previews.
+-priv fn before_nul(s: str) -> str {
++priv fn before_nul(s: str) -> view str {
+     match std.text.find_byte_from(s, 0u64, |c| c == 0u8) {
+         Option.Some(at) => s[0..at],
+         Option.None => s[0..s.len],
+diff --git a/apps/bjq/query/modules.blood b/apps/bjq/query/modules.blood
+index 208a5a986..31b92c2f1 100644
+--- a/apps/bjq/query/modules.blood
++++ b/apps/bjq/query/modules.blood
+@@ -96,7 +96,7 @@ priv fn module_header(mut p: Parser) -> Header fails { Fault } {
+             if !p.eat_word("as") { fail unexpected(p, ", expecting as") }
+             p.skip()
+             data = p.eat('$')
+-            let ident = p.word().clone()
++            let ident = p.word()
+             if ident.len == 0 { fail unexpected(p, ", expecting IDENT") }
+             move ident
+         } else { "" }
+diff --git a/apps/bjq/query/parser.blood b/apps/bjq/query/parser.blood
+index c542d1d67..7b1fe088a 100644
+--- a/apps/bjq/query/parser.blood
++++ b/apps/bjq/query/parser.blood
+@@ -98,7 +98,7 @@ pub fn Parser.word(mut p: Parser) -> str {
+         let c = if start > 0 { p.src.byte(start - 1) } else { 0u8 }
+         p.last = .Some(if c == '$' || c == '.' || c == '@' { start - 1 } else { start })
+     }
+-    p.src[start..p.at]
++    p.src[start..p.at].clone()
+ }
+ 
+ pub fn Parser.at_word(p: Parser, w: str) -> bool {
+@@ -612,7 +612,7 @@ priv fn parse_label(mut p: Parser) -> NodeId fails { Fault } {
+     p.nest()?
+     p.skip()
+     if !p.eat('$') || !is_word_start(p.peek()) { fail unexpected(p, ", expecting BINDING") }
+-    let name = p.word().clone()
++    let name = p.word()
+     p.skip()
+     p.expect('|')?
+     let expr = p.add(Node.FreshLabel)
+@@ -636,7 +636,7 @@ priv fn parse_break(mut p: Parser) -> NodeId fails { Fault } {
+     if !p.eat('$') || !is_word_start(p.peek()) {
+         fail with_note(p, unexpected(p, ", expecting BINDING"), start, "break requires a label to break to")
+     }
+-    let label = p.word().clone()
++    let label = p.word()
+     let i = p.scopes.len()
+     while i > 0 {
+         i -= 1
+@@ -667,7 +667,7 @@ priv fn parse_declarations(mut p: Parser) fails { Fault } {
+         p.nest()?
+         p.skip()
+         if !is_word_start(p.peek()) { fail unexpected(p, ", expecting IDENT") }
+-        let name = p.word().clone()
++        let name = p.word()
+         let params: Vec<Param> = []
+         let values = 0u64
+         p.skip()
+@@ -681,7 +681,7 @@ priv fn parse_declarations(mut p: Parser) fails { Fault } {
+                     ParamKind.Val { slot }
+                 } else { ParamKind.Filter }
+                 if !is_word_start(p.peek()) { fail unexpected(p, ", expecting IDENT or BINDING") }
+-                let pname = p.word().clone()
++                let pname = p.word()
+                 params.push(Param { name: pname, kind })
+                 p.skip()
+                 if !p.eat(';') { break }
+diff --git a/apps/bjq/query/primary.blood b/apps/bjq/query/primary.blood
+index a97434e53..c565462b1 100644
+--- a/apps/bjq/query/primary.blood
++++ b/apps/bjq/query/primary.blood
+@@ -42,7 +42,7 @@ priv fn parse_patterns(mut p: Parser, mut names: Vec<Binding>) -> Pattern fails
+ priv fn parse_pattern(mut p: Parser, mut names: Vec<Binding>) -> Pattern fails { Fault } {
+     p.skip()
+     if p.eat('$') {
+-        let name = p.word().clone()
++        let name = p.word()
+         if name.len == 0 { fail compile("expected a variable name in a pattern") }
+         return bind_slot(mut names, name)
+     }
+@@ -64,7 +64,7 @@ priv fn parse_pattern(mut p: Parser, mut names: Vec<Binding>) -> Pattern fails {
+     loop {
+         p.skip()
+         let key: Key = if p.eat('$') {
+-            let name = p.word().clone()
++            let name = p.word()
+             if name.len == 0 { fail compile("expected a variable name in a pattern") }
+             fields.push(PatField { key: .Name { text: name.clone() }, pat: bind_slot(mut names, name.clone()) })
+             p.skip()
+@@ -82,7 +82,7 @@ priv fn parse_pattern(mut p: Parser, mut names: Vec<Binding>) -> Pattern fails {
+                 .Interp { node } => .Expr { node },
+             }
+         } else if is_word_start(p.peek()) {
+-            .Name { text: p.word().clone() }
++            .Name { text: p.word() }
+         } else {
+             fail unexpected(p, "")
+         }
+@@ -118,7 +118,7 @@ priv fn parse_field_on(mut p: Parser, base: NodeId) -> NodeId fails { Fault } {
+             },
+         }
+     } else if is_word_start(c) {
+-        let name: str = p.word().clone()
++        let name: str = p.word()
+         let optional: bool = p.eat_opt_q()
+         let seg: NodeId = p.add(Node.Field { name, optional })
+         if p.nodes[base.raw] is Node.Identity { seg } else { p.add(Node.Pipe { left: base, right: seg }) }
+@@ -432,7 +432,7 @@ priv fn formatter_named(w: str) -> Option<Formatter> {
+ priv fn parse_format(mut p: Parser) -> NodeId fails { Fault } {
+     if !is_word_char(p.peek_at(1)) { fail unexpected_term(p) }
+     p.at += 1
+-    let w = p.word().clone()
++    let w = p.word()
+     let format = p.add(Node.Literal { value: .Str(move w) })
+     let saved: u64 = p.at
+     p.skip()
+@@ -518,7 +518,7 @@ priv fn parse_object(mut p: Parser) -> NodeId fails { Fault } {
+             entries.push(Entry { key: Key.Expr { node }, value })
+         } else if c == 36u8 {
+             p.at = p.at + 1u64
+-            let name: str = p.word().clone()
++            let name: str = p.word()
+             if name == "" { fail compile("expected a variable name after a dollar sign") }
+             let var_node: NodeId = p.var_node(name)?
+             p.skip()
+@@ -553,7 +553,7 @@ priv fn parse_object(mut p: Parser) -> NodeId fails { Fault } {
+                 },
+             }
+         } else if is_word_start(c) {
+-            let name: str = p.word().clone()
++            let name: str = p.word()
+             p.skip()
+             if p.eat(58u8) {
+                 let value = parse_stages(mut p, .Member)?
+diff --git a/apps/bjq/value/compare.blood b/apps/bjq/value/compare.blood
+index 389e76727..881f1c96d 100644
+--- a/apps/bjq/value/compare.blood
++++ b/apps/bjq/value/compare.blood
+@@ -381,7 +381,7 @@ priv fn number_eq(a: str, b: str) -> bool {
+ priv fn canonical_int(text: str) -> str {
+     let i: u64 = int_sig_start(text)
+     let digits: str = text[i..text.len]
+-    if int_is_neg(text, i) { "-".concat(digits) } else { digits }
++    if int_is_neg(text, i) { "-".concat(digits) } else { digits.clone() }
+ }
+ 
+ priv fn is_plain_int(text: str) -> bool {
+diff --git a/compiler/check/call.blood b/compiler/check/call.blood
+index 5954a2c7f..f5e1a3dbf 100644
+--- a/compiler/check/call.blood
++++ b/compiler/check/call.blood
+@@ -270,7 +270,7 @@ priv fn call_with_hint(
+                         let n = expr(env, mut s, rr)?
+                         raise_covered(env, mut s, rr, n)?
+                         let (recv_cty, recv_wire) = dot_recv_info(env, mut s, n, at)?
+-                        if name == "to_owned" && to_owned_types(s, recv_wire, at)? is Option.Some((view_t, owned_t)) {
++                        if name == "to_owned" && to_owned_types(env, mut s, recv_cty, recv_wire, at)? is Option.Some((view_t, owned_t)) {
+                             return to_owned_call(env, mut s, r, n, view_t, owned_t, type_args, args)?
+                         }
+                         match dot_head(mut s.elab.inf, s.b.g.types, env.sigs, recv_cty) {
+diff --git a/compiler/check/call/dot.blood b/compiler/check/call/dot.blood
+index 246887d3d..94635932f 100644
+--- a/compiler/check/call/dot.blood
++++ b/compiler/check/call/dot.blood
+@@ -249,11 +249,20 @@ priv fn dot_view_elem(types: blood.Types, id: blood.TyId, at: blood.Site) -> blo
+ 
+ /// The owned type `.to_owned()` makes of a receiver, beside the receiver's own type: what a view
+ /// looks at (`dot_view_elem`), and any other value's own type, as `.clone()` gives. `None` for a
+-/// slice or a view of one, which owns nothing of its type: `.to_vec()` (`std.slice.to_vec`) copies it.
+-pub fn to_owned_types(s: State, recv: Option<blood.TyId>, at: blood.Site) -> Option<(blood.TyId, blood.TyId)> fails { blood.Unsupported } {
++/// slice or a view of one, which owns nothing of its type: `.to_vec()` (`std.slice.to_vec`) copies it,
++/// and for an owned value whose type declares its own `.to_owned()`.
++pub fn to_owned_types(env: Env, mut s: State, recv_cty: blood.TyId, recv: Option<blood.TyId>, at: blood.Site) -> Option<(blood.TyId, blood.TyId)> fails { blood.Unsupported } {
+     let .Some(t) = recv else { return .None }
+     let out = dot_view_elem(s.b.g.types, t, at)?
+-    if s.b.g.types.nodes[blood.Ordinal.index(out)] is blood.TyNode.Slice { .None } else { .Some((t, out)) }
++    if s.b.g.types.nodes[blood.Ordinal.index(out)] is blood.TyNode.Slice || (out.eq(t) && dot_declares(env, mut s, recv_cty, "to_owned")) { .None } else { .Some((t, out)) }
++}
++
++/// Whether the nominal type of `recv` declares a companion `member` of its own.
++priv fn dot_declares(env: Env, mut s: State, recv: blood.TyId, member: str) -> bool {
++    let .Known { head: .Nominal { row } } = dot_head(mut s.elab.inf, s.b.g.types, env.sigs, recv) else { return false }
++    if row.to_u64() >= env.sigs.defs.len() { return false }
++    let own = env.sigs.defs[row.to_u64()]
++    env.open.dots.any(|d| d.member == member && !d.derived && d.owner is .Nominal { hash } && hash.eq(own))
+ }
+ 
+ /// `.to_owned()` on the checked value `n` of type `t`: an owned value (`view str` to `str`, `view T`
+diff --git a/compiler/check/dot_tests.blood b/compiler/check/dot_tests.blood
+index e9b667619..a66922448 100644
+--- a/compiler/check/dot_tests.blood
++++ b/compiler/check/dot_tests.blood
+@@ -465,6 +465,8 @@ test "`.to_owned()` owns every value, and a slice is sent to `.to_vec()`" {
+     let _ = ob_check_program("fn probe(s: str) -> str { s.to_owned() }")?
+     let _ = ob_check_program("fn probe(s: view str) -> str { s.to_owned() }")?
+     let _ = ob_check_program("struct P { name: str }\nfn probe(p: P) -> P { p.to_owned() }")?
++    // A type's own `.to_owned()` wins, with its own result type.
++    let _ = ob_check_program("struct Q { n: u64 }\nstruct Own { n: u64 }\nfn Q.to_owned(q: Q) -> Own { Own { n: q.n } }\nfn probe(q: Q) -> Own { q.to_owned() }")?
+     let slice = try { let _ = ob_check_program("fn probe(xs: [u64]) -> u64 { xs.to_owned().len }")?; "ok" } catch {
+         blood.Rejected { diags } => if diags[0].args[0] is blood.DiagArg.Word { text } { text.clone() } else { "" }
+         blood.Unsupported { .. } => "unsupported"
+diff --git a/compiler/check/refine_tests.blood b/compiler/check/refine_tests.blood
+index d91313071..847950abb 100644
+--- a/compiler/check/refine_tests.blood
++++ b/compiler/check/refine_tests.blood
+@@ -2347,7 +2347,7 @@ fn fwd_last(s: view (view NonEmpty), g: () -> u64) -> u64 { last(g, s) }
+         ("pub fn t(s: view (view (view NonEmpty))) -> u64 { first(s) { 1 } }", .Expanded),
+         ("pub fn t(s: view (view (view NonEmpty))) -> u64 { last({ => 1 }, s) }", .Closed),
+         ("pub fn t(s: view (view (view NonEmpty))) -> u64 { last({ => 1 }, s) }", .Expanded),
+-        ("pub fn t(s: view (view NonEmpty)) -> str { s }", .Closed),
++        ("pub fn t(s: view (view NonEmpty)) -> view str { s }", .Closed),
+         ("pub fn t(s: view (view NonEmpty)) -> u64 { return 0\n first(s) { 1 } }", .Closed),
+         ("pub fn t(s: view (view NonEmpty)) -> u64 { first(id_vv(return 0)) { 1 } }", .Closed),
+     ]
+diff --git a/compiler/check/return_owner_tests.blood b/compiler/check/return_owner_tests.blood
+index f29b40772..a25083574 100644
+--- a/compiler/check/return_owner_tests.blood
++++ b/compiler/check/return_owner_tests.blood
+@@ -69,7 +69,8 @@ test "a read adds at most one view, including after substitution" {
+         "fn t(f: (view (view u64)) -> u64, n: u64) -> u64 { f(n) }",
+     ] { assert ret_view_verdict(src) == "check:type_mismatch" }
+     assert ret_view_verdict("fn f(v: view (view u64)) -> u64 { v }\nfn t(w: view u64) -> u64 { f(w) }") == "accepted"
+-    assert ret_view_verdict("fn t(s: view (view str)) -> str { s }") == "accepted"
++    assert ret_view_verdict("fn t(s: view (view str)) -> str { s }") == "check:type_mismatch"
++    assert ret_view_verdict("fn t(s: view (view str)) -> view str { s }") == "accepted"
+     assert ret_view_verdict("fn f(s: str) {}\nfn t(s: view str) { f(s) }") == "accepted"
+ }
+ 
+@@ -91,12 +92,12 @@ test "trait dispatch checks the pair required by a bare Self" {
+     assert ret_view_verdict("${tr}fn t(x: view str) -> u64 { Len.size(x) }") == "accepted"
+ }
+ 
+-test "a body still returns a view's plain bits, its str, a view, or a stated owned copy" {
++test "a body still returns a view's plain bits, a view, or a stated owned copy" {
+     let kept: Vec<str> = [
+         "fn t(v: view u64) -> u64 { v }",
+         "fn t(v: view (u64, u64)) -> (u64, u64) { v }",
+         "@derive(Copy) struct P { a: u64 }\nfn t(v: view P) -> P { v }",
+-        "fn t(v: view str) -> str { v }",
++        "fn t(v: view str) -> view str { v }",
+         "fn t(v: view buf<u64>) -> view buf<u64> { v }",
+         "fn t(v: view buf<u64>) -> buf<u64> { v.to_owned() }",
+         "fn t(v: view buf<u64>) -> buf<u64> { std.buf_new<u64>() }",
+@@ -149,7 +150,7 @@ test "view copy types, view str, view-of-view reborrow, and explicit clone or to
+         "fn t(vv: view (view u64)) -> u64 { vv }",
+         "fn t(vv: view (view u64)) -> u64 { vv.to_owned() }",
+         "@derive(Copy) struct P { a: u64 }\nfn t(v: view P) -> P { let _ = 0u64; v }",
+-        "fn t(v: view str) -> str { let _ = 0u64; v }",
++        "fn t(v: view str) -> str { let _ = 0u64; v.to_owned() }",
+         "fn apply(f: || -> u64) -> u64 { f() }\nfn t(v: view u64) -> u64 { apply(|| v) }",
+         "fn apply(f: || -> str) -> str { f() }\nfn t(v: view str) -> str { apply(|| v) }",
+         "fn t(vv: view (view std.Vec<u64>)) -> view std.Vec<u64> { vv }",
+diff --git a/compiler/check/stage/body.blood b/compiler/check/stage/body.blood
+index 4b245e97f..4da5a2caf 100644
+--- a/compiler/check/stage/body.blood
++++ b/compiler/check/stage/body.blood
+@@ -796,9 +796,8 @@ priv fn coerce_unview_copy(
+ 
+ /// A body's value lands as its result, where only an exact match is a no-op: any `view T` value
+ /// (place, block, branch, call, or `(view (view T)).to_owned()`) for a non-view owned `T` result
+-/// would be copied out of the borrow. That implicit copy is safe only when `ret` is `str` or
+-/// `copy` bits (`view_unview_allowed`); anything else — a buffer, a `Vec`, or an affine struct —
+-/// is refused here rather than made owned unseen.
++/// would be copied out of the borrow. That is free only for `copy` bits (`view_unview_allowed`);
++/// anything else, a `str` included, is refused here rather than made owned unseen.
+ pub fn stage_result_owned(env: Env, mut s: State, root: u32, at: blood.Site) fails { blood.Rejected, blood.Unsupported } {
+     let ret = s.ret
+     let found = node_ty(mut s, root)?
+@@ -807,9 +806,9 @@ pub fn stage_result_owned(env: Env, mut s: State, root: u32, at: blood.Site) fai
+     if blood.Ordinal.index(found) >= types.nodes.len() || blood.Ordinal.index(ret) >= types.nodes.len() { return }
+     if types.nodes[blood.Ordinal.index(ret)] is blood.TyNode.View { return }
+     if !(types.nodes[blood.Ordinal.index(found)] is blood.TyNode.View) { return }
+-    if view_unview_allowed(env, mut s, ret, at)? { return }
++    if !(types.nodes[blood.Ordinal.index(ret)] is blood.TyNode.Str) && view_unview_allowed(env, mut s, ret, at)? { return }
+     fail reject(at, blood.Code.TypeMismatch, [
+-        blood.DiagArg.Word { text: "the return value takes the base type and the value is a view of it: return `.to_owned()` of it (a view's `.clone()` is the same borrow), or make the result a `view`" }
++        blood.DiagArg.Word { text: "the return value takes the base type and the value is a view of it: make the result a `view` to lend it with no copy, or return `.to_owned()` of it, one copy (a view's `.clone()` is the same borrow)" }
+         blood.DiagArg.Ty { ty: blood.detach_ty(s.b.g.types, ret) }
+         blood.DiagArg.Ty { ty: blood.detach_ty(s.b.g.types, found) }
+     ])
+diff --git a/compiler/check/types/traits/impl_ops.blood b/compiler/check/types/traits/impl_ops.blood
+index d2b8dd2b2..00ff58923 100644
+--- a/compiler/check/types/traits/impl_ops.blood
++++ b/compiler/check/types/traits/impl_ops.blood
+@@ -172,7 +172,7 @@ priv fn impl_fails_mismatch_reject(
+ /// The header an impl of `want` writes, with parameters named `a`, `b`, .. (a signature keeps no names).
+ priv fn op_want_text(
+     ctx: Env, mut s: State, decl: blood.Types, path: blood.SlotPath, want: blood.SigOp, sub: Subst, at: blood.Site,
+-) -> str fails { blood.Rejected, blood.Unsupported } {
++) -> str fails { blood.Unsupported } {
+     let out = "fn ${want.name}("
+     for k in 0..want.params.len() {
+         let p = want.params[k]
+diff --git a/compiler/diag/render/hints.blood b/compiler/diag/render/hints.blood
+index 1ba2b72b9..917030696 100644
+--- a/compiler/diag/render/hints.blood
++++ b/compiler/diag/render/hints.blood
+@@ -49,6 +49,10 @@ priv fn view_escapes_hint(d: blood.Diag, pres: Option<blood.Presentation>) -> st
+         if !word.starts_with("the ") && !word.starts_with("layer ") {
+             return "the trait says this op returns a value of its own, so an impl cannot hand out a view of `$pname`. With no copy: a plain method, `fn T.next_view(mut $pname: T) -> Option<view U> from { $pname }`, called as `while x.next_view() is .Some(v)`. To keep the impl, return a `.clone()`, one copy per call"
+         }
++        if word.ends_with("is an owned return type") {
++            let lent = if word.contains("`str`") { "view str" } else { "view T" }
++            return "write `-> $lent` to lend `$pname`, with no copy, or `.to_owned()` on the returned value to own it, one copy"
++        }
+         return "the result borrows a parameter that the signature's `from` rows leave out: name it (`-> view T from { $pname }`), return an owned `.clone()` instead, or declare `from {}` on the service or trait op when its result owns what it returns"
+     }
+     let loc: Option<u64> = cause.local
+@@ -64,7 +68,7 @@ priv fn view_escapes_hint(d: blood.Diag, pres: Option<blood.Presentation>) -> st
+     if par is Option.Some(p) {
+         let pname = raw_local_name(p, pres) ?? "<parameter>"
+         let pword = blood.drive_core.cause_local_word(cause, p, pres)
+-        let remedy = "return `-> view T from { $pname }` to hand it back, write `.clone()` where the view is kept, take `move` if the caller can give it up, or declare `from {}` on the service or trait op when its result owns what it returns"
++        let remedy = "return `-> view T from { $pname }` to hand it back, write `.to_owned()` where the view is kept, take `move` if the caller can give it up, or declare `from {}` on the service or trait op when its result owns what it returns"
+         return match loc {
+             Option.Some(l) if l != p => "${blood.drive_core.cause_local_word(cause, l, pres)} holds a view of $pword past its lender: $remedy"
+             _ => "the view borrows $pword past its lender: $remedy"
+@@ -73,13 +77,13 @@ priv fn view_escapes_hint(d: blood.Diag, pres: Option<blood.Presentation>) -> st
+     if len is Option.Some(n) {
+         let lword = blood.drive_core.cause_local_word(cause, n, pres)
+         let prefix = if raw_local_name(n, pres) is Option.Some { "local " } else { "" }
+-        let remedy = "write `.clone()` where the view is kept (a local cannot escape via `from`), or `move` $lword if it is owned, or declare `from {}` on the service or trait op when its result owns what it returns"
++        let remedy = "write `.to_owned()` where the view is kept (a local cannot escape via `from`), or `move` $lword if it is owned, or declare `from {}` on the service or trait op when its result owns what it returns"
+         return match loc {
+             Option.Some(l) if l != n => "${blood.drive_core.cause_local_word(cause, l, pres)} holds a view of $prefix$lword past its scope: $remedy"
+             _ => "the view borrows $prefix$lword past its scope: $remedy"
+         }
+     }
+-    let remedy = "write `.clone()` where the view is kept (a store, a return or an argument), give the owner up with `move` if the caller can, return `-> view T from { <parameter> }` to hand that parameter back, or declare `from {}` on the service or trait op when its result owns what it returns"
++    let remedy = "write `.to_owned()` where the view is kept (a store, a return or an argument), give the owner up with `move` if the caller can, return `-> view T from { <parameter> }` to hand that parameter back, or declare `from {}` on the service or trait op when its result owns what it returns"
+     match loc {
+         Option.Some(l) => "${blood.drive_core.cause_local_word(cause, l, pres)} is a borrowed view kept past its lender: $remedy"
+         Option.None => "the view is kept past what it borrows: $remedy"
+diff --git a/compiler/diag/render_tests.blood b/compiler/diag/render_tests.blood
+index b5957330d..f8636057b 100644
+--- a/compiler/diag/render_tests.blood
++++ b/compiler/diag/render_tests.blood
+@@ -1074,7 +1074,7 @@ test "render hint: the costly diagnostics say what to write" {
+     let failure_prose = hint_for_word(blood.Code.UnhandledFailure, "forwarded callback escapes a non-forwarding body")
+     assert failure_prose == ""
+     let kept = hint_for_word(blood.Code.ViewEscapes, "borrowed view")
+-    assert kept.contains(".clone()") && kept.contains("`move`") && kept.contains("from {")
++    assert kept.contains(".to_owned()") && kept.contains("`move`") && kept.contains("from {")
+     let ceiling = hint_for_word(blood.Code.ViewEscapes, "the result borrows param 1, which its `from` does not name")
+     assert ceiling.contains("from {") && ceiling.contains(".clone()")
+     let empty_list = hint_for_word(blood.Code.TypeMismatch, "this `[]` has no element type here — annotate it, or give it a Vec, Set or Map slot")
+@@ -1165,7 +1165,7 @@ test "render torture: unresolved primary site preserves both causal snippet and
+     }
+     let f = blood.drive_core.Fault.rejected(blood.drive_core.Stage.Check, "app.f", [d])
+     let human = render_fault_with_context(f, Option.Some { value: DiagSpanContext.Store { ctx: sctx } }, RenderFormat.Tty)
+-    assert human.contains("borrows") && human.contains("hint:") && human.contains(".clone()")
++    assert human.contains("borrows") && human.contains("hint:") && human.contains(".to_owned()")
+ }
+ 
+ priv fn loop_escape_hint(tags: Vec<(str, u64)>) -> str {
+@@ -1241,7 +1241,7 @@ test "render hint: top 4 recurring diagnostics emit concrete actionable hints" {
+         ],
+     }
+     let ve_h = diag_hint_pres(ve_param, Option.Some { value: ve_pres.clone() })
+-    assert ve_h.contains("`slice` holds a view of `buf`") && ve_h.contains("-> view T from { buf }") && ve_h.contains(".clone()")
++    assert ve_h.contains("`slice` holds a view of `buf`") && ve_h.contains("-> view T from { buf }") && ve_h.contains(".to_owned()")
+     let ve_direct = blood.Diag {
+         code: blood.Code.ViewEscapes,
+         site: blood.Site.Expr { id: 4u32 },
+@@ -1266,7 +1266,7 @@ test "render hint: top 4 recurring diagnostics emit concrete actionable hints" {
+         ],
+     }
+     let ve_lh = diag_hint_pres(ve_local, Option.Some { value: ve_loc_pres })
+-    assert ve_lh.contains("`view_s` holds a view of local `tmp`") && ve_lh.contains("cannot escape via `from`") && ve_lh.contains(".clone()")
++    assert ve_lh.contains("`view_s` holds a view of local `tmp`") && ve_lh.contains("cannot escape via `from`") && ve_lh.contains(".to_owned()")
+ 
+     // ViewEscapes declared-breach names the concrete parameter from `pres`.
+     let breach_pres = blood.Presentation { name: "app.pick", docs: "", locals: ["a", "b"], slots: [] }
+diff --git a/compiler/drive/build/multi_target_tests.blood b/compiler/drive/build/multi_target_tests.blood
+index daa1183bd..89bb44762 100644
+--- a/compiler/drive/build/multi_target_tests.blood
++++ b/compiler/drive/build/multi_target_tests.blood
+@@ -156,7 +156,7 @@ priv fn mtb_seals_survive(
+     let host = mtb_host()
+     for (wasm, out) in [(false, "again"), (true, "again.wasm"), (false, "third")] {
+         let target: str = if wasm { MTB_WASM } else { host.clone() }
+-        let outs = mtb_all(lab, [["--json", "build", "app.main", "--target", target, "-o", "${lab.dir}/out/$out", profile.clone()]])?
++        let outs = mtb_all(lab, [["--json", "--counters", "build", "app.main", "--target", target, "-o", "${lab.dir}/out/$out", profile.clone()]])?
+         if !mtb_all_exit(outs, 0) { return false }
+         let text = outs[0].1.clone()
+         if !(text.contains("\"seal_hit\":true") && text.contains("\"rebuilds\":0")) {
+diff --git a/compiler/drive/qv2/evidence_tests.blood b/compiler/drive/qv2/evidence_tests.blood
+index 84fc9b62f..ca830a62e 100644
+--- a/compiler/drive/qv2/evidence_tests.blood
++++ b/compiler/drive/qv2/evidence_tests.blood
+@@ -1088,7 +1088,7 @@ test "qv2_render_verdict and qv2_messages break same-position ties by rendered t
+ }
+ 
+ /// The `check` output of a one-file package holding `src`.
+-priv fn ev_check_text(src: str, format: blood.diag.RenderFormat = .Compact) -> str fails { blood.drive_core.IoFailed, blood.drive_core.BackingRefused, std.os.Errno, NotFound, blood.emit.EmitFault, std.sys.IoError } {
++priv fn ev_check_text(src: str, format: blood.diag.RenderFormat = .Compact) -> str fails { blood.drive_core.IoFailed, blood.drive_core.BackingRefused, std.os.Errno, blood.emit.EmitFault, std.sys.IoError } {
+     provide { std.os.Libc, std.sys.SystemFs, std.sys.SystemProcess } {
+         blood.dev_x64.enable_test_host_override()
+         let dir = std.os.temp_dir(sse_tmp(), "b2-qv2-words")?
+@@ -1102,6 +1102,46 @@ priv fn ev_check_text(src: str, format: blood.diag.RenderFormat = .Compact) -> s
+     }
+ }
+ 
++test "check refuses an owned return type whose result borrows a parameter, with both spellings" {
++    let head = "namespace w\npub struct N {}\npub struct P { name: str, at: u64 }\n@derive(Copy)\npub struct C { n: u64 }\n"
++    let bad: Vec<str> = [
++        "pub fn a(line: str) -> str { line[0..1] }"
++        "pub fn b(s: str) -> str { let w = s[0..1]; w }"
++        "pub fn c(n: u64, s: str) -> str { if n > 1 { s[0..1] } else { \"x\" } }"
++        "fn d(p: P) -> str { p.name[1..2] }"
++        "pub fn e(mut p: P) -> str { p.at += 1; p.name[0..p.at] }"
++        "pub fn f(s: str) -> str from { s } { s[0..1] }"
++        "pub fn g(s: str) -> str fails { N } { if s.len == 0 { fail N {} }; s[0..1] }"
++    ]
++    let refused = std.json.decode<Verdict>(ev_check_text("$head${std.text.join(bad, "\n")}\n", .Json)?.trim())?
++    assert !refused.ok && refused.diagnostics.len() == bad.len()
++    for i in 0..bad.len() {
++        let d = refused.diagnostics[i]
++        assert d.code == "view_escapes" && d.line == .Some(i.to_u32() + 6) && d.message.contains("but `str` is an owned return type")
++    }
++    assert refused.diagnostics[0].fix == .Some("write `-> view str` to lend `line`, with no copy, or `.to_owned()` on the returned value to own it, one copy")
++    // A view at the tail is no owned text either, and is never copied unseen.
++    for src in ["pub fn a(p: view str) -> str { p }", "pub fn a(s: str) -> str { let w: view str = s[0..1]; w }", "pub fn a(p: view str) -> str { return p }"] {
++        let tail = std.json.decode<Verdict>(ev_check_text("$head$src\n", .Json)?.trim())?
++        assert tail.diagnostics.len() == 1 && tail.diagnostics[0].code == "type_mismatch" && tail.diagnostics[0].message.contains("view")
++    }
++    // A type that says it borrows, an owned copy, a moved-in value and a static text stand.
++    let good: Vec<str> = [
++        "pub fn a(s: str) -> view str { s[0..1] }"
++        "pub fn b(s: str) -> view str { let w = s[0..1]; w }"
++        "pub fn c(s: str) -> str { s[0..1].to_owned() }"
++        "pub fn d(s: str) -> str { let w = s[0..1]; w.clone() }"
++        "pub fn e(move s: str) -> str { s }"
++        "pub fn k(p: view str) -> str { p.to_owned() }"
++        "pub fn f(s: str) -> str { if s.len == 0 { \"empty\" } else { \"some\" } }"
++        "pub fn g(xs: [u64]) -> [u64] { xs[0..1] }"
++        "pub fn h(c: view C) -> C { c }"
++        "pub fn i<T>(move x: T) -> T { x }"
++        "pub fn j(s: str) -> view str fails { N } { let w = s[0..1]; if w == \"q\" { fail N {} }; w }"
++    ]
++    assert ev_check_text("$head${std.text.join(good, "\n")}\n", .Json)? == "{\"ok\":true,\"diagnostics\":[]}\n"
++}
++
+ test "check names the typed range bound and the way out of a taken test title" {
+     let range = ev_check_text("namespace w\nfn want(x: i64) -> i64 { x }\npub fn f() -> i64 { let s = 0i64; for i in 0..4 { s += want(i) }; s }\n")?
+     assert range.contains("write `0i64..n`, where `n` is `i64` too")
+diff --git a/compiler/drive/std_sysroot/archive_test_exec_tests.blood b/compiler/drive/std_sysroot/archive_test_exec_tests.blood
+index acc49cea4..30b262a3d 100644
+--- a/compiler/drive/std_sysroot/archive_test_exec_tests.blood
++++ b/compiler/drive/std_sysroot/archive_test_exec_tests.blood
+@@ -53,7 +53,7 @@ priv fn sate_eval(i: u64, x: u64) -> u64 {
+     acc
+ }
+ 
+-priv fn sate_first_line(text: str) -> str {
++priv fn sate_first_line(text: str) -> view str {
+     for i: u64 in 0..text.len {
+         if text.byte(i) == 10u8 { return text[0..i] }
+     }
+diff --git a/compiler/drive/std_sysroot/archive_tests.blood b/compiler/drive/std_sysroot/archive_tests.blood
+index facdd90fb..4c50239a8 100644
+--- a/compiler/drive/std_sysroot/archive_tests.blood
++++ b/compiler/drive/std_sysroot/archive_tests.blood
+@@ -62,7 +62,7 @@ priv fn sat_drive_eval(i: u64, x: u64) -> u64 {
+     acc
+ }
+ 
+-priv fn sat_drive_first_line(text: str) -> str {
++priv fn sat_drive_first_line(text: str) -> view str {
+     for i: u64 in 0..text.len {
+         if text.byte(i) == 10u8 { return text[0..i] }
+     }
+diff --git a/compiler/drive/test_run/exec/run.blood b/compiler/drive/test_run/exec/run.blood
+index 696291347..82ee3b579 100644
+--- a/compiler/drive/test_run/exec/run.blood
++++ b/compiler/drive/test_run/exec/run.blood
+@@ -1363,7 +1363,7 @@ fn k2_cohort_selected_by_pkg(mut disk: blood.drive_core.Disk, mut h: K2TestHost,
+                 if drop_file { prev.single_file = .None }
+             })
+         } else {
+-            pkg_selected.insert(move p_key, K2PkgSelection { count: 1u64, single_subdir: .Some(sd.clone()), single_file: .Some(p_info.path.clone()) })
++            pkg_selected.insert(move p_key, K2PkgSelection { count: 1u64, single_subdir: .Some(sd.to_owned()), single_file: .Some(p_info.path.clone()) })
+         }
+     }
+     pkg_selected
+@@ -1522,7 +1522,7 @@ priv fn k2_build_cohort_groups(
+         let .Some(all_pkg) = cohorts.pkg_roots.get_view(pkg_key) else { continue }
+         let (scope, slice) = if k2_cohort_scope_needs_index(all_pkg.len(), mode, K2_COHORT_MAX_ROOTS) {
+             if !scope_indices.contains(pkg_key) {
+-                let pkg_root = k2_pkg_home_root(pkg_home).clone()
++                let pkg_root = k2_pkg_home_root(pkg_home).to_owned()
+                 scope_indices.insert(pkg_key.clone(), k2_cohort_index_roots(all_pkg.view_of(), pkg_root))
+             }
+             let .Some(idx) = scope_indices.get_view(pkg_key) else { continue }
+diff --git a/compiler/drive/test_run/graph.blood b/compiler/drive/test_run/graph.blood
+index 1cc0fa2bb..0cf9550b9 100644
+--- a/compiler/drive/test_run/graph.blood
++++ b/compiler/drive/test_run/graph.blood
+@@ -220,7 +220,7 @@ fn K2LinkCohortKey.digest(key: K2LinkCohortKey) -> blood.Hash {
+ }
+ 
+ /// Extract the package source root from a `k2_pkg_home_key` (`"home:<idx>:<root>"` -> `"<root>"`).
+-fn k2_pkg_home_root(pkg_home: str) -> str {
++fn k2_pkg_home_root(pkg_home: str) -> view str {
+     if !pkg_home.starts_with("home:") { return "" }
+     for i in 5..pkg_home.len() {
+         if pkg_home.byte(i) == ':' { return pkg_home[i + 1..pkg_home.len()] }
+@@ -229,7 +229,7 @@ fn k2_pkg_home_root(pkg_home: str) -> str {
+ }
+ 
+ /// First subdirectory of `path` under `pkg_root`, or `"."` for files directly inside `pkg_root`.
+-fn k2_cohort_subdir(pkg_root: str, path: str) -> str {
++fn k2_cohort_subdir(pkg_root: str, path: str) -> view str {
+     let start = if pkg_root != "" && path.len() > pkg_root.len() && path.starts_with(pkg_root) && path.byte(pkg_root.len()) == '/' {
+         pkg_root.len() + 1
+     } else { 0u64 }
+@@ -382,9 +382,9 @@ fn k2_cohort_plan_subdir_scope(roots: [K2CohortRoot], index: K2PkgScopeIndex, pi
+     let .Some(sub_idxs) = index.by_subdir.get_view(subdir) else { return ("dir:$subdir", .Empty) }
+     let sub_len = sub_idxs.len()
+     if sub_len <= limit || limit == 0 {
+-        return if sub_len == 0 { ("dir:$subdir", .Empty) } else { ("dir:$subdir", .Subdir(subdir.clone(), 0u64, sub_len)) }
++        return if sub_len == 0 { ("dir:$subdir", .Empty) } else { ("dir:$subdir", .Subdir(subdir.to_owned(), 0u64, sub_len)) }
+     }
+-    k2_cohort_plan_slice("dir:$subdir", roots, sub_idxs.view_of(), index.subdir_pos, pick_id, limit, false, subdir.clone())
++    k2_cohort_plan_slice("dir:$subdir", roots, sub_idxs.view_of(), index.subdir_pos, pick_id, limit, false, subdir.to_owned())
+ }
+ 
+ fn k2_cohort_plan_file_scope(roots: [K2CohortRoot], index: K2PkgScopeIndex, pick_path: str, pick_id: blood_core.DefId, limit: u64) -> (str, K2ScopeSlice) {
+diff --git a/compiler/drive/test_run/verdicts.blood b/compiler/drive/test_run/verdicts.blood
+index b65d9439f..52731b758 100644
+--- a/compiler/drive/test_run/verdicts.blood
++++ b/compiler/drive/test_run/verdicts.blood
+@@ -304,7 +304,7 @@ fn k2_verdicts_record_native(mut verdicts: K2Verdicts, move pkg: str, print: Opt
+ 
+ /// Human-facing label for a raw verdict package key (`k2_pkg_home_key`): `"home:<idx>:<root>"`
+ /// prints as `<root>` (or `"."` when empty or `<none>`), and empty or `<none>` print as `"."`.
+-priv fn k2_native_skip_label(pkg: str) -> str {
++priv fn k2_native_skip_label(pkg: str) -> view str {
+     if pkg.starts_with("home:") {
+         let root = k2_pkg_home_root(pkg)
+         if root == "" || root == "<none>" { return "." }
+diff --git a/compiler/emit/cc/pgo_note.blood b/compiler/emit/cc/pgo_note.blood
+index 0ee0c788c..7821cfd68 100644
+--- a/compiler/emit/cc/pgo_note.blood
++++ b/compiler/emit/cc/pgo_note.blood
+@@ -225,7 +225,7 @@ priv fn pgo_parse_u64_strict(s: str) -> Option<u64> {
+     (try std.text.parse_u64(s)).ok()
+ }
+ 
+-priv fn pgo_trim_end(s: str) -> str {
++priv fn pgo_trim_end(s: str) -> view str {
+     let n = s.len()
+     while n > 0u64 {
+         let b = s.byte(n - 1u64)
+diff --git a/compiler/lint/fixable_tests.blood b/compiler/lint/fixable_tests.blood
+index 8c847ed39..8c89503f1 100644
+--- a/compiler/lint/fixable_tests.blood
++++ b/compiler/lint/fixable_tests.blood
+@@ -53,14 +53,15 @@ priv fn run_dry_lint_case(
+     (out, after)
+ }
+ 
+-priv fn retired_copy_diag_ok(doc: std.json.Value, snippet: str) -> bool {
++priv fn retired_copy_diag_ok(doc: std.json.Value, line: i64) -> bool {
+     let .Some(.List { items }) = doc.get_view("diagnostics") else { return false }
+     if items.len() != 1 { return false }
+-    let .Some(msg) = items.get(0).as_str_view() else { return false }
+-    msg.contains("[check] rejected dot_call:")
+-        && msg.contains("`.copy()` is retired:")
+-        && msg.contains("app.keep")
+-        && msg.contains(snippet)
++    let row = items.get(0)
++    let .Some(code) = row.get_view("code") else { return false }
++    let .Some(msg) = row.get_view("message") else { return false }
++    let .Some(at) = row.get_view("line") else { return false }
++    code.as_str() == .Some("dot_call") && at.as_i64() == .Some(line)
++        && (msg.as_str() ?? "").contains("`.copy()` is retired:")
+ }
+ 
+ test "separates rewrite availability from CLI fix support across every rule" {
+@@ -209,7 +210,7 @@ test "reports expression rules as unported and non-fixable under lint fix dry ru
+         assert cov_doc.get_view("ok") is .Some(v) && v.as_bool() == .Some(false)
+         assert cov_doc.get_view("written") is .None
+         assert cov_doc.get_view("sites") is .None
+-        assert retired_copy_diag_ok(cov_doc, "v.copy()")
++        assert retired_copy_diag_ok(cov_doc, 2)
+         assert !cov_json.text.contains("\"fixable\":true")
+         assert !cov_json.text.contains("\"written\": true")
+         assert !cov_json.text.contains("\"written\":true")
+@@ -223,7 +224,7 @@ test "reports expression rules as unported and non-fixable under lint fix dry ru
+         assert cnc_doc.get_view("ok") is .Some(v) && v.as_bool() == .Some(false)
+         assert cnc_doc.get_view("written") is .None
+         assert cnc_doc.get_view("sites") is .None
+-        assert retired_copy_diag_ok(cnc_doc, "s.copy()")
++        assert retired_copy_diag_ok(cnc_doc, 2)
+         assert !cnc_json.text.contains("\"fixable\":true")
+         assert !cnc_json.text.contains("\"written\": true")
+         assert !cnc_json.text.contains("\"written\":true")
+diff --git a/compiler/lint/lint_tests.blood b/compiler/lint/lint_tests.blood
+index f4aad68a1..0e2e3828d 100644
+--- a/compiler/lint/lint_tests.blood
++++ b/compiler/lint/lint_tests.blood
+@@ -653,7 +653,7 @@ test "lint RedundantSelfCopy: a copy struct holding a view and a T: Copy copy on
+ /// A service operation named `copy` called on one view argument is not the
+ /// builtin `.copy()`.
+ test "lint copy rules: a service operation named copy is no builtin copy" {
+-    let svc = lint_checked_snippet("namespace demo; service Clip { fn copy(s: view str) -> view str; } fn f(s: view str) -> str needs { Clip } { Clip.copy(s) }", 1, LintConfig.empty())?
++    let svc = lint_checked_snippet("namespace demo; service Clip { fn copy(s: view str) -> view str; } fn f(s: view str) -> view str needs { Clip } { Clip.copy(s) }", 1, LintConfig.empty())?
+     assert svc.findings.len() == 0
+ }
+ 
+diff --git a/compiler/llvm/buf_push_within_cap_tests.blood b/compiler/llvm/buf_push_within_cap_tests.blood
+index 8770dadf1..040c56468 100644
+--- a/compiler/llvm/buf_push_within_cap_tests.blood
++++ b/compiler/llvm/buf_push_within_cap_tests.blood
+@@ -91,7 +91,7 @@ priv fn bwp_emit_gap(w: BirWire) -> str {
+     try { let _ = bwp_emit(w)?; "" } catch { BodyGap { reason } => reason, Malformed { .. } => "malformed" }
+ }
+ 
+-priv fn bwp_fn_body(ir: str) -> str {
++priv fn bwp_fn_body(ir: str) -> view str {
+     let at = (try ir.find("define ")).ok() ?? 0u64
+     let end = (try ir.find_from("\n}\n", at)).ok() ?? ir.len
+     if end + 2u64 <= ir.len { ir[at..(end + 2u64)] } else { ir[at..ir.len] }
+diff --git a/compiler/llvm/llvm_abi_tests.blood b/compiler/llvm/llvm_abi_tests.blood
+index d332d8857..6cf469014 100644
+--- a/compiler/llvm/llvm_abi_tests.blood
++++ b/compiler/llvm/llvm_abi_tests.blood
+@@ -2111,7 +2111,7 @@ test "an @interior_mut struct omits readonly and noalias across structs, arrays,
+ 
+ /// The `call fastcc` instruction's own text, from the opcode to its line's newline: what the call
+ /// states, without a `declare` line's own attributes.
+-pub fn ta_call_text(ir: str) -> str {
++pub fn ta_call_text(ir: str) -> view str {
+     let at: u64 = match (try ir.find("call fastcc")).ok() { Option.Some(value) => value, Option.None => return "" }
+     let end: u64 = match (try ir.find_from("\n", at)).ok() { Option.Some(value) => value, Option.None => ir.len }
+     ir[at..end]
+@@ -2119,7 +2119,7 @@ pub fn ta_call_text(ir: str) -> str {
+ 
+ /// The `define` line's own text, from the keyword to its line's newline: what a signature states,
+ /// without a `declare` line's attributes.
+-pub fn ta_define_text(ir: str) -> str {
++pub fn ta_define_text(ir: str) -> view str {
+     let at: u64 = match (try ir.find("define ")).ok() { Option.Some(value) => value, Option.None => return "" }
+     let end: u64 = match (try ir.find_from("\n", at)).ok() { Option.Some(value) => value, Option.None => ir.len }
+     ir[at..end]
+diff --git a/compiler/llvm/llvm_calls_owned_move_tests.blood b/compiler/llvm/llvm_calls_owned_move_tests.blood
+index 6d2a8b968..40b6989f9 100644
+--- a/compiler/llvm/llvm_calls_owned_move_tests.blood
++++ b/compiler/llvm/llvm_calls_owned_move_tests.blood
+@@ -107,7 +107,7 @@ priv fn om_emit(w: BirWire) -> str fails { Malformed, BodyGap } {
+     emit_fn_unit(ir_probe_unit(w, ["std.rt.buf_free_sized", "std.rt.buf_copy_val_aligned", "std.rt.str_clone_val", "std.rt.str_free_val"])?)?
+ }
+ 
+-priv fn om_fn_body(ir: str) -> str {
++priv fn om_fn_body(ir: str) -> view str {
+     let at = (try ir.find("define ")).ok() ?? 0u64
+     let end = (try ir.find_from("\n}\n", at)).ok() ?? ir.len
+     if end + 2u64 <= ir.len { ir[at..(end + 2u64)] } else { ir[at..ir.len] }
+diff --git a/compiler/llvm/llvm_wasm32_tests.blood b/compiler/llvm/llvm_wasm32_tests.blood
+index d3c1b2570..30ab0e28f 100644
+--- a/compiler/llvm/llvm_wasm32_tests.blood
++++ b/compiler/llvm/llvm_wasm32_tests.blood
+@@ -1684,7 +1684,7 @@ test "wasm32 @export and callback trampoline with two mut u64 slices emit 32-bit
+     }
+ }
+ /// Extracts the leading `@name` or `%Name` before `" = "` on an LLVM global/type line, or `""`.
+-priv fn w32_ir_lhs_sym(line: str) -> str {
++priv fn w32_ir_lhs_sym(line: str) -> view str {
+     for i in 1..line.len {
+         if line.byte(i) == ' ' {
+             return if i + 3 <= line.len && line[i..(i + 3)] == " = " { line[0..i] } else { "" }
+@@ -1694,7 +1694,7 @@ priv fn w32_ir_lhs_sym(line: str) -> str {
+ }
+ 
+ /// Extracts the `@symbol` token (up to `(`) from an LLVM `declare` or `define` line, or `""`.
+-priv fn w32_ir_fn_sym(line: str) -> str {
++priv fn w32_ir_fn_sym(line: str) -> view str {
+     let at: i64 = -1
+     for i in 0..line.len {
+         let b = line.byte(i)
+@@ -1905,10 +1905,10 @@ test "wasm32 narrowed C runtime declarations, runtime defs, and combined LLVM mo
+     for line in std.text.lines(rt_prog) {
+         if line.starts_with("define ") || line.starts_with("declare ") {
+             let s = w32_ir_fn_sym(line)
+-            if s.len > 0 { let _ = rt_syms.insert(s.clone()) }
++            if s.len > 0 { let _ = rt_syms.insert(s.to_owned()) }
+         } else if line.starts_with("@") || line.starts_with("%") {
+             let s = w32_ir_lhs_sym(line)
+-            if s.len > 0 { let _ = rt_syms.insert(s.clone()) }
++            if s.len > 0 { let _ = rt_syms.insert(s.to_owned()) }
+         }
+     }
+     let combined = str_cap_seed(rt_prog.len + u_ir.len + 64u64, rt_prog)
+diff --git a/compiler/own/mode_tests.blood b/compiler/own/mode_tests.blood
+index cd95b1155..388bad5f1 100644
+--- a/compiler/own/mode_tests.blood
++++ b/compiler/own/mode_tests.blood
+@@ -1465,7 +1465,7 @@ fn mix(e: E, b: bool) {
+     let pb = compile_probe(src, ".mix")?
+     let (rule, site) = try { let _ = check_body(pb.cfg, pb.env, pb.callees)?; (0u32, blood.Site.Whole) } catch {
+         blood.Unsupported { rule, site, .. } => (rule, site)
+-        _ => (1u32, blood.Site.Whole)
++        blood.Rejected { .. } => (1u32, blood.Site.Whole)
+     }
+     assert rule == blood.OWN_MIXED_LOCAL_RULE
+     assert site is .Expr
+diff --git a/compiler/own/sig/ceiling.blood b/compiler/own/sig/ceiling.blood
+index da7c1e5b6..7e8685803 100644
+--- a/compiler/own/sig/ceiling.blood
++++ b/compiler/own/sig/ceiling.blood
+@@ -446,6 +446,31 @@ priv fn own_hold_declared(g: blood.cfg.Cfg, env: blood.Sigs, domains: BodyDomain
+     Option.None
+ }
+ 
++/// The first parameter the result borrows although its declared type is owned, as in
++/// `fn head(s: str) -> str { s[0..1] }`: a caller could not tell from the signature that `s` stays
++/// borrowed. `str` is the one owned type a borrow fits: a type that holds a borrow says so itself,
++/// and no other owned value is ever a borrow. A moved-in parameter is the body's own value, and
++/// what a callback returns is the callback's to answer for: its row assumes the most a call may lend.
++priv fn own_hidden_borrow(g: blood.cfg.Cfg, sig: blood.FactsSig) -> Option<u32> {
++    if sig.result_origins.len() == 0 || !(g.type_node(g.header.ret) is .Some(.Str)) { return .None }
++    let lent: Option<u32> = .None
++    for row in sig.result_origins[0] {
++        for s in row.sources {
++            if s.input() is .Some(input) {
++                let l = g.locals.rows[input.to_u64()]
++                if sg_is_callable(g, l.ty) { return .None }
++                if !(l.binder is blood.Binder.Move) && lent is .None { lent = .Some(input) }
++            }
++        }
++    }
++    lent
++}
++
++/// The refusal for `own_hidden_borrow`.
++priv fn own_hidden_breach(g: blood.cfg.Cfg, param: u32) -> blood.Diag {
++    blood.Diag { code: blood.Code.ViewEscapes, site: sg_exit_site(g), args: [blood.DiagArg.Word { text: "the result borrows param ${param}, but `str` is an owned return type" }] }
++}
++
+ /// The refusal for a body whose result borrows a parameter its own `from` leaves out.
+ priv fn own_declared_breach(g: blood.cfg.Cfg, param: u32) -> blood.Diag {
+     blood.Diag { code: blood.Code.ViewEscapes, site: sg_exit_site(g), args: [blood.DiagArg.Word { text: "the result borrows param ${param}, which its `from` does not name" }] }
+diff --git a/compiler/own/sig/scc.blood b/compiler/own/sig/scc.blood
+index 2232aa1f9..dec83bb08 100644
+--- a/compiler/own/sig/scc.blood
++++ b/compiler/own/sig/scc.blood
+@@ -500,6 +500,7 @@ priv fn sg_finish(input: SccMemberInput, move s: SgSolved, move publish: Option<
+     let checked = check_body_rules_in(g, g, input.self_row, input.env, domains, mode, flow, live, oracle)?
+     let diags = own_judged_diags(g, input.env, domains, checked.diags, cross)
+     if breach is Option.Some { value: param } { diags.push(own_declared_breach(g, param)) }
++    else if own_hidden_borrow(g, sig) is .Some(param) { diags.push(own_hidden_breach(g, param)) }
+     if publish is Option.Some { value: held } && !sg_escapes_within(sig, held) {
+         diags.push(blood.Diag { code: blood.Code.ViewEscapes, site: sg_exit_site(g), args: [blood.DiagArg.Word { text: "a param keeps a borrow its published signature does not name" }] })
+     }
+diff --git a/compiler/own/strict_tests.blood b/compiler/own/strict_tests.blood
+index 12d3e90f2..9fcab1cf2 100644
+--- a/compiler/own/strict_tests.blood
++++ b/compiler/own/strict_tests.blood
+@@ -110,10 +110,10 @@ test "Strict: .copy() is refused; .clone() keeps the type and .to_owned() owns w
+     let own = "fn own(v: view str) -> str { v.to_owned() }"
+     assert strict(own, ".own")? == "accepted"
+     assert strict("fn esc(v: view str) -> view str { v.to_owned() }", ".esc")? != "accepted"
+-    // A view of a struct owns a clone of it. A value that is no view has nothing to own.
++    // A view of a struct owns a clone of it. An owned value is duplicated.
+     assert strict("fn cur(v: view Cursor) -> Cursor { v.to_owned() }", ".cur")? == "accepted"
+     assert strict("linear struct Tok { n: u64 }\nfn tok(v: view Tok) -> Tok { v.to_owned() }", ".tok")? == "not_copyable"
+-    assert strict("fn no(n: u64) -> u64 { n.to_owned() }", ".no")? == "check:dot_call"
++    assert strict("fn no(n: u64) -> u64 { n.to_owned() }", ".no")? == "accepted"
+     // A slice's `.to_vec()` is a std function, the Vec of its items; its `.clone()` is the slice.
+     let sl = "fn std.slice.to_vec<T: std.Clone>(xs: [T]) -> std.Vec<T> { std.Vec.new<T>() }\nfn sl(xs: [u8]) -> std.Vec<u8> { xs.to_vec() }"
+     assert strict(sl, ".sl")? == "accepted"
+diff --git a/compiler/resolve/expr_collection_tests.blood b/compiler/resolve/expr_collection_tests.blood
+index e4253bbf8..e644cb1b8 100644
+--- a/compiler/resolve/expr_collection_tests.blood
++++ b/compiler/resolve/expr_collection_tests.blood
+@@ -20,7 +20,8 @@ priv fn comp_move_range_span(src: str, names: Vec<str>) -> str {
+         blood.Rejected { diags } => {
+             if !is_syntax_word(diags, "cannot iterate a range with `move`") { return "other_rejected" }
+             if diags[0].site is .Text { lo, hi } && lo <= hi && hi.to_u64() <= src.len() {
+-                src[lo.to_u64()..hi.to_u64()]
++                let span: view str = src[lo.to_u64()..hi.to_u64()]
++                span.to_owned()
+             } else { "bad_site" }
+         }
+         blood.Unsupported => "unsupported"
+diff --git a/docs/features/ownership-spec.md b/docs/features/ownership-spec.md
+index 2d63deb56..0d9fa7c7c 100644
+--- a/docs/features/ownership-spec.md
++++ b/docs/features/ownership-spec.md
+@@ -19,7 +19,7 @@ on purpose, so [`docs/package.blood`](../package.blood) lists those as `unloaded
+   takes it over, even if the call leaves out `move`. `.clone()` makes a second owner.
+ - A **view** is a read-only borrow of a place. `let w = v[0]` makes `w` a view of `v[0]`, and `w.clone()`
+   copies the element. A `view T`, such as `view str`, and a slice `[T]` are views too, but cloning one
+-  only copies the borrow. For an owned copy, call `.to_owned()` (on a `view T` or an owned `T`) or `.to_vec()` on a slice.
++  only copies the borrow. For an owned copy, call `.to_owned()` (`view T`, `T`) or `.to_vec()` on a slice.
+   Patterns and enum `??`/`?` copy one `view` of `()`, `bool`, int or float (unless bare-annotated,
+   expecting `view`, re-lent or `for x in mut`); refined types (`std.text.Char`) stay `view`.
+ - A **holder** is anything that keeps a view: a local, a `view T` field, a `Vec<view T>` or a result.
+diff --git a/docs/guide/ownership.md b/docs/guide/ownership.md
+index 82c342902..37f7da52d 100644
+--- a/docs/guide/ownership.md
++++ b/docs/guide/ownership.md
+@@ -3,8 +3,8 @@
+ One writer or many readers, with **no lifetime syntax**: a place is a local or a path into one, and the checker works out where each view came from (its **origins**). There's no hidden reference counting, and you copy with `.clone()`. A slice `s[a..b]` is a view too, even as a `str`. You can return a slice of a borrowed parameter; to keep an owned `str`, in a field or a `Vec<str>`, write `s[a..b].clone()`.
+ 
+ ## Words
+-- **Owner**: frees; `.clone()` duplicates. `.to_owned()` always gives an owner: of what a `view str`/`view T` shows, or a duplicate of an owned value; a slice uses `.to_vec()`.
+-- **View**: read-only borrow (`let w = v[0]`); `view str`/`[T]` borrow storage; plain `str` owns, `-> view str` lends.
++- **Owner**: frees; `.clone()` duplicates. `.to_owned()` copies any value; slices use `.to_vec()`.
++- **View**: read-only borrow (`let w = v[0]`); `view str`/`[T]` borrow storage; plain `str` owns, `-> view str` lends (`-> str` cannot).
+ - **Holder**: holds a view (local, `view T` field, `Vec<view T>`, return); loan ends at last use.
+ 
+ ## Call sites
+diff --git a/docs/style.md b/docs/style.md
+index 30bcbd903..338f278c4 100644
+--- a/docs/style.md
++++ b/docs/style.md
+@@ -109,7 +109,7 @@ When a package is one service, keep the exact noun (`tls.Tls`, `gpu.Gpu`, `blas.
+ | `decode` / `encode` | Encoded bytes <-> value (`pack`/`unpack` reserved for `bind.Pack`) | `image.decode`, `image.png.encode` |
+ | `clone` / `cloned` / `to_owned` | Exact-type copy / own inner view of `Option<view T>` or iter *(target)* / always an owned copy | `xs.clone()`, `m.get(k).cloned()`, `part.to_owned()` |
+ 
+-Expose `as_*` alone when borrowing is free (chain `.to_owned()`); `to_*` only to copy, validate, or unescape (`Bytes`/`Vec<u8>.into_str()?` drops reserved storage on `""`). `to_*`/`into_*`/`from_*` may declare `fails` (no `try_from_*`); return `Result` to keep input on a failed consuming conversion. `_view`/`_cloned`/`_owned` are forbidden *(target)*; today `*_view` returns a borrowed view/`[T]` checked with `@budget(max_heap_allocs: 0)` in a test helper.
++Lend (`-> view str`) by default. Expose `as_*` alone when borrowing is free ; `to_*` only to copy, validate, or unescape (`Bytes`/`Vec<u8>.into_str()?` drops reserved storage on `""`). `to_*`/`into_*`/`from_*` may declare `fails` (no `try_from_*`); return `Result` to keep input on a failed consuming conversion. `_view`/`_cloned`/`_owned` are forbidden *(target)*; today `*_view` returns a borrowed view/`[T]` checked with `@budget(max_heap_allocs: 0)` in a test helper.
+ 
+ ### Mutation, transformation, and removal
+ 
+diff --git a/pkg/regex/parse/escapes.blood b/pkg/regex/parse/escapes.blood
+index 05b473ce8..eddf903e8 100644
+--- a/pkg/regex/parse/escapes.blood
++++ b/pkg/regex/parse/escapes.blood
+@@ -8,7 +8,8 @@ priv fn pat_property_name(mut p: Parser, from: u64) -> str fails { Refused } {
+     let b = pat_peek(mut p)
+     if b < 128 && std.text.is_ascii_alpha(b) {
+         p.at += 1
+-        return p.text[p.at - 1..p.at]
++        let letter: view str = p.text[p.at - 1..p.at]
++        return letter.to_owned()
+     }
+     if b != '{' {
+         fail Refused { from, to: p.at, why: "a property is a single letter or `{name}`" }
+@@ -26,7 +27,6 @@ priv fn pat_property_name(mut p: Parser, from: u64) -> str fails { Refused } {
+         }
+         if p.text.byte(p.at) == '}' {
+             p.at += 1
+-            if name.len() == 0 { return p.text[start..p.at - 1] }
+             name.push(p.text[start..p.at - 1])
+             return name
+         }
+@@ -56,7 +56,7 @@ priv fn pat_escape(mut p: Parser, u: Unicode, fold_scalar: bool) -> ClassItem fa
+         // `\p{L}` and the unbraced single-letter form rg shares with PCRE2 (`\pL`, `\PN`).
+         let raw_name = pat_property_name(mut p, from)?
+         let inner_neg: bool = raw_name.len > 0 && raw_name.byte(0) == 94u8
+-        let trimmed: str = if inner_neg { raw_name[1..raw_name.len] } else { raw_name }
++        let trimmed: view str = if inner_neg { raw_name[1..raw_name.len] } else { raw_name }
+         let neq_at: u64 = trimmed.len
+         if trimmed.len >= 2 {
+             for i in 0..trimmed.len - 1 {
+@@ -69,7 +69,7 @@ priv fn pat_escape(mut p: Parser, u: Unicode, fold_scalar: bool) -> ClassItem fa
+             fixed.push(trimmed[neq_at + 2..trimmed.len])
+             fixed
+         } else {
+-            trimmed
++            trimmed.to_owned()
+         }
+         // `\p{IsGreek}`, `\p{IsLatin}`, `\p{IsAlphabetic}`: rg drops a leading loose `Is`
+         // (UAX #44 property-name prefix) while `\p{Is}` alone stays unknown. PCRE2 has no `Is`
+diff --git a/skills/blood/SKILL.md b/skills/blood/SKILL.md
+index 14221931b..8e89899cd 100644
+--- a/skills/blood/SKILL.md
++++ b/skills/blood/SKILL.md
+@@ -31,6 +31,7 @@ Store-backed `.blood` language (store in the user cache; `--db DIR` / `$BLOOD_DB
+ | `.Some(x)`, `.None`, `.Ok(x)`, `.Err(e)` | `Option.Some { value: x }` |
+ | `f() catch { E { .. } => v }`, `f() ?? v` | `catch { _ => () }` |
+ | `f(mut x)`, `f(move x)` (dot `mut` is automatic) | `f(x)` for `mut`/`move` |
++| `-> view str` lends from a parameter, no copy; `-> str` owns (`s[0..n].to_owned()`) | `fn head(s: str) -> str { s[0..n] }` |
+ | `fn f(x: T) -> U needs { S } fails { E }` | `needs`/`fails` before `-> U` |
+ | `if x is .Some(v)`, `let .Some(v) = x else { return }` | 2-arm `match` -> `bool` |
+ | `std.u64.MAX`, `fail .BadInput` | `u64::MAX`, `fail MyError.BadInput` |
+diff --git a/skills/blood/references/errors.md b/skills/blood/references/errors.md
+index e305734ab..3c76b505a 100644
+--- a/skills/blood/references/errors.md
++++ b/skills/blood/references/errors.md
+@@ -87,7 +87,7 @@ The parser can report a specific code such as `unclosed_delimiter` or fall back
+ | `not_built_yet` | a construct that parses but is not implemented | use the shape the message names |
+ | `live_view` | a write or move conflicts with a live loan | bind `.clone()`, take `mut`, or restructure |
+ | `call_aliases` | a call's arguments alias one another | compute into a local first |
+-| `view_escapes` | a view stored, returned or passed where it outlives its lender | copy it, or return `-> view T` |
++| `view_escapes` | a view stored, returned or passed where it outlives its lender, or a `-> str` result that borrows a parameter | return `-> view T` (no copy), or `.to_owned()` it (one copy) |
+ | `copy_of_handle` | a copy of a value that holds a reference and is not copyable | move it, or `.clone()` the owning value |
+ | `mut_place_empty` | a `mut` place is empty when needed or on exit | refill it before use and on every exit |
+ | `ownership_uncertified` | a definition whose ownership could not be proven | state the copy or move the message names |
+diff --git a/skills/blood/references/language.md b/skills/blood/references/language.md
+index 6dcb96a3f..fb3c19785 100644
+--- a/skills/blood/references/language.md
++++ b/skills/blood/references/language.md
+@@ -361,23 +361,6 @@ schedule({ => refresh() })
+ 
+ ## Derives, traits, patterns
+ 
+-A trait names what a type can do; a bounded generic uses it, compiled per type with no dispatch:
+-
+-```blood
+-pub trait Area { fn area(s: Self) -> f64 }
+-
+-@derive(Copy)
+-pub struct Square { side: f64 }
+-
+-impl Area for Square { fn area(s: Square) -> f64 { s.side * s.side } }
+-
+-pub fn total_area<T: Area>(shapes: [T]) -> f64 {
+-    let sum = 0.0
+-    for s in shapes { sum += s.area() }
+-    sum
+-}
+-```
+-
+ `@derive(Copy, Eq, Ord, Hash, Show, Default, std.Draw, bind.Pack, cli.Command, abi.C, abi.Metal)` writes the impls (`@derive(abi.C)` also works on `extern service` and `@export` fns; `@derive(Copy)` is the structural marker on a struct or enum)
+ from the type; a hand-written switch over the same enum drifts.
+ 
+@@ -461,12 +444,10 @@ fail instead; `wrapping_add` wraps on purpose. `@overflow(wrap)` wraps integer a
+ subtraction, multiplication and negation and masks shift counts; division and remainder stay checked. Compound assignment (`+=`, `-=`, `*=`, `/=`, `%=`,
+ `|=`, `&=`, `^=`, `<<=`, `>>=`) works on locals and `mut` places.
+ 
+-Integer-to-integer `to_*()` conversions (`std/num.blood`, between distinct signed or unsigned 8-,
+-16-, 32-, and 64-bit integer types) keep the low bits when narrowing, preserve the bit pattern at
++Integer-to-integer `to_*()` conversions (`std/num.blood`, 8 to 64 bits) keep the low bits when narrowing, preserve the bit pattern at
+ equal width, and widen according to the **source** signedness: signed sources sign-extend and
+-unsigned sources zero-extend. They are unchecked and never trap when the mathematical value does not
+-fit. Where a value might not fit, `x.to_u32_checked()?` (`std/num_checked.blood`) fails `std.Overflow`;
+-it exists for each pair that can lose bits or sign. For `x: u32`, `x.to_i8().to_i32()` sign-extends its low byte; `x.to_u8().to_i32()`
++unsigned sources zero-extend. They never trap; where a value might
++not fit, `x.to_u32_checked()?` fails `std.Overflow`. For `x: u32`, `x.to_i8().to_i32()` sign-extends its low byte; `x.to_u8().to_i32()`
+ zero-extends it. `>>` is arithmetic on signed integers and logical on unsigned integers. For a
+ signed field in the low `bits` of a `u32` (`1 <= bits <= 32`), write `let sh: u32 = 32 - bits` then
+ `(x << sh).to_i32() >> sh.to_i32()`.
+diff --git a/skills/blood/references/traps.md b/skills/blood/references/traps.md
+index 138b0a36f..2f69222bd 100644
+--- a/skills/blood/references/traps.md
++++ b/skills/blood/references/traps.md
+@@ -168,6 +168,9 @@ Other ownership and clone traps:
+   the annotation `tail` has type `str`: it stays a free borrow of `s` where ownership proves that
+   only reads follow, and is copied otherwise (more than 23 bytes go to the heap). Helpers that
+   return `view str` (`.trim_view()`) need no annotation. To own the text, write `s[a..b].to_owned()`.
++- **A signature says whether text is lent:** `-> str` owns its result and `-> view str` lends from a
++  parameter. `fn head(s: str) -> str { s[0..1] }` is refused (`view_escapes`): write `-> view str`
++  (no copy, but `s` stays borrowed while the result is used) or `s[0..1].to_owned()` (one copy).
+ - **Guarded trailing pop:** after reading `v[last_idx]`, prefer infallible `v.truncate(last_idx)`
+   over `let _ = try v.pop()`.
+ - **In-place truncation and FIFO draining:** `std.bytes.Bytes.truncate(mut b, len)` keeps the first
+diff --git a/tools/docs-budget.tsv b/tools/docs-budget.tsv
+index d9aa127c6..80a675a61 100644
+--- a/tools/docs-budget.tsv
++++ b/tools/docs-budget.tsv
+@@ -14,6 +14,7 @@ docs/windows-bootstrap.md	5500
+ pkg/README.md	7500
+ skills/blood/SKILL.md	18000
+ skills/blood/references/errors.md	15000
++skills/blood/references/install.md	4000
+ skills/blood/references/language.md	42500
+ skills/blood/references/packages.md	12000
+ skills/blood/references/traps.md	26000

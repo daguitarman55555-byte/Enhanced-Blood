@@ -1,0 +1,68 @@
+kind: far from cause
+split: held
+values: 10 | 11
+=== a.blood
+namespace lru
+
+pub struct Cache { pub cap: u64, pub keys: Vec<u64>, pub vals: Vec<u64> }
+
+pub fn make(cap: u64) -> Cache { Cache { cap, keys: [], vals: [] } }
+
+priv fn slot_of(c: Cache, k: u64) -> Option<u64> {
+    for i in 0..c.keys.len() { if c.keys[i] == k { return .Some(i) } }
+    .None
+}
+
+priv fn touch(mut c: Cache, i: u64) {
+    let k = c.keys[i]
+    let v = c.vals[i]
+    let j = i
+    while j + 1 < c.keys.len() {
+        c.keys[j] = c.keys[j + 1]
+        c.vals[j] = c.vals[j + 1]
+        j += 1
+    }
+    c.keys[j] = k
+    c.vals[j] = v
+}
+
+pub fn get(mut c: Cache, k: u64) -> Option<u64> {
+    let .Some(i) = slot_of(c, k) else { return .None }
+    let v = c.vals[i]
+    touch(mut c, i)
+    .Some(v)
+}
+
+pub fn put(mut c: Cache, k: u64, v: u64) {
+    if slot_of(c, k) is .Some(i) {
+        touch(mut c, i) //!BUG
+        return
+    }
+    if c.keys.len() == c.cap {
+        touch(mut c, 0)
+        let _ = c.keys.pop() ?? 0
+        let _ = c.vals.pop() ?? 0
+    }
+    c.keys.push(k)
+    c.vals.push(v)
+}
+=== a_tests.blood
+namespace lru
+
+test "evicts the oldest" {
+    let c = make(2)
+    put(mut c, 1, 10)
+    put(mut c, 2, 20)
+    assert get(mut c, 1) == .Some(10)
+    put(mut c, 3, 30)
+    assert get(mut c, 2) == .None
+}
+
+test "replaces a value" {
+    let c = make(2)
+    put(mut c, 1, 10)
+    put(mut c, 2, 20)
+    put(mut c, 1, 11)
+    put(mut c, 3, 30)
+    assert get(mut c, 1) == .Some(11) //!FAIL
+}

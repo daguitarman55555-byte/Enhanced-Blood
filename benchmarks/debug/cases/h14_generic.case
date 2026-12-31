@@ -1,0 +1,22 @@
+kind: generic function
+split: held
+values: 0 | 9
+=== a.blood
+namespace top
+
+pub fn best<T: std.Ord + Copy>(xs: [T], start: T) -> T {
+    let top = start
+    for x in xs {
+        if x < top { top = x } //!BUG
+    }
+    top
+}
+
+pub fn widest(xs: [u32]) -> u32 { best(xs, 0) }
+=== a_tests.blood
+namespace top
+
+test "finds the widest" {
+    let xs: Vec<u32> = [3, 9, 4]
+    assert widest(xs) == 9 //!FAIL
+}

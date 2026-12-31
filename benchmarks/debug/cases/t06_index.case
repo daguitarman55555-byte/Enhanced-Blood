@@ -1,0 +1,27 @@
+kind: index bounds
+split: tune
+values: 4 | 4
+=== a.blood
+namespace find
+
+pub fn position(xs: [u64], want: u64) -> Option<u64> {
+    let lo: u64 = 0
+    let hi: u64 = xs.len() //!BUG
+    while lo <= hi {
+        let mid = lo + (hi - lo) / 2
+        if xs[mid] == want { return .Some(mid) } //!FAIL
+        if xs[mid] < want { lo = mid + 1 } else {
+            if mid == 0 { return .None }
+            hi = mid - 1
+        }
+    }
+    .None
+}
+=== a_tests.blood
+namespace find
+
+test "finds and misses" {
+    let xs: Vec<u64> = [2, 4, 6, 8]
+    assert position(xs, 6) == .Some(2)
+    assert position(xs, 9) == .None
+}

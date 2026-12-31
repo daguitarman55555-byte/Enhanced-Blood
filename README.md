@@ -2,19 +2,16 @@
 
 Experimental extension of the Blood language for rigorous scientific computing and AI-assisted programming. The complete upstream source is pinned as a Git submodule; enhancements are maintained as reviewable patches until their test and release gates pass.
 
-## Current scope (0.0.9, development)
+## Current scope (0.0.10, development)
 
-- Blood 0.0.26 baseline, upstream commit `5e39bf1df33b6f948a10ad29dc8060682bf0233d`.
-- Native Blood exact rational expression evaluator; uses upstream `rational` and `std.bigint` rather than floating point.
-- Measured signed power-of-two BigInt exponentiation optimization (8.78–481.22x on three targeted workloads; non-dyadic controls within 3.5%).
-- Exact polynomial calculus, division and extended GCD; domain-preserving rational function simplification; exact rational and radical quadratic roots; rectangular linear systems and independently checkable certificates.
-- AI-friendly JSON result protocol, batched compiler inspection, and a compiler-resolved code map with an offline interactive viewer.
-- Allocation-free rational size checks and sparse linear-algebra fast paths.
-- Native tests and an independent deterministic Python Fraction oracle.
+Blood itself, 0.0.26 at commit `5e39bf1df33b6f948a10ad29dc8060682bf0233d`, plus twelve patches and this repository's own packages and tools:
 
-This is not a finished compiler or general-purpose mathematical solver. The supported arithmetic subset is evaluated exactly; other forms must not be presented as proven answers. See [roadmap](docs/ROADMAP.md), [validation](docs/VALIDATION.md), [benchmarks](docs/BENCHMARKS.md), and [certificate protocol](docs/EXACT_API.md).
+- **Language library.** Large-integer kernels (2-10x faster on large operands), pure-Blood AVX2/AVX-512 matrix products (`blas.Fast`, `blas.FastPar`), cancellable `Latch` and `Semaphore` waits, fast powers of two, exact `gcd`, `gcd_ext`, `mul_mod` and `pow_mod`, conversions that fail instead of dropping bits (`x.to_u32_checked()?`).
+- **Compiler.** Fewer false refusals: `for x in xs` never takes a list that is still viewed, and literals in tuples, `catch` arms and paired loop variables take their type from later use. Number hints never suggest a conversion that loses bits, and `"{name}"` is flagged when `name` is a variable. A function that returns a borrowed `str` must say `-> view str`, so no copy or borrow is hidden. A failed test names its exact line, values, call path and suspect lines, and `--json` holds only the verdict and its problems.
+- **Exact mathematics** (`packages/exact`). Rational arithmetic, polynomials, factorization over Q, certified real and complex roots, inequalities, linear systems, small matrices, symbolic derivatives, vector calculus, some integrals, series, limits of fractions, certified enclosures. Every answer states whether it is exact, conditional, an interval, or unavailable.
+- **AI tools.** Incremental code index, bounded execution with structured diagnostics, a repair benchmark, compact JSON everywhere.
 
-See [v0.0.9 audit](docs/AUDIT_009.md), [v0.0.8 audit](docs/AUDIT_008.md), [v0.0.7 audit](docs/AUDIT_007.md), [v0.0.6 audit](docs/AUDIT_006.md), and [v0.0.3 benchmarks](docs/AUDIT_003.md) for validation and measured optimization evidence.
+It is not a finished language or a general mathematical solver. What is missing, and why, is listed for each of the 50 project objectives in [GPT_HANDOFF.md](GPT_HANDOFF.md). See also the [roadmap](docs/ROADMAP.md), [exact API](docs/EXACT_API.md), [AI tools](docs/AI_TOOLS.md), [benchmarks](docs/BENCHMARKS.md), [validation](docs/VALIDATION.md) and the [v0.0.10 audit](docs/AUDIT_010.md). Earlier audits: [v0.0.9](docs/AUDIT_009.md), [v0.0.8](docs/AUDIT_008.md), [v0.0.7](docs/AUDIT_007.md), [v0.0.6](docs/AUDIT_006.md).
 
 ## Getting started
 
@@ -38,18 +35,18 @@ The tests above use the installed compiler's bundled standard library. To test o
 bash scripts/test-upstream.sh
 ```
 
-For a compiler rebuild (stage one validated in CI; stage two still under validation, see the audit reports):
+To rebuild the compiler with itself (about 10 GiB of memory):
 
 ```sh
 cd upstream
-BLOOD_JOBS=1 blood build --dev blood.drive.main -o ../build/enhanced-blood
+blood build blood.drive.main -o ../build/enhanced-blood
 ```
 
 The submodule keeps its upstream license and notices. Licensing of original additions is pending the repository owner's decision.
 
 ## Exact expression contract
 
-ASCII integer and finite decimal literals, parentheses, unary plus/minus, addition, subtraction, multiplication, division, and integer exponentiation. Powers associate to the right and bind more tightly than unary signs; `-2^2 = -4`. Inputs are never converted to floating point. `0^0 = 1` follows the underlying rational library's algebraic convention. Division by zero and negative powers of zero are undefined; non-integer powers are unsupported. No implicit multiplication, scientific notation, radicals, functions, general symbolic expressions or natural-language questions yet. Polynomial calculus and linear systems are supported through explicit coefficient/matrix commands. Input length, literal length, parse depth, exponent magnitude and intermediate bit size are restricted to prevent unbounded resource use. Limits are conservative. Status prefixes are machine-readable; CLI process exit is currently zero for mathematical status results.
+ASCII integer and finite decimal literals, parentheses, unary plus/minus, addition, subtraction, multiplication, division, and integer exponentiation. Powers associate to the right and bind more tightly than unary signs; `-2^2 = -4`. Inputs are never converted to floating point. `0^0 = 1` follows the underlying rational library's algebraic convention. Division by zero and negative powers of zero are undefined; non-integer powers are unsupported. This contract is for a bare expression; functions and variables are accepted by the symbolic commands (`simplify`, `diff`, `integrate`, `enclose` and others). No implicit multiplication, scientific notation or natural-language questions. Polynomial calculus and linear systems are supported through explicit coefficient/matrix commands. Input length, literal length, parse depth, exponent magnitude and intermediate bit size are restricted to prevent unbounded resource use. Limits are conservative. Status prefixes are machine-readable; CLI process exit is currently zero for mathematical status results.
 
 ## Exact algebra and AI tools
 
@@ -68,6 +65,7 @@ Coefficients are supplied in ascending order (constant first). Numbers or ration
 # {"status":"EXACT","kind":"rational","value":"1/3"}
 python3 scripts/ai-inspect.py
 bash scripts/benchmark-pow.sh
+bash scripts/benchmark-kernels.sh
 ~~~
 
 Matrix input is row-major, with the final entry of each row the right-hand side. The solver verifies every certificate against the original input before emitting EXACT or PROVEN_UNSAT. All exact numeric JSON values are strings so that AI tools and JavaScript clients preserve arbitrary precision. Integration returns the canonical antiderivative with integration constants set to zero; its general family adds a polynomial of degree less than the integration order.
@@ -78,7 +76,7 @@ To build and validate an Enhanced Blood toolchain using the baseline compiler an
 bash scripts/test-enhanced-toolchain.sh
 ~~~
 
-It stages a new sealed standard-library store and runs the exact library tests using that store. Full self-hosting of the compiler is still a separate release gate.
+It stages a new sealed standard-library store and runs the exact library tests using that store. The compiler also rebuilds itself reproducibly; see [validation](docs/VALIDATION.md).
 
 
 ## Code map

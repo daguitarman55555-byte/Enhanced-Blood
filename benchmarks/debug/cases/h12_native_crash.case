@@ -1,0 +1,32 @@
+kind: native crash
+split: held
+engines: native
+values: 0
+ffi: crashy
+=== a.blood
+namespace fatal
+
+extern service Crashy {
+    fn ratio(a: u64, b: u64) -> u64 = "crashy_ratio"
+}
+
+pub fn per_item(total: u64, items: u64) -> u64 needs { Crashy } {
+    Crashy.ratio(total, items) //!FAIL
+}
+
+pub fn report(total: u64, counts: [u64]) -> u64 needs { Crashy } {
+    let items: u64 = 0
+    for c in counts { items = c } //!BUG
+    per_item(total, items)
+}
+=== a_tests.blood
+namespace fatal
+
+test "averages per item" {
+    let some: Vec<u64> = [1, 2]
+    let none: Vec<u64> = [4, 0]
+    provide { Crashy } {
+        assert report(10, some) >= 3
+        assert report(8, none) == 2
+    }
+}

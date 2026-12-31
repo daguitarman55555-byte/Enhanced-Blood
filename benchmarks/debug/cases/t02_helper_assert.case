@@ -1,0 +1,27 @@
+kind: helper assert
+split: tune
+values: 9 | 10
+=== a.blood
+namespace stat
+
+pub fn total(xs: [u64]) -> u64 {
+    let sum: u64 = 0
+    for i in 1..xs.len() { //!BUG
+        sum += xs[i]
+    }
+    sum
+}
+=== a_tests.blood
+namespace stat
+
+priv fn check_total(xs: [u64], want: u64) {
+    let got = total(xs)
+    assert got == want //!FAIL
+}
+
+test "totals" {
+    let one: Vec<u64> = [0, 5]
+    let two: Vec<u64> = [1, 2, 3, 4]
+    check_total(one, 5)
+    check_total(two, 10)
+}

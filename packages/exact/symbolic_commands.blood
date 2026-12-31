@@ -1,0 +1,245 @@
+namespace exact
+
+priv fn conditions_text(a: SymArena, json: bool) -> str fails { EvalError } {
+    let out = std.text.with_capacity(32u64)
+    out.push("[")
+    for i in 0u64..a.conditions.len() {
+        if i != 0u64 { out.push(",") }
+        let op = match a.conditions[i].relation {
+            .NonZero => "!= 0",
+            .Positive => "> 0",
+            .NonNegative => ">= 0",
+        }
+        let e = a.show(a.conditions[i].value)?
+        out.push(if json { "\"${e} ${op}\"" } else { "${e} ${op}" })
+    }
+    out.push("]")
+    out
+}
+
+/// EXACT when the result holds unconditionally, CONDITIONAL when it holds where `conditions` do.
+priv fn symbolic_result(a: SymArena, kind: str, ids: [u64], single: bool, json: bool) -> str fails { EvalError } {
+    let code = if a.conditions.len() == 0u64 { "EXACT" } else { "CONDITIONAL" }
+    let body = std.text.with_capacity(64u64)
+    if !single { body.push("[") }
+    for i in 0u64..ids.len() {
+        if i != 0u64 { body.push(",") }
+        let e = a.show(ids[i])?
+        body.push(if json { "\"${e}\"" } else { e })
+    }
+    if !single { body.push("]") }
+    let conds = conditions_text(a, json)?
+    if json { return "{\"status\":\"${code}\",\"kind\":\"${kind}\",\"value\":${body},\"conditions\":${conds}}" }
+    if code == "EXACT" { "EXACT ${body}" } else { "CONDITIONAL ${body} where ${conds}" }
+}
+
+/// Comma-separated distinct variable names.
+priv fn parse_variables(mut a: SymArena, list: str) -> Vec<u64> fails { EvalError } {
+    let out = Vec.new<u64>()
+    let src: [u8] = list
+    let start = 0u64
+    for i in 0u64..(src.len() + 1u64) {
+        if i < src.len() && src[i] != ',' { continue }
+        if i == start || i - start > 32u64 || out.len() == 8u64 { fail EvalError.Syntax { at: start } }
+        for j in start..i { if !is_name_byte(src[j], j == start) { fail EvalError.Syntax { at: j } } }
+        let name = std.text.from_utf8_lossy(src[start..i])
+        if name == "pi" { fail EvalError.Syntax { at: start } }
+        let id = a.variable(name)?
+        for old in out { if old == id { fail EvalError.Syntax { at: start } } }
+        out.push(id)
+        start = i + 1u64
+    }
+    out
+}
+
+/// Symbolic commands. `.None` when `args[0]` is not one of them.
+priv fn symbolic_command(args: [str], json: bool) -> Option<str> fails { EvalError, std.Malformed, std.DivByZero, std.Overflow } {
+    let cmd = args[0]
+    let n = args.len()
+    let a = SymArena.new()
+    if cmd == "simplify" && n == 2u64 {
+        let e = a.parse(args[1])?
+        return .Some(symbolic_result(a, "symbolic", [e], true, json)?)
+    }
+    if cmd == "expand" && n == 2u64 {
+        let e = a.parse(args[1])?
+        let x = a.expand(e, 0u64)?
+        return .Some(symbolic_result(a, "symbolic", [x], true, json)?)
+    }
+    if cmd == "equal" && n == 3u64 {
+        let x = a.parse(args[1])?
+        let y = a.parse(args[2])?
+        let gap = a.sub(x, y)?
+        let verdict = a.vanishes(gap)?
+        let conds = conditions_text(a, json)?
+        let word = if verdict is .Some(same) { if same { "PROVEN_EQUAL" } else { "PROVEN_DIFFERENT" } } else { "UNKNOWN" }
+        return .Some(if json { "{\"status\":\"${word}\",\"kind\":\"identity\",\"conditions\":${conds}}" } else { "${word} where ${conds}" })
+    }
+    if cmd == "diff" && (n == 3u64 || n == 4u64) {
+        let vars = parse_variables(mut a, args[1])?
+        let order = if n == 4u64 { small_nat(args[3])? } else { 1u64 }
+        if order > 32u64 { fail EvalError.Limit {} }
+        let e = a.parse(args[2])?
+        for _k in 0u64..order { for v in vars { e = a.diff(e, v)? } }
+        return .Some(symbolic_result(a, "derivative", [e], true, json)?)
+    }
+    if (cmd == "gradient" || cmd == "hessian") && n == 3u64 {
+        let vars = parse_variables(mut a, args[1])?
+        let e = a.parse(args[2])?
+        let out = Vec.new<u64>()
+        for v in vars {
+            let d = a.diff(e, v)?
+            if cmd == "gradient" { out.push(d); continue }
+            for w in vars { out.push(a.diff(d, w)?) }
+        }
+        return .Some(symbolic_result(a, cmd, out.view_of(), false, json)?)
+    }
+    if (cmd == "jacobian" || cmd == "divergence" || cmd == "curl") && n >= 3u64 && n <= 18u64 {
+        let vars = parse_variables(mut a, args[1])?
+        let m = n - 2u64
+        if (cmd != "jacobian" && m != vars.len()) || (cmd == "curl" && m != 3u64) { return .Some(status("INVALID", "field and variable counts differ", json)) }
+        let parts = Vec.new<u64>()
+        for i in 2u64..n { parts.push(a.parse(args[i])?) }
+        let d = Vec.new<u64>()
+        for p in parts { for v in vars { d.push(a.diff(p, v)?) } }
+        if cmd == "jacobian" { return .Some(symbolic_result(a, cmd, d.view_of(), false, json)?) }
+        if cmd == "divergence" {
+            let sum = d[0]
+            for i in 1u64..m { sum = a.add(sum, d[i * m + i])? }
+            return .Some(symbolic_result(a, cmd, [sum], true, json)?)
+        }
+        // d[3 i + j] = d F_i / d x_j
+        let curl = [a.sub(d[7], d[5])?, a.sub(d[2], d[6])?, a.sub(d[3], d[1])?]
+        return .Some(symbolic_result(a, cmd, curl, false, json)?)
+    }
+    if cmd == "integrate" && n == 3u64 {
+        let vars = parse_variables(mut a, args[1])?
+        if vars.len() != 1u64 { return .Some(status("INVALID", "expected one variable", json)) }
+        let e = a.parse(args[2])?
+        let .Some(f) = a.integral(e, vars[0])? else { return .Some(status("UNSUPPORTED", "no antiderivative found by the supported rules", json)) }
+        return .Some(symbolic_result(a, "antiderivative", [f], true, json)?)
+    }
+    if cmd == "substitute" && n == 4u64 {
+        let vars = parse_variables(mut a, args[1])?
+        if vars.len() != 1u64 { return .Some(status("INVALID", "expected one variable", json)) }
+        let to = a.parse(args[2])?
+        let e = a.parse(args[3])?
+        return .Some(symbolic_result(a, "symbolic", [a.at(e, vars[0], to)?], true, json)?)
+    }
+    if cmd == "series" && n == 5u64 {
+        let vars = parse_variables(mut a, args[1])?
+        let order = small_nat(args[3])?
+        if vars.len() != 1u64 || order > 32u64 { return .Some(status("INVALID", "expected one variable and order at most 32", json)) }
+        let center = a.parse(args[2])?
+        let e = a.parse(args[4])?
+        let coeffs = Vec.new<u64>()
+        let factorial = rational.Rational.one()
+        for k in 0u64..(order + 1u64) {
+            if k > 0u64 {
+                e = a.diff(e, vars[0])?
+                factorial = factorial.mul_i64(k.to_i64())
+            }
+            let c = a.at(e, vars[0], center)?
+            coeffs.push(a.scale(c, factorial.recip()?)?)
+        }
+        return .Some(symbolic_result(a, "taylor_coefficients", coeffs.view_of(), false, json)?)
+    }
+    if cmd == "enclose" && n == 3u64 {
+        let digits = small_nat(args[1])?
+        let e = a.parse(args[2])?
+        let (lo, hi) = a.enclose(e, digits)?
+        let l = decimal_text(lo, digits + 1u64)
+        let h = decimal_text(hi, digits + 1u64)
+        return .Some(if json { "{\"status\":\"CERTIFIED_INTERVAL\",\"kind\":\"enclosure\",\"lo\":\"${l}\",\"hi\":\"${h}\"}" } else { "CERTIFIED_INTERVAL [${l}, ${h}]" })
+    }
+    .None
+}
+
+/// Commands on numeric arrays added in v0.0.10. `.None` when `args[0]` is not one of them.
+priv fn algebra_command(args: [str], json: bool) -> Option<str> fails { EvalError, std.Malformed, std.DivByZero, std.Overflow } {
+    let cmd = args[0]
+    if cmd == "factor" && args.len() >= 2u64 {
+        let p = parse_values(args, 1u64, FACTOR_DEGREE + 1u64)?
+        let w = factor_polynomial(p.view_of())?
+        if !verify_factorization(p.view_of(), w)? { return .Some(status("INTERNAL_ERROR", "certificate verification failed", json)) }
+        let c = w.content.to_str()
+        let f = format_polys(w.factors.view_of(), json)
+        let m = format_pivots(w.multiplicities.view_of())
+        return .Some(if json { "{\"status\":\"EXACT\",\"kind\":\"factorization\",\"content\":\"${c}\",\"factors\":${f},\"multiplicities\":${m}}" } else { "EXACT content=${c} factors=${f} multiplicities=${m}" })
+    }
+    if cmd == "matrix" && args.len() >= 3u64 {
+        let n = small_nat(args[1])?
+        if n == 0u64 || n > 16u64 || args.len() != 2u64 + n * n { return .Some(status("INVALID", "expected n and n*n entries, n at most 16", json)) }
+        let m = parse_values(args, 2u64, 256u64)?
+        let w = matrix_facts(m.view_of(), n)?
+        if !verify_matrix_facts(m.view_of(), n, w)? { return .Some(status("INTERNAL_ERROR", "certificate verification failed", json)) }
+        let roots = isolate_real_roots(w.charpoly.view_of())?
+        let sf = square_free(w.charpoly.view_of())?
+        if !verify_real_roots(w.charpoly.view_of(), roots)? || !verify_square_free(w.charpoly.view_of(), sf)? { return .Some(status("INTERNAL_ERROR", "certificate verification failed", json)) }
+        let mults = format_pivots(root_multiplicities(sf, roots.intervals.view_of())?.view_of())
+        let iv = format_intervals(roots.intervals.view_of(), json)
+        let d = w.determinant.to_str()
+        let t = w.trace.to_str()
+        let p = format_values(w.charpoly.view_of(), json)
+        let inv = format_values(w.inverse.view_of(), json)
+        return .Some(if json { "{\"status\":\"EXACT\",\"kind\":\"matrix\",\"determinant\":\"${d}\",\"trace\":\"${t}\",\"charpoly\":${p},\"inverse\":${inv},\"real_eigenvalue_intervals\":${iv},\"multiplicities\":${mults}}" } else { "EXACT determinant=${d} trace=${t} charpoly=${p} inverse=${inv} real_eigenvalues=${iv} multiplicities=${mults}" })
+    }
+    if cmd == "complex-roots" && args.len() >= 2u64 {
+        let p = parse_values(args, 1u64, 65u64)?
+        if poly_zero(p.view_of()) { return .Some(status("EXACT", "all complex numbers", json)) }
+        let (f, boxes) = isolate_complex_roots(p.view_of())?
+        if boxes.len() + 1u64 != f.len() { return .Some(status("INTERNAL_ERROR", "root count mismatch", json)) }
+        let out = std.text.with_capacity(128u64)
+        out.push("[")
+        for i in 0u64..boxes.len() {
+            if i != 0u64 { out.push(",") }
+            out.push(format_values([boxes[i].re_lo.clone(), boxes[i].re_hi.clone(), boxes[i].im_lo.clone(), boxes[i].im_hi.clone()], json))
+        }
+        out.push("]")
+        let sf = format_values(f.view_of(), json)
+        return .Some(if json { "{\"status\":\"EXACT\",\"kind\":\"complex_roots\",\"squarefree\":${sf},\"boxes\":${out}}" } else { "EXACT squarefree=${sf} boxes=${out}" })
+    }
+    if cmd == "rational-limit" && args.len() >= 5u64 {
+        let count = small_nat(args[2])?
+        if count == 0u64 || count > 65u64 || 3u64 + count >= args.len() { return .Some(status("INVALID", "coefficient counts", json)) }
+        let av = parse_values(args[0u64..3u64 + count], 3u64, 65u64)?
+        let bv = parse_values(args, 3u64 + count, 65u64)?
+        let w = simplify_rational_function(av.view_of(), bv.view_of())?
+        if !verify_rational_function(av.view_of(), bv.view_of(), w)? { return .Some(status("INTERNAL_ERROR", "certificate verification failed", json)) }
+        let (left, right) = rational_limits(w.numerator.view_of(), w.denominator.view_of(), args[1])?
+        return .Some(if json { "{\"status\":\"EXACT\",\"kind\":\"limit\",\"left\":\"${left}\",\"right\":\"${right}\",\"exists\":${left == right}}" } else { "EXACT left=${left} right=${right}" })
+    }
+    .None
+}
+
+priv fn infinite(positive: bool) -> str { if positive { "inf" } else { "-inf" } }
+
+/// Limits from the left and the right of a reduced fraction at a rational point, `inf` or `-inf`.
+/// At infinity both are the one possible limit.
+priv fn rational_limits(num: [rational.Rational], den: [rational.Rational], at: str) -> (str, str) fails { EvalError, std.Malformed, std.DivByZero, std.Overflow } {
+    if poly_zero(num) { return ("0", "0") }
+    if at == "inf" || at == "-inf" {
+        let lead = num[num.len() - 1u64].div(den[den.len() - 1u64])?
+        if num.len() < den.len() { return ("0", "0") }
+        if num.len() == den.len() { return (lead.to_str(), lead.to_str()) }
+        let flip = at == "-inf" && (num.len() - den.len()) % 2u64 == 1u64
+        return (infinite(lead.is_pos() != flip), infinite(lead.is_pos() != flip))
+    }
+    let x = evaluate(at)?
+    let d = polynomial_at(den, x)?
+    let n = polynomial_at(num, x)?
+    if !d.is_zero() {
+        let v = n.div(d)?.to_str()
+        return (v.clone(), v)
+    }
+    // Reduced, so the numerator is nonzero here. The first nonzero derivative of the denominator
+    // gives its sign on each side.
+    let k = 0u64
+    let q = den.to_vec()
+    while polynomial_at(q.view_of(), x)?.is_zero() {
+        q = differentiate(q.view_of(), 1u64)?
+        k += 1u64
+    }
+    let right = polynomial_at(q.view_of(), x)?.is_pos() == n.is_pos()
+    (infinite(right != (k % 2u64 == 1u64)), infinite(right))
+}

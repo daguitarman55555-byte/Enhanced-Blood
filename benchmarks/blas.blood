@@ -1,0 +1,53 @@
+namespace blasbench
+
+priv fn fill32(n: u64, seed: u64) -> Vec<f32> {
+    let s = seed
+    Vec.from_fn(n, |_i| -> f32 {
+        s = s.wrapping_mul(6364136223846793005u64).wrapping_add(1442695040888963407u64)
+        ((s >> 40u64).to_i64() - 8388608i64).to_f32() / 8388608.0f32
+    })
+}
+
+priv fn run<R>(name: str, n: u64, flops: u64, body: || -> R from { body } fails E) needs { std.sys.Stdio } fails { std.sys.IoError, E } {
+    let best = std.u64.MAX
+    let spent = 0u64
+    let runs = 0u64
+    while runs < 3u64 || spent < 300_000_000u64 {
+        let t = std.perf.now_ns()
+        let _ = body()?
+        let el = std.perf.now_ns() - t
+        best = std.num.min(best, el)
+        spent += el
+        runs += 1u64
+    }
+    std.sys.Stdio.write_out("$name,$n,$best,${flops.to_f64() / best.to_f64()}\n")?
+}
+
+priv fn fill64(n: u64, seed: u64) -> Vec<f64> { fill32(n, seed).map(|x: f32| -> f64 { x.to_f64() }) }
+
+/// `name,n,best_ns,GFLOP/s` rows: `blasbench ref|fast|par sizes`.
+pub fn main() needs { std.sys.Stdio, std.sys.Env } fails { std.sys.IoError, std.Malformed, std.Overflow, blas.Error } {
+    let args = std.os.args()
+    for size in args[1].split(",") {
+        let n = std.num.parse_u64(size)?
+        match args[0] {
+            "ref" => provide { blas.Ref } { all("ref", n)? },
+            "fast" => provide { blas.Fast } { all("fast", n)? },
+            _ => provide { std.tasks.Tasks = std.tasks.PoolTasks } { provide { blas.FastPar } { all("par", n)? } },
+        }
+    }
+}
+
+priv fn all(tag: str, n: u64) needs { std.sys.Stdio, blas.Blas } fails { std.sys.IoError, blas.Error } {
+    let a = fill32(n * n, 1u64)
+    let b = fill32(n * n, 2u64)
+    let c: Vec<f32> = Vec.filled(n * n, 0.0f32)
+    run("$tag-sgemm", n, 2u64 * n * n * n, || { blas.Blas.sgemm(.NoTrans, .NoTrans, n, n, n, 1.0f32, a, n, b, n, 0.0f32, mut c, n)? })?
+    let x = fill32(n, 3u64)
+    let y: Vec<f32> = Vec.filled(n, 0.0f32)
+    run("$tag-sgemv", n, 2u64 * n * n, || { blas.Blas.sgemv(.NoTrans, n, n, 1.0f32, a, n, x, 1u64, 0.0f32, mut y, 1u64)? })?
+    let da = fill64(n * n, 1u64)
+    let db = fill64(n * n, 2u64)
+    let dc: Vec<f64> = Vec.filled(n * n, 0.0f64)
+    run("$tag-dgemm", n, 2u64 * n * n * n, || { blas.Blas.dgemm(.NoTrans, .NoTrans, n, n, n, 1.0f64, da, n, db, n, 0.0f64, mut dc, n)? })?
+}

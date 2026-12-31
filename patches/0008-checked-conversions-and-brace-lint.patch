@@ -1,0 +1,748 @@
+diff --git a/compiler/check/traits_concrete_tests.blood b/compiler/check/traits_concrete_tests.blood
+index 222212835..3a75cdc2f 100644
+--- a/compiler/check/traits_concrete_tests.blood
++++ b/compiler/check/traits_concrete_tests.blood
+@@ -2035,9 +2035,9 @@ test "real type mismatches keep .to_u64() conversion hints on impl methods and s
+ }
+ 
+ test "float-to-integer type mismatches suggest widening the integer and warn about truncation" {
+-    let want_u64 = "rejected type_mismatch: expected `u64`, found `f64`: convert the `u64` with `.to_f64()` to keep the fraction, or use `.to_u64()` to truncate"
++    let want_u64 = "rejected type_mismatch: expected `u64`, found `f64`: convert the `u64` with `.to_f64()` (exact up to 2^53) to keep the fraction, or use `.to_u64()` to truncate"
+     let want_i32 = "rejected type_mismatch: expected `i32`, found `f64`: convert the `i32` with `.to_f64()` to keep the fraction, or use `.to_i32()` to truncate"
+-    let want_f64 = "rejected type_mismatch: expected `f64`, found `u64`: convert it with `.to_f64()`"
++    let want_f64 = "rejected type_mismatch: expected `f64`, found `u64`: convert it with `.to_f64()` (exact up to 2^53)"
+     let cases = [
+         ("namespace ua\nfn f(cents: u64) -> u64 { cents * 1.5 }", "ua.f", want_u64.clone()),
+         ("namespace ua\nfn f(cents: u64) -> f64 { 1.5 * cents }", "ua.f", want_u64.clone()),
+@@ -2054,6 +2054,19 @@ test "float-to-integer type mismatches suggest widening the integer and warn abo
+     }
+ }
+ 
++test "a mixed-width operand hint widens the narrow side instead of dropping bits" {
++    let pfx = "rejected type_mismatch: expected"
++    let cases = [
++        ("namespace ua\nfn f(a: u32, b: u64) -> u64 { a + b }", "$pfx `u32`, found `u64`: widen the `u32` with `.to_u64()`, or use `.to_u32_checked()?` (fails `std.Overflow`; `.to_u32()` wraps)"),
++        ("namespace ua\nfn f(a: u64, b: i64) -> u64 { a * b }", "$pfx `u64`, found `i64`: use `.to_u64_checked()?` (fails `std.Overflow`; `.to_u64()` wraps)"),
++        ("namespace ua\nfn f(a: u64, b: u32) -> u64 { a + b }", "$pfx `u64`, found `u32`: convert it with `.to_u64()`"),
++    ]
++    for (src, want) in cases {
++        let (_, got) = impl_op_check_verdict(src, "ua.f")?
++        assert got == want
++    }
++}
++
+ test "untyped integer literal in a float slot suggests a float literal, not .to_f*()" {
+     let pfx = "rejected type_mismatch: expected"
+     let f32_2 = "$pfx `f32`, found `u64`; write a float literal such as `2.0`"
+@@ -2061,7 +2074,7 @@ test "untyped integer literal in a float slot suggests a float literal, not .to_
+     let f64_2 = "$pfx `f64`, found `u64`; write a float literal such as `2.0`"
+     let f16_2 = "$pfx `f16`, found `u64`; write a float literal such as `2.0`"
+     let f16_big = "$pfx `f16`, found `u64`; write a float literal instead (such as `0.0`)"
+-    let f32_conv = "$pfx `f32`, found `u64`: convert it with `.to_f32()`"
++    let f32_conv = "$pfx `f32`, found `u64`: convert it with `.to_f32()` (exact up to 2^24)"
+     let cases = [
+         ("namespace ua\nfn f(x: f32) -> f32 { x * 2 }", "ua.f", f32_2.clone()),
+         ("namespace ua\nfn f(x: f32) -> f32 { 2 * x }", "ua.f", f32_2.clone()),
+diff --git a/compiler/drive/cli_guide.blood b/compiler/drive/cli_guide.blood
+index fc736df5d..f17a99042 100644
+--- a/compiler/drive/cli_guide.blood
++++ b/compiler/drive/cli_guide.blood
+@@ -127,7 +127,7 @@ pub fn guide_std_text() -> str {
+         "  std.OrderedMap<K,V> (not prelude; keeps order on .remove): std.OrderedMap.new<K,V>() mut .insert(move k:K,move v:V) mut .remove(K)->Option<V> .get/.get_cloned/.get_view .for_each",
+         "  Set.new<T>()->Set<T> mut .insert(move x:T)->bool mut .remove(T)->bool .contains(T)->bool .len()->u64 .items_view()->[T]",
+         "std.num: parse_u64(str)->u64/parse_i64(str)->i64 fails { Malformed, std.Overflow } | parse_f64(str)->f64 fails { Malformed }",
+-        "  min/max(move a:T,move b:T)->T clamp(move x:T,move lo:T,move hi:T)->T | .to_u64/i64/f64/u8()",
++        "  min/max(move a:T,move b:T)->T clamp(move x:T,move lo:T,move hi:T)->T | .to_u64/i64/f64/u8() (ints wrap) .to_u32_checked()->u32 fails { std.Overflow }",
+         "Option<T> & Result<T,E> (try { f()? } catch { E{..}=>.. }; try f()->Result<T,E>):",
+         "  .Some(v)/.None o??fb let .Some(v)=o else{..} .is_some()->bool .is_none()->bool",
+         "  move o: .unwrap_or(move fb:T)->T .map((move T)->U fails E)->Option<U> fails E",
+diff --git a/compiler/drive_core/why_summary.blood b/compiler/drive_core/why_summary.blood
+index df0bc97a9..f2f4ac355 100644
+--- a/compiler/drive_core/why_summary.blood
++++ b/compiler/drive_core/why_summary.blood
+@@ -660,20 +660,47 @@ priv fn diag_mismatch_clause(d: blood.Diag, names: SlotNames) -> Option<str> {
+ }
+ 
+ @derive(Copy)
+-priv enum NumberKind { Int, Float }
++priv enum NumberKind { Int { signed: bool, bits: u8 }, Float { bits: u8 } }
++
++/// Whether every value of integer kind `from` is a value of integer kind `to`.
++priv fn int_fits(from: NumberKind, to: NumberKind) -> bool {
++    let .Int { signed: fs, bits: fb } = from else { return false }
++    let .Int { signed: ts, bits: tb } = to else { return false }
++    if fs == ts { fb <= tb } else { !fs && fb < tb }
++}
++
++/// The note on an integer to float conversion: `""` when every value converts exactly.
++priv fn float_exact_note(int: NumberKind, float: NumberKind) -> str {
++    let .Int { bits, .. } = int else { return "" }
++    let .Float { bits: wide } = float else { return "" }
++    if wide == 64 { if bits == 64 { " (exact up to 2^53)" } else { "" } }
++    else if bits > 16 { " (exact up to 2^24)" } else { "" }
++}
+ 
+ /// The conversion suffix turning a `from` numeric primitive into `want`, or `""` when unchanged
+ /// or either side's root `TyNode` is not one of the ten built-in integer/float primitives that
+ /// define all pairwise `.to_<type>()` conversions (excluding `f16` and shadowed type names).
+-/// Float-to-integer mismatches lead with widening the integer side and warn that `.to_<int>()`
+-/// truncates any fractional part (so `cents * 1.5` does not steer toward multiplying by 1).
++/// A conversion that can change the value is never offered bare: the clause leads with widening
++/// the other side when that is exact, names `.to_<type>_checked()?` for integers, and says what the
++/// plain conversion drops (so `a_u32 + b_u64` does not steer toward `b_u64.to_u32()`).
+ priv fn number_fix(want_ty: blood.TyTree, want: str, from_ty: blood.TyTree, from: str) -> str {
+     if want == from { return "" }
+-    match (number_kind(want_ty), number_kind(from_ty)) {
+-        (.Some(.Int), .Some(.Float)) =>
+-            ": convert the `$want` with `.to_$from()` to keep the fraction, or use `.to_$want()` to truncate"
+-        (.Some(_), .Some(_)) => ": convert it with `.to_$want()`"
+-        _ => ""
++    let .Some(w) = number_kind(want_ty) else { return "" }
++    let .Some(f) = number_kind(from_ty) else { return "" }
++    match (w, f) {
++        (.Int { bits: wb, .. }, .Int { bits: fb, .. }) => {
++            if int_fits(f, w) { return ": convert it with `.to_$want()`" }
++            let checked = "`.to_${want}_checked()?` (fails `std.Overflow`; `.to_$want()` wraps)"
++            if int_fits(w, f) { ": widen the `$want` with `.to_$from()`, or use $checked" }
++            else if wb < 64 && fb < 64 { ": convert both with `.to_i64()`, or use $checked" }
++            else { ": use $checked" }
++        }
++        (.Int { .. }, .Float { .. }) =>
++            ": convert the `$want` with `.to_$from()`${float_exact_note(w, f)} to keep the fraction, or use `.to_$want()` to truncate"
++        (.Float { .. }, .Int { .. }) => ": convert it with `.to_$want()`${float_exact_note(f, w)}"
++        (.Float { bits: wb }, .Float { bits: fb }) =>
++            if fb < wb { ": convert it with `.to_$want()`" }
++            else { ": widen the `$want` with `.to_$from()`, or use `.to_$want()` to round" }
+     }
+ }
+ 
+@@ -681,8 +708,8 @@ priv fn number_kind(t: blood.TyTree) -> Option<NumberKind> {
+     let idx = blood.Ordinal.index(t.root)
+     if idx >= t.types.nodes.len() { return .None }
+     match t.types.nodes[idx] {
+-        .Int { bits, .. } if bits == 8u8 || bits == 16u8 || bits == 32u8 || bits == 64u8 => .Some(.Int)
+-        .Float { bits } if bits == 32u8 || bits == 64u8 => .Some(.Float)
++        .Int { signed, bits } if bits == 8 || bits == 16 || bits == 32 || bits == 64 => .Some(.Int { signed, bits })
++        .Float { bits } if bits == 32 || bits == 64 => .Some(.Float { bits })
+         _ => .None
+     }
+ }
+diff --git a/compiler/drive_core/why_summary_tests.blood b/compiler/drive_core/why_summary_tests.blood
+index 34891e7fd..e450f0e12 100644
+--- a/compiler/drive_core/why_summary_tests.blood
++++ b/compiler/drive_core/why_summary_tests.blood
+@@ -512,25 +512,35 @@ priv fn ws_diag_two_pres(code: blood.Code, left: blood.DiagArg, right: blood.Dia
+ 
+ test "type_mismatch between distinct numeric primitives suggests the conversion method" {
+     let u64_to_i64 = ws_diag_two(blood.Code.TypeMismatch, ws_num_ty(false, 64), ws_num_ty(true, 64))
+-    assert u64_to_i64 == "rejected type_mismatch: expected `u64`, found `i64`: convert it with `.to_u64()`"
++    assert u64_to_i64 == "rejected type_mismatch: expected `u64`, found `i64`: use `.to_u64_checked()?` (fails `std.Overflow`; `.to_u64()` wraps)"
+ 
+     let f64_to_u64 = ws_diag_two(blood.Code.TypeMismatch, ws_float_ty(64), ws_num_ty(false, 64))
+-    assert f64_to_u64 == "rejected type_mismatch: expected `f64`, found `u64`: convert it with `.to_f64()`"
++    assert f64_to_u64 == "rejected type_mismatch: expected `f64`, found `u64`: convert it with `.to_f64()` (exact up to 2^53)"
+ 
+     let u8_to_f32 = ws_diag_two(blood.Code.TypeMismatch, ws_num_ty(false, 8), ws_float_ty(32))
+     assert u8_to_f32 == "rejected type_mismatch: expected `u8`, found `f32`: convert the `u8` with `.to_f32()` to keep the fraction, or use `.to_u8()` to truncate"
+ 
+     let u64_to_f64 = ws_diag_two(blood.Code.TypeMismatch, ws_num_ty(false, 64), ws_float_ty(64))
+-    assert u64_to_f64 == "rejected type_mismatch: expected `u64`, found `f64`: convert the `u64` with `.to_f64()` to keep the fraction, or use `.to_u64()` to truncate"
++    assert u64_to_f64 == "rejected type_mismatch: expected `u64`, found `f64`: convert the `u64` with `.to_f64()` (exact up to 2^53) to keep the fraction, or use `.to_u64()` to truncate"
+ 
+     let i32_to_f64 = ws_diag_two(blood.Code.TypeMismatch, ws_num_ty(true, 32), ws_float_ty(64))
+     assert i32_to_f64 == "rejected type_mismatch: expected `i32`, found `f64`: convert the `i32` with `.to_f64()` to keep the fraction, or use `.to_i32()` to truncate"
+ 
+     let f32_to_f64 = ws_diag_two(blood.Code.TypeMismatch, ws_float_ty(32), ws_float_ty(64))
+-    assert f32_to_f64 == "rejected type_mismatch: expected `f32`, found `f64`: convert it with `.to_f32()`"
++    assert f32_to_f64 == "rejected type_mismatch: expected `f32`, found `f64`: widen the `f32` with `.to_f64()`, or use `.to_f32()` to round"
+ 
+     let i16_to_u32 = ws_diag_two(blood.Code.TypeMismatch, ws_num_ty(true, 16), ws_num_ty(false, 32))
+-    assert i16_to_u32.contains("expected `i16`, found `u32`: convert it with `.to_i16()`")
++    assert i16_to_u32.contains("expected `i16`, found `u32`: convert both with `.to_i64()`, or use `.to_i16_checked()?` (fails `std.Overflow`; `.to_i16()` wraps)")
++
++    let u32_to_u64 = ws_diag_two(.TypeMismatch, ws_num_ty(false, 32), ws_num_ty(false, 64))
++    assert u32_to_u64.contains("found `u64`: widen the `u32` with `.to_u64()`, or use `.to_u32_checked()?` (fails `std.Overflow`; `.to_u32()` wraps)")
++    let u64_to_u32 = ws_diag_two(.TypeMismatch, ws_num_ty(false, 64), ws_num_ty(false, 32))
++    assert u64_to_u32.contains("found `u32`: convert it with `.to_u64()`")
++    assert !u64_to_u32.contains("checked")
++    let f32_to_i32 = ws_diag_two(.TypeMismatch, ws_float_ty(32), ws_num_ty(true, 32))
++    assert f32_to_i32.contains("convert it with `.to_f32()` (exact up to 2^24)")
++    let f64_to_f32 = ws_diag_two(.TypeMismatch, ws_float_ty(64), ws_float_ty(32))
++    assert f64_to_f32.contains("found `f32`: convert it with `.to_f64()`")
+ 
+     let fix = "write a float literal such as `2.0`"
+     let with_word = blood.Diag {
+diff --git a/compiler/ir/diag.blood b/compiler/ir/diag.blood
+index e2e765efd..461dd8c0c 100644
+--- a/compiler/ir/diag.blood
++++ b/compiler/ir/diag.blood
+@@ -330,7 +330,7 @@ pub fn diag_fix(d: Diag) -> str {
+         Code.InvalidIntrinsicSignature => fix_unless_site(d, "an intrinsic must keep its own signature and live in `std`: copy the declared shape exactly, and call it from the `std` definition that owns it")
+         Code.TypeMismatch => match fix_word(d, 0) {
+             Option.Some { value: w } => w
+-            Option.None => fix_unless_site(d, "two types in one place disagree: annotate the binding (`let n: u64 = 0`), or convert at the edge (`.to_u64()`, `.to_owned()`)")
++            Option.None => fix_unless_site(d, "two types in one place disagree: annotate the binding (`let n: u64 = 0`), or convert at the edge (`.to_u64()` from a narrower unsigned type, `.to_owned()`)")
+         }
+         Code.InvalidOperator => fix_unless_site(d, "this type has no such operator: call the method the message names (`a.eq(b)` for `==`, `x.to_u64()` for a cast), or convert one side first")
+         Code.UnknownField => match fix_word(d, 0) {
+@@ -345,7 +345,7 @@ pub fn diag_fix(d: Diag) -> str {
+         }
+         Code.MissingStructField => fix_unless_site(d, "a literal leaves out a field with no default: write `field: value`, spread a value of the same type with `..base`, or default the field in the `struct`")
+         Code.ExtraStructField => fix_unless_site(d, "the literal writes a field the type does not declare: delete it, or `show` the type and rename it to a declared field")
+-        Code.InvalidIndexType => fix_unless_site(d, "an index or slice bound must be an unsigned integer (`u8`, `u16` and `u32` widen to `u64`): convert a signed or non-integer index with `.to_u64()`, or iterate `for i in 0..v.len()`")
++        Code.InvalidIndexType => fix_unless_site(d, "an index or slice bound must be an unsigned integer (`u8`, `u16` and `u32` widen to `u64`): iterate `for i in 0..v.len()`, or convert a signed index with `.to_u64_checked()?` (`.to_u64()` wraps a negative one)")
+         .InvalidPlace => fix_unless_site(d, "only a local, a `mut` or `move` parameter, and a field (`x.f`) or an element (`v[i]`) of one can be changed in place here. Put a `const` or a call's result in a `let` first, write a slice of a list (`v[a..b]`) element by element, and a tuple part by part: for `(a, b) = (b, a)`, write `std.mem.swap(mut a, mut b)`, or `let (x, y) = (b, a)`, then `a = x` and `b = y`")
+         Code.CannotMutateImmutableBorrow => if has_leading_num(d) { "" } else { fix_unless_site(d, "this writes through a read borrow: mark the parameter `mut` (`fn f(mut x: T)`), pass `mut x` at the call, or write a local copy") }
+         Code.SealedFieldWrite => sealed_use_fix(d)
+diff --git a/compiler/lint/bare_interp_tests.blood b/compiler/lint/bare_interp_tests.blood
+index 3c52ab549..3b39055ee 100644
+--- a/compiler/lint/bare_interp_tests.blood
++++ b/compiler/lint/bare_interp_tests.blood
+@@ -1,6 +1,7 @@
+ /// Tests for `BareInterpAccess` (`rules/bare_interp.blood`): source-aware bare `$name.field`
+ /// and `$name[...]` warnings on checked snippets, with braced, doubled-dollar, raw, byte, quoted,
+-/// untyped, non-matching and shadowing negatives.
++/// untyped, non-matching and shadowing negatives. The same harness covers `BraceNameLiteral`
++/// (`rules/brace_name.blood`), the `{name}` another language would have filled in.
+ namespace blood.lint
+ 
+ /// Minimal standard stubs: `Show` plus impls for the test value types, `Vec`, slice and array,
+@@ -696,3 +697,22 @@ test "bare_interp_access: priv fields require env_priv_read_rows provenance" {
+     assert LintReport.count_rule(lint(allowed, LintConfig.empty()), .BareInterpAccess) == 1
+     assert interp_test_count(src, 11)? == 1
+ }
++
++priv fn brace_test_count(body: str) -> u64 fails { blood.Rejected, blood.Unsupported } {
++    let src = "$INTERP_STD$INTERP_USER$body"
++    LintReport.count_rule(interp_test_lint(src, 10, LintConfig.empty())?, .BraceNameLiteral)
++}
++
++test "lint brace_name flags {name} for a parameter and a local, once per literal" {
++    assert brace_test_count("fn f(name: str) -> str { \"hi {name}\" }\n")? == 1
++    assert brace_test_count("fn f() -> str { let count = 3u64; let s = \"n={count} {count}\"; s }\n")? == 1
++    assert brace_test_count("fn f(name: str, n: u64) -> str { \"$$n of {name}\" }\n")? == 1
++}
++
++test "lint brace_name stays quiet for names out of scope and for other braces" {
++    assert brace_test_count("fn f(name: str) -> str { \"/users/{id}\" }\n")? == 0
++    assert brace_test_count("fn f(name: str) -> str { \"{{name}}\" }\n")? == 0
++    assert brace_test_count("fn f(name: str) -> str { \"$$$${name}\" }\n")? == 0
++    assert brace_test_count("fn f(name: str) -> str { \"{name.len}{ name }{name\" }\n")? == 0
++    assert brace_test_count("fn f() -> str { let s = \"{later}\"; let later = 1u64; let _ = later; s }\n")? == 0
++}
+diff --git a/compiler/lint/fixable_tests.blood b/compiler/lint/fixable_tests.blood
+index b1e9077b5..b8bf6b7f1 100644
+--- a/compiler/lint/fixable_tests.blood
++++ b/compiler/lint/fixable_tests.blood
+@@ -88,9 +88,9 @@ test "separates rewrite availability from CLI fix support across every rule" {
+         }
+     }
+     assert rule_fix(RuleId.UnmarkedCopy) is .None
+-    assert RULE_META.len() == 70
++    assert RULE_META.len() == 71
+     assert expr_count == 4
+-    assert none_count == 66
++    assert none_count == 67
+     assert expr_count + none_count == RULE_META.len()
+     let gated = finding_for_fix_check(RuleId.NeedlessClone, Severity.Advice, blood.Site.Expr { id: 0 })
+     assert !LintFinding.fixable(gated)
+diff --git a/compiler/lint/lint_tests.blood b/compiler/lint/lint_tests.blood
+index 40ed7f160..f4aad68a1 100644
+--- a/compiler/lint/lint_tests.blood
++++ b/compiler/lint/lint_tests.blood
+@@ -1189,7 +1189,7 @@ test "lint RuleMask covers ordinals 0..127 across lo and hi words" {
+     assert !rule_mask_any_enabled(COPY_RULES_MASK, copy_all)
+     assert !rule_mask_any_enabled(COPY_RULES_MASK, cfg_allowed_mask(LintConfig.with_allowed([RuleId.RedundantSelfCopy, RuleId.CloneInLoop, RuleId.NeedlessClone])))
+ 
+-    let body_all = rule_mask_or(rule_mask_or(rule_bit(RuleId.UnusedLocal), rule_bit(RuleId.ShadowedParam)), rule_bit(RuleId.UnusedClosureParam))
++    let body_all = rule_mask_or(rule_mask_or(rule_bit(RuleId.UnusedLocal), rule_bit(RuleId.ShadowedParam)), rule_mask_or(rule_bit(RuleId.UnusedClosureParam), rule_bit(RuleId.BraceNameLiteral)))
+     assert rule_mask_any_enabled(BODY_RULES_MASK, RULE_MASK_EMPTY)
+     assert rule_mask_any_enabled(BODY_RULES_MASK, rule_mask_or(rule_bit(RuleId.UnusedLocal), rule_bit(RuleId.ShadowedParam)))
+     assert !rule_mask_any_enabled(BODY_RULES_MASK, body_all)
+diff --git a/compiler/lint/rules/brace_name.blood b/compiler/lint/rules/brace_name.blood
+new file mode 100644
+index 000000000..14ab437cd
+--- /dev/null
++++ b/compiler/lint/rules/brace_name.blood
+@@ -0,0 +1,43 @@
++/// Warn when plain text holds `{name}` and `name` is a variable in scope: Blood interpolates
++/// `$name` and `${expr}`, so `"{name}"` prints the braces and the word.
++namespace blood.lint
++
++/// Whether a parameter or an open binding is written `name` in the source.
++priv fn brace_name_in_scope(subject: LintSubject, ctx: BodyCtx, frames: Vec<Frame>, name: str) -> bool {
++    if param_has_name(subject, ctx, name) { return true }
++    let .Some(pres) = subject.presentation else { return false }
++    for f in frames {
++        let li = f.local_idx.to_u64()
++        if li < pres.locals.len() && pres.locals[li] == name { break true }
++    } else { false }
++}
++
++/// The end of the identifier starting at `at`, or `at` when none starts there.
++priv fn brace_ident_end(text: str, at: u64) -> u64 {
++    if at >= text.len() || !interp_ident_start(text.byte(at)) { return at }
++    loop (i: u64 = at + 1) {
++        if i >= text.len() || !interp_ident_byte(text.byte(i)) { break i }
++        continue(i + 1)
++    }
++}
++
++/// Rule: the first `{name}` in `text` naming a variable in scope. `{{name}}` and `\${name}` are
++/// another language's syntax and stay quiet.
++priv fn check_brace_name(subject: LintSubject, ctx: BodyCtx, text: str, frames: Vec<Frame>, site_id: u32, mut out: LintReport) {
++    if !rule_on(ctx.allowed_mask, .BraceNameLiteral) { return }
++    loop (from: u64 = 0) {
++        let .Some(open) = (try text.find_from("{", from)).ok() else { break () }
++        let end = brace_ident_end(text, open + 1)
++        let foreign = open > 0 && (text.byte(open - 1) == '{' || text.byte(open - 1) == '$')
++        if end > open + 1 && end < text.len() && text.byte(end) == '}' && !foreign {
++            let name = text[(open + 1)..end]
++            if brace_name_in_scope(subject, ctx, frames, name) {
++                flag_finding(mut out, .BraceNameLiteral, subject.def_name, .Expr { id: site_id },
++                    "`{$name}` is plain text here and does not print the variable `$name`: write `$$${name}`",
++                    "interpolate with `$$${name}` or `$${${name}}`; allow `brace_name_literal` in `blood-lint.json` where the braces are meant")
++                break ()
++            }
++        }
++        continue(open + 1)
++    }
++}
+diff --git a/compiler/lint/types.blood b/compiler/lint/types.blood
+index 5fb46a334..2f1920f3b 100644
+--- a/compiler/lint/types.blood
++++ b/compiler/lint/types.blood
+@@ -41,6 +41,7 @@ pub enum RuleId {
+     DivergingBinaryOperand,
+     CacheKeySortInHash, CacheKeyDomainLiteral, CacheKeyDuplicateDomain, CacheKeyRawBlake3,
+     CacheKeyPushStrInHash, CacheKeyZeroHashInHash, CacheKeyTruncatedDigest, CacheKeySilentSomePack,
++    BraceNameLiteral,
+ }
+ 
+ /// Fixed 128-bit bitmask of `RuleId` values indexed by `RuleId.wire_ordinal()` (`0..RULE_MASK_CAP`).
+@@ -84,7 +85,7 @@ priv fn rule_mask_any_enabled(group: RuleMask, allowed_mask: RuleMask) -> bool {
+ priv const COPY_RULES_MASK: RuleMask =
+     rule_mask_or(rule_mask_or(rule_bit(RuleId.RedundantSelfCopy), rule_bit(RuleId.CloneInLoop)), rule_bit(RuleId.NeedlessClone))
+ priv const BODY_RULES_MASK: RuleMask =
+-    rule_mask_or(rule_mask_or(rule_bit(RuleId.UnusedLocal), rule_bit(RuleId.ShadowedParam)), rule_bit(RuleId.UnusedClosureParam))
++    rule_mask_or(rule_mask_or(rule_mask_or(rule_bit(RuleId.UnusedLocal), rule_bit(RuleId.ShadowedParam)), rule_bit(RuleId.UnusedClosureParam)), rule_bit(RuleId.BraceNameLiteral))
+ 
+ /// Machine-applicable rewrite anchored at a finding's expression site.
+ /// `$$x.copy()` is the rewriter's spelling of the builtin copy (`blood.builtin_copy_member`),
+@@ -101,7 +102,7 @@ priv enum RuleScope { Intrinsic, WholeBranch }
+ priv struct RuleMeta { rule: RuleId, tier: LintTier, severity: Severity, scope: RuleScope = RuleScope.Intrinsic }
+ 
+ /// In `RuleId` order: `rule_meta` indexes it by `wire_ordinal()`, and a test holds the parity.
+-priv const RULE_META: [RuleMeta; 70] = [
++priv const RULE_META: [RuleMeta; 71] = [
+     RuleMeta { rule: RuleId.BoolParamFlag, tier: LintTier.Style, severity: Severity.Advice },
+     RuleMeta { rule: RuleId.UnusedLocal, tier: LintTier.Correctness, severity: Severity.Warning },
+     RuleMeta { rule: RuleId.ShadowedParam, tier: LintTier.Style, severity: Severity.Advice },
+@@ -192,6 +193,7 @@ priv const RULE_META: [RuleMeta; 70] = [
+     RuleMeta { rule: .CacheKeyZeroHashInHash, tier: .Correctness, severity: .Advice },
+     RuleMeta { rule: .CacheKeyTruncatedDigest, tier: .Correctness, severity: .Advice },
+     RuleMeta { rule: .CacheKeySilentSomePack, tier: .Correctness, severity: .Advice },
++    RuleMeta { rule: .BraceNameLiteral, tier: .Correctness, severity: .Warning },
+ ]
+ 
+ priv fn rule_fix(r: RuleId) -> Option<LintFix> {
+diff --git a/compiler/lint/walk_rules.blood b/compiler/lint/walk_rules.blood
+index c8e9fff04..21cb7838f 100644
+--- a/compiler/lint/walk_rules.blood
++++ b/compiler/lint/walk_rules.blood
+@@ -673,6 +673,7 @@ priv fn walk_expr_in(subject: LintSubject, ctx: BodyCtx, mut cursor: u64, e: std
+         let expr_id = cur.id.to_u32()
+         match subject.def.exprs[cur.id] {
+             std.meta.ExprNode.Local { name } => { if frames.len() != 0 { mark_read(subject, mut frames, name) }; break () }
++            .Str { value } | .Lit { lit: .Str { value } } => { check_brace_name(subject, ctx, value, frames, expr_id, mut out); break () }
+             std.meta.ExprNode.Let { value, name, body, .. } => {
+                 walk_expr_in(subject, ctx, mut cursor, value, next, mut budget, mut frames, mut synthetic, mut slices, mut out)
+                 let li = cursor
+diff --git a/compiler/syntax/parse/expr.blood b/compiler/syntax/parse/expr.blood
+index 8ddaf41e3..f8716f102 100644
+--- a/compiler/syntax/parse/expr.blood
++++ b/compiler/syntax/parse/expr.blood
+@@ -498,8 +498,9 @@ priv fn reject_as_cast(c: ParseCursor) fails { Rejected } {
+         _ => return,
+     }
+     let msg: str = match target {
+-        "u8" | "u16" | "u32" | "u64" | "i8" | "i16" | "i32" | "i64" | "f32" | "f64" =>
+-            "Blood has no `as` cast operator; use `.to_${target}()` instead"
++        "u8" | "u16" | "u32" | "u64" | "i8" | "i16" | "i32" | "i64" =>
++            "Blood has no `as` cast operator; use `.to_${target}()`, which wraps as `as` does (from a wider or signed type, `.to_${target}_checked()?` fails instead)"
++        "f32" | "f64" => "Blood has no `as` cast operator; use `.to_${target}()` instead"
+         "usize" => "Blood has no `as` cast operator; use `.to_u64()` instead (Blood uses `u64`, not `usize`)"
+         "isize" => "Blood has no `as` cast operator; use `.to_i64()` instead (Blood uses `i64`, not `isize`)"
+         _ => "Blood has no `as` cast operator; use explicit conversion methods such as `.to_u64()` or `.to_i64()`"
+diff --git a/compiler/syntax/parse_expr_tests.blood b/compiler/syntax/parse_expr_tests.blood
+index e72c60408..a787604f8 100644
+--- a/compiler/syntax/parse_expr_tests.blood
++++ b/compiler/syntax/parse_expr_tests.blood
+@@ -2551,6 +2551,7 @@ test "same-line as cast is refused with Code.Syntax naming the explicit conversi
+         assert refusal_span(d) == (2, 4)
+         let msg = refusal_word(d)
+         assert msg.contains("no `as` cast") && msg.contains(".to_$ty()")
++        assert msg.contains(".to_${ty}_checked()?") == !ty.starts_with("f")
+     }
+ 
+     let d_usize = expr_refusal("(a + b) as usize")?
+diff --git a/skills/blood/SKILL.md b/skills/blood/SKILL.md
+index 0b7254975..a4d419a67 100644
+--- a/skills/blood/SKILL.md
++++ b/skills/blood/SKILL.md
+@@ -74,7 +74,7 @@ std.Map<K,V> & std.Set<T> (prelude; K/T: Eq+Hash; Map keeps insertion order unti
+   std.OrderedMap<K,V> (not prelude; keeps order on .remove): std.OrderedMap.new<K,V>() mut .insert(move k:K,move v:V) mut .remove(K)->Option<V> .get/.get_cloned/.get_view .for_each
+   Set.new<T>()->Set<T> mut .insert(move x:T)->bool mut .remove(T)->bool .contains(T)->bool .len()->u64 .items_view()->[T]
+ std.num: parse_u64(str)->u64/parse_i64(str)->i64 fails { Malformed, std.Overflow } | parse_f64(str)->f64 fails { Malformed }
+-  min/max(move a:T,move b:T)->T clamp(move x:T,move lo:T,move hi:T)->T | .to_u64/i64/f64/u8()
++  min/max(move a:T,move b:T)->T clamp(move x:T,move lo:T,move hi:T)->T | .to_u64/i64/f64/u8() (ints wrap) .to_u32_checked()->u32 fails { std.Overflow }
+ Option<T> & Result<T,E> (try { f()? } catch { E{..}=>.. }; try f()->Result<T,E>):
+   .Some(v)/.None o??fb let .Some(v)=o else{..} .is_some()->bool .is_none()->bool
+   move o: .unwrap_or(move fb:T)->T .map((move T)->U fails E)->Option<U> fails E
+diff --git a/skills/blood/references/language.md b/skills/blood/references/language.md
+index 20208ecd0..23f913c5d 100644
+--- a/skills/blood/references/language.md
++++ b/skills/blood/references/language.md
+@@ -448,7 +448,8 @@ Integer-to-integer `to_*()` conversions (`std/num.blood`, between distinct signe
+ 16-, 32-, and 64-bit integer types) keep the low bits when narrowing, preserve the bit pattern at
+ equal width, and widen according to the **source** signedness: signed sources sign-extend and
+ unsigned sources zero-extend. They are unchecked and never trap when the mathematical value does not
+-fit. For `x: u32`, `x.to_i8().to_i32()` sign-extends its low byte; `x.to_u8().to_i32()`
++fit. Where a value might not fit, `x.to_u32_checked()?` (`std/num_checked.blood`) fails `std.Overflow`;
++it exists for each pair that can lose bits or sign. For `x: u32`, `x.to_i8().to_i32()` sign-extends its low byte; `x.to_u8().to_i32()`
+ zero-extends it. `>>` is arithmetic on signed integers and logical on unsigned integers. For a
+ signed field in the low `bits` of a `u32` (`1 <= bits <= 32`), write `let sh: u32 = 32 - bits` then
+ `(x << sh).to_i32() >> sh.to_i32()`.
+diff --git a/std/num.blood b/std/num.blood
+index 35afea1b6..50cbb8227 100644
+--- a/std/num.blood
++++ b/std/num.blood
+@@ -106,7 +106,7 @@
+ /// [[std.f16.black_box]], [[std.f32.black_box]], [[std.f64.black_box]], [[std.bool.black_box]].
+ namespace std;
+ 
+-/// The error a `checked_*` operation fails with when the exact result doesn't fit its type.
++/// The error a `checked_*` or `to_*_checked` operation fails with when the exact result doesn't fit its type.
+ @derive(std.Eq, std.Show, Copy)
+ pub struct Overflow {}
+ 
+diff --git a/std/num_checked.blood b/std/num_checked.blood
+new file mode 100644
+index 000000000..78c794b32
+--- /dev/null
++++ b/std/num_checked.blood
+@@ -0,0 +1,43 @@
++/// Checked integer conversions: `x.to_u32_checked()?` is the same number in the new type, or
++/// `fail Overflow {}` when that type cannot hold it. There is one for each conversion that can lose
++/// bits or sign; the others are exact, so plain `x.to_u64()` does. `.to_u32()` keeps the low bits.
++namespace std;
++
++pub fn std.u8.to_i8_checked(x: u8) -> i8 fails { Overflow } { if x > std.i8.MAX.to_u8() { fail Overflow {} } else { x.to_i8() } }
++pub fn std.u16.to_u8_checked(x: u16) -> u8 fails { Overflow } { if x > std.u8.MAX.to_u16() { fail Overflow {} } else { x.to_u8() } }
++pub fn std.u16.to_i8_checked(x: u16) -> i8 fails { Overflow } { if x > std.i8.MAX.to_u16() { fail Overflow {} } else { x.to_i8() } }
++pub fn std.u16.to_i16_checked(x: u16) -> i16 fails { Overflow } { if x > std.i16.MAX.to_u16() { fail Overflow {} } else { x.to_i16() } }
++pub fn std.u32.to_u8_checked(x: u32) -> u8 fails { Overflow } { if x > std.u8.MAX.to_u32() { fail Overflow {} } else { x.to_u8() } }
++pub fn std.u32.to_u16_checked(x: u32) -> u16 fails { Overflow } { if x > std.u16.MAX.to_u32() { fail Overflow {} } else { x.to_u16() } }
++pub fn std.u32.to_i8_checked(x: u32) -> i8 fails { Overflow } { if x > std.i8.MAX.to_u32() { fail Overflow {} } else { x.to_i8() } }
++pub fn std.u32.to_i16_checked(x: u32) -> i16 fails { Overflow } { if x > std.i16.MAX.to_u32() { fail Overflow {} } else { x.to_i16() } }
++pub fn std.u32.to_i32_checked(x: u32) -> i32 fails { Overflow } { if x > std.i32.MAX.to_u32() { fail Overflow {} } else { x.to_i32() } }
++pub fn std.u64.to_u8_checked(x: u64) -> u8 fails { Overflow } { if x > std.u8.MAX.to_u64() { fail Overflow {} } else { x.to_u8() } }
++pub fn std.u64.to_u16_checked(x: u64) -> u16 fails { Overflow } { if x > std.u16.MAX.to_u64() { fail Overflow {} } else { x.to_u16() } }
++pub fn std.u64.to_u32_checked(x: u64) -> u32 fails { Overflow } { if x > std.u32.MAX.to_u64() { fail Overflow {} } else { x.to_u32() } }
++pub fn std.u64.to_i8_checked(x: u64) -> i8 fails { Overflow } { if x > std.i8.MAX.to_u64() { fail Overflow {} } else { x.to_i8() } }
++pub fn std.u64.to_i16_checked(x: u64) -> i16 fails { Overflow } { if x > std.i16.MAX.to_u64() { fail Overflow {} } else { x.to_i16() } }
++pub fn std.u64.to_i32_checked(x: u64) -> i32 fails { Overflow } { if x > std.i32.MAX.to_u64() { fail Overflow {} } else { x.to_i32() } }
++pub fn std.u64.to_i64_checked(x: u64) -> i64 fails { Overflow } { if x > std.i64.MAX.to_u64() { fail Overflow {} } else { x.to_i64() } }
++pub fn std.i8.to_u8_checked(x: i8) -> u8 fails { Overflow } { if x < 0 { fail Overflow {} } else { x.to_u8() } }
++pub fn std.i8.to_u16_checked(x: i8) -> u16 fails { Overflow } { if x < 0 { fail Overflow {} } else { x.to_u16() } }
++pub fn std.i8.to_u32_checked(x: i8) -> u32 fails { Overflow } { if x < 0 { fail Overflow {} } else { x.to_u32() } }
++pub fn std.i8.to_u64_checked(x: i8) -> u64 fails { Overflow } { if x < 0 { fail Overflow {} } else { x.to_u64() } }
++pub fn std.i16.to_u8_checked(x: i16) -> u8 fails { Overflow } { if x < 0 || x > std.u8.MAX.to_i16() { fail Overflow {} } else { x.to_u8() } }
++pub fn std.i16.to_u16_checked(x: i16) -> u16 fails { Overflow } { if x < 0 { fail Overflow {} } else { x.to_u16() } }
++pub fn std.i16.to_u32_checked(x: i16) -> u32 fails { Overflow } { if x < 0 { fail Overflow {} } else { x.to_u32() } }
++pub fn std.i16.to_u64_checked(x: i16) -> u64 fails { Overflow } { if x < 0 { fail Overflow {} } else { x.to_u64() } }
++pub fn std.i16.to_i8_checked(x: i16) -> i8 fails { Overflow } { if x < std.i8.MIN.to_i16() || x > std.i8.MAX.to_i16() { fail Overflow {} } else { x.to_i8() } }
++pub fn std.i32.to_u8_checked(x: i32) -> u8 fails { Overflow } { if x < 0 || x > std.u8.MAX.to_i32() { fail Overflow {} } else { x.to_u8() } }
++pub fn std.i32.to_u16_checked(x: i32) -> u16 fails { Overflow } { if x < 0 || x > std.u16.MAX.to_i32() { fail Overflow {} } else { x.to_u16() } }
++pub fn std.i32.to_u32_checked(x: i32) -> u32 fails { Overflow } { if x < 0 { fail Overflow {} } else { x.to_u32() } }
++pub fn std.i32.to_u64_checked(x: i32) -> u64 fails { Overflow } { if x < 0 { fail Overflow {} } else { x.to_u64() } }
++pub fn std.i32.to_i8_checked(x: i32) -> i8 fails { Overflow } { if x < std.i8.MIN.to_i32() || x > std.i8.MAX.to_i32() { fail Overflow {} } else { x.to_i8() } }
++pub fn std.i32.to_i16_checked(x: i32) -> i16 fails { Overflow } { if x < std.i16.MIN.to_i32() || x > std.i16.MAX.to_i32() { fail Overflow {} } else { x.to_i16() } }
++pub fn std.i64.to_u8_checked(x: i64) -> u8 fails { Overflow } { if x < 0 || x > std.u8.MAX.to_i64() { fail Overflow {} } else { x.to_u8() } }
++pub fn std.i64.to_u16_checked(x: i64) -> u16 fails { Overflow } { if x < 0 || x > std.u16.MAX.to_i64() { fail Overflow {} } else { x.to_u16() } }
++pub fn std.i64.to_u32_checked(x: i64) -> u32 fails { Overflow } { if x < 0 || x > std.u32.MAX.to_i64() { fail Overflow {} } else { x.to_u32() } }
++pub fn std.i64.to_u64_checked(x: i64) -> u64 fails { Overflow } { if x < 0 { fail Overflow {} } else { x.to_u64() } }
++pub fn std.i64.to_i8_checked(x: i64) -> i8 fails { Overflow } { if x < std.i8.MIN.to_i64() || x > std.i8.MAX.to_i64() { fail Overflow {} } else { x.to_i8() } }
++pub fn std.i64.to_i16_checked(x: i64) -> i16 fails { Overflow } { if x < std.i16.MIN.to_i64() || x > std.i16.MAX.to_i64() { fail Overflow {} } else { x.to_i16() } }
++pub fn std.i64.to_i32_checked(x: i64) -> i32 fails { Overflow } { if x < std.i32.MIN.to_i64() || x > std.i32.MAX.to_i64() { fail Overflow {} } else { x.to_i32() } }
+diff --git a/std/num_checked_tests.blood b/std/num_checked_tests.blood
+new file mode 100644
+index 000000000..834fa8218
+--- /dev/null
++++ b/std/num_checked_tests.blood
+@@ -0,0 +1,265 @@
++/// `to_*_checked` against exact expected values: all of `u16` and `i16`, and the edges of every other pair.
++namespace std.num_checked_tests
++
++priv fn bad() -> std.Overflow { std.Overflow {} }
++
++test "16-bit sources convert exactly or fail, over their whole range" {
++    for w in 0u32..65536 {
++        let u = w.to_u16()
++        assert (try u.to_u8_checked()) == (if w <= 255 { .Ok(w.to_u8()) } else { .Err(bad()) })
++        assert (try u.to_i8_checked()) == (if w <= 127 { .Ok(w.to_i8()) } else { .Err(bad()) })
++        assert (try u.to_i16_checked()) == (if w <= 32767 { .Ok(w.to_i16()) } else { .Err(bad()) })
++        let i = w.to_i16()
++        let v: i64 = i.to_i64()
++        assert (try i.to_u8_checked()) == (if v >= 0 && v <= 255 { .Ok(v.to_u8()) } else { .Err(bad()) })
++        assert (try i.to_i8_checked()) == (if v >= -128 && v <= 127 { .Ok(v.to_i8()) } else { .Err(bad()) })
++        assert (try i.to_u16_checked()) == (if v >= 0 { .Ok(v.to_u16()) } else { .Err(bad()) })
++        assert (try i.to_u32_checked()) == (if v >= 0 { .Ok(v.to_u32()) } else { .Err(bad()) })
++        assert (try i.to_u64_checked()) == (if v >= 0 { .Ok(v.to_u64()) } else { .Err(bad()) })
++    }
++}
++
++test "u8 converts exactly or fails at every edge" {
++    assert (try (0u8).to_i8_checked()) == .Ok(0i8)
++    assert (try (1u8).to_i8_checked()) == .Ok(1i8)
++    assert (try (127u8).to_i8_checked()) == .Ok(127i8)
++    assert (try (128u8).to_i8_checked()) == .Err(bad())
++    assert (try (254u8).to_i8_checked()) == .Err(bad())
++    assert (try (255u8).to_i8_checked()) == .Err(bad())
++}
++
++test "u32 converts exactly or fails at every edge" {
++    assert (try (0u32).to_u8_checked()) == .Ok(0u8)
++    assert (try (1u32).to_u8_checked()) == .Ok(1u8)
++    assert (try (255u32).to_u8_checked()) == .Ok(255u8)
++    assert (try (256u32).to_u8_checked()) == .Err(bad())
++    assert (try (4294967294u32).to_u8_checked()) == .Err(bad())
++    assert (try (4294967295u32).to_u8_checked()) == .Err(bad())
++    assert (try (0u32).to_u16_checked()) == .Ok(0u16)
++    assert (try (1u32).to_u16_checked()) == .Ok(1u16)
++    assert (try (65535u32).to_u16_checked()) == .Ok(65535u16)
++    assert (try (65536u32).to_u16_checked()) == .Err(bad())
++    assert (try (4294967294u32).to_u16_checked()) == .Err(bad())
++    assert (try (4294967295u32).to_u16_checked()) == .Err(bad())
++    assert (try (0u32).to_i8_checked()) == .Ok(0i8)
++    assert (try (1u32).to_i8_checked()) == .Ok(1i8)
++    assert (try (127u32).to_i8_checked()) == .Ok(127i8)
++    assert (try (128u32).to_i8_checked()) == .Err(bad())
++    assert (try (4294967294u32).to_i8_checked()) == .Err(bad())
++    assert (try (4294967295u32).to_i8_checked()) == .Err(bad())
++    assert (try (0u32).to_i16_checked()) == .Ok(0i16)
++    assert (try (1u32).to_i16_checked()) == .Ok(1i16)
++    assert (try (32767u32).to_i16_checked()) == .Ok(32767i16)
++    assert (try (32768u32).to_i16_checked()) == .Err(bad())
++    assert (try (4294967294u32).to_i16_checked()) == .Err(bad())
++    assert (try (4294967295u32).to_i16_checked()) == .Err(bad())
++    assert (try (0u32).to_i32_checked()) == .Ok(0i32)
++    assert (try (1u32).to_i32_checked()) == .Ok(1i32)
++    assert (try (2147483647u32).to_i32_checked()) == .Ok(2147483647i32)
++    assert (try (2147483648u32).to_i32_checked()) == .Err(bad())
++    assert (try (4294967294u32).to_i32_checked()) == .Err(bad())
++    assert (try (4294967295u32).to_i32_checked()) == .Err(bad())
++}
++
++test "u64 converts exactly or fails at every edge" {
++    assert (try (0u64).to_u8_checked()) == .Ok(0u8)
++    assert (try (1u64).to_u8_checked()) == .Ok(1u8)
++    assert (try (255u64).to_u8_checked()) == .Ok(255u8)
++    assert (try (256u64).to_u8_checked()) == .Err(bad())
++    assert (try (18446744073709551614u64).to_u8_checked()) == .Err(bad())
++    assert (try (18446744073709551615u64).to_u8_checked()) == .Err(bad())
++    assert (try (0u64).to_u16_checked()) == .Ok(0u16)
++    assert (try (1u64).to_u16_checked()) == .Ok(1u16)
++    assert (try (65535u64).to_u16_checked()) == .Ok(65535u16)
++    assert (try (65536u64).to_u16_checked()) == .Err(bad())
++    assert (try (18446744073709551614u64).to_u16_checked()) == .Err(bad())
++    assert (try (18446744073709551615u64).to_u16_checked()) == .Err(bad())
++    assert (try (0u64).to_u32_checked()) == .Ok(0u32)
++    assert (try (1u64).to_u32_checked()) == .Ok(1u32)
++    assert (try (4294967295u64).to_u32_checked()) == .Ok(4294967295u32)
++    assert (try (4294967296u64).to_u32_checked()) == .Err(bad())
++    assert (try (18446744073709551614u64).to_u32_checked()) == .Err(bad())
++    assert (try (18446744073709551615u64).to_u32_checked()) == .Err(bad())
++    assert (try (0u64).to_i8_checked()) == .Ok(0i8)
++    assert (try (1u64).to_i8_checked()) == .Ok(1i8)
++    assert (try (127u64).to_i8_checked()) == .Ok(127i8)
++    assert (try (128u64).to_i8_checked()) == .Err(bad())
++    assert (try (18446744073709551614u64).to_i8_checked()) == .Err(bad())
++    assert (try (18446744073709551615u64).to_i8_checked()) == .Err(bad())
++    assert (try (0u64).to_i16_checked()) == .Ok(0i16)
++    assert (try (1u64).to_i16_checked()) == .Ok(1i16)
++    assert (try (32767u64).to_i16_checked()) == .Ok(32767i16)
++    assert (try (32768u64).to_i16_checked()) == .Err(bad())
++    assert (try (18446744073709551614u64).to_i16_checked()) == .Err(bad())
++    assert (try (18446744073709551615u64).to_i16_checked()) == .Err(bad())
++    assert (try (0u64).to_i32_checked()) == .Ok(0i32)
++    assert (try (1u64).to_i32_checked()) == .Ok(1i32)
++    assert (try (2147483647u64).to_i32_checked()) == .Ok(2147483647i32)
++    assert (try (2147483648u64).to_i32_checked()) == .Err(bad())
++    assert (try (18446744073709551614u64).to_i32_checked()) == .Err(bad())
++    assert (try (18446744073709551615u64).to_i32_checked()) == .Err(bad())
++    assert (try (0u64).to_i64_checked()) == .Ok(0i64)
++    assert (try (1u64).to_i64_checked()) == .Ok(1i64)
++    assert (try (9223372036854775807u64).to_i64_checked()) == .Ok(9223372036854775807i64)
++    assert (try (9223372036854775808u64).to_i64_checked()) == .Err(bad())
++    assert (try (18446744073709551614u64).to_i64_checked()) == .Err(bad())
++    assert (try (18446744073709551615u64).to_i64_checked()) == .Err(bad())
++}
++
++test "i8 converts exactly or fails at every edge" {
++    assert (try (std.i8.MIN).to_u8_checked()) == .Err(bad())
++    assert (try (-127i8).to_u8_checked()) == .Err(bad())
++    assert (try (-1i8).to_u8_checked()) == .Err(bad())
++    assert (try (0i8).to_u8_checked()) == .Ok(0u8)
++    assert (try (1i8).to_u8_checked()) == .Ok(1u8)
++    assert (try (126i8).to_u8_checked()) == .Ok(126u8)
++    assert (try (127i8).to_u8_checked()) == .Ok(127u8)
++    assert (try (std.i8.MIN).to_u16_checked()) == .Err(bad())
++    assert (try (-127i8).to_u16_checked()) == .Err(bad())
++    assert (try (-1i8).to_u16_checked()) == .Err(bad())
++    assert (try (0i8).to_u16_checked()) == .Ok(0u16)
++    assert (try (1i8).to_u16_checked()) == .Ok(1u16)
++    assert (try (126i8).to_u16_checked()) == .Ok(126u16)
++    assert (try (127i8).to_u16_checked()) == .Ok(127u16)
++    assert (try (std.i8.MIN).to_u32_checked()) == .Err(bad())
++    assert (try (-127i8).to_u32_checked()) == .Err(bad())
++    assert (try (-1i8).to_u32_checked()) == .Err(bad())
++    assert (try (0i8).to_u32_checked()) == .Ok(0u32)
++    assert (try (1i8).to_u32_checked()) == .Ok(1u32)
++    assert (try (126i8).to_u32_checked()) == .Ok(126u32)
++    assert (try (127i8).to_u32_checked()) == .Ok(127u32)
++    assert (try (std.i8.MIN).to_u64_checked()) == .Err(bad())
++    assert (try (-127i8).to_u64_checked()) == .Err(bad())
++    assert (try (-1i8).to_u64_checked()) == .Err(bad())
++    assert (try (0i8).to_u64_checked()) == .Ok(0u64)
++    assert (try (1i8).to_u64_checked()) == .Ok(1u64)
++    assert (try (126i8).to_u64_checked()) == .Ok(126u64)
++    assert (try (127i8).to_u64_checked()) == .Ok(127u64)
++}
++
++test "i32 converts exactly or fails at every edge" {
++    assert (try (std.i32.MIN).to_u8_checked()) == .Err(bad())
++    assert (try (-2147483647i32).to_u8_checked()) == .Err(bad())
++    assert (try (-1i32).to_u8_checked()) == .Err(bad())
++    assert (try (0i32).to_u8_checked()) == .Ok(0u8)
++    assert (try (1i32).to_u8_checked()) == .Ok(1u8)
++    assert (try (255i32).to_u8_checked()) == .Ok(255u8)
++    assert (try (256i32).to_u8_checked()) == .Err(bad())
++    assert (try (2147483646i32).to_u8_checked()) == .Err(bad())
++    assert (try (2147483647i32).to_u8_checked()) == .Err(bad())
++    assert (try (std.i32.MIN).to_u16_checked()) == .Err(bad())
++    assert (try (-2147483647i32).to_u16_checked()) == .Err(bad())
++    assert (try (-1i32).to_u16_checked()) == .Err(bad())
++    assert (try (0i32).to_u16_checked()) == .Ok(0u16)
++    assert (try (1i32).to_u16_checked()) == .Ok(1u16)
++    assert (try (65535i32).to_u16_checked()) == .Ok(65535u16)
++    assert (try (65536i32).to_u16_checked()) == .Err(bad())
++    assert (try (2147483646i32).to_u16_checked()) == .Err(bad())
++    assert (try (2147483647i32).to_u16_checked()) == .Err(bad())
++    assert (try (std.i32.MIN).to_u32_checked()) == .Err(bad())
++    assert (try (-2147483647i32).to_u32_checked()) == .Err(bad())
++    assert (try (-1i32).to_u32_checked()) == .Err(bad())
++    assert (try (0i32).to_u32_checked()) == .Ok(0u32)
++    assert (try (1i32).to_u32_checked()) == .Ok(1u32)
++    assert (try (2147483646i32).to_u32_checked()) == .Ok(2147483646u32)
++    assert (try (2147483647i32).to_u32_checked()) == .Ok(2147483647u32)
++    assert (try (std.i32.MIN).to_u64_checked()) == .Err(bad())
++    assert (try (-2147483647i32).to_u64_checked()) == .Err(bad())
++    assert (try (-1i32).to_u64_checked()) == .Err(bad())
++    assert (try (0i32).to_u64_checked()) == .Ok(0u64)
++    assert (try (1i32).to_u64_checked()) == .Ok(1u64)
++    assert (try (2147483646i32).to_u64_checked()) == .Ok(2147483646u64)
++    assert (try (2147483647i32).to_u64_checked()) == .Ok(2147483647u64)
++    assert (try (std.i32.MIN).to_i8_checked()) == .Err(bad())
++    assert (try (-2147483647i32).to_i8_checked()) == .Err(bad())
++    assert (try (-129i32).to_i8_checked()) == .Err(bad())
++    assert (try (-128i32).to_i8_checked()) == .Ok(std.i8.MIN)
++    assert (try (-1i32).to_i8_checked()) == .Ok(-1i8)
++    assert (try (0i32).to_i8_checked()) == .Ok(0i8)
++    assert (try (1i32).to_i8_checked()) == .Ok(1i8)
++    assert (try (127i32).to_i8_checked()) == .Ok(127i8)
++    assert (try (128i32).to_i8_checked()) == .Err(bad())
++    assert (try (2147483646i32).to_i8_checked()) == .Err(bad())
++    assert (try (2147483647i32).to_i8_checked()) == .Err(bad())
++    assert (try (std.i32.MIN).to_i16_checked()) == .Err(bad())
++    assert (try (-2147483647i32).to_i16_checked()) == .Err(bad())
++    assert (try (-32769i32).to_i16_checked()) == .Err(bad())
++    assert (try (-32768i32).to_i16_checked()) == .Ok(std.i16.MIN)
++    assert (try (-1i32).to_i16_checked()) == .Ok(-1i16)
++    assert (try (0i32).to_i16_checked()) == .Ok(0i16)
++    assert (try (1i32).to_i16_checked()) == .Ok(1i16)
++    assert (try (32767i32).to_i16_checked()) == .Ok(32767i16)
++    assert (try (32768i32).to_i16_checked()) == .Err(bad())
++    assert (try (2147483646i32).to_i16_checked()) == .Err(bad())
++    assert (try (2147483647i32).to_i16_checked()) == .Err(bad())
++}
++
++test "i64 converts exactly or fails at every edge" {
++    assert (try (std.i64.MIN).to_u8_checked()) == .Err(bad())
++    assert (try (-9223372036854775807i64).to_u8_checked()) == .Err(bad())
++    assert (try (-1i64).to_u8_checked()) == .Err(bad())
++    assert (try (0i64).to_u8_checked()) == .Ok(0u8)
++    assert (try (1i64).to_u8_checked()) == .Ok(1u8)
++    assert (try (255i64).to_u8_checked()) == .Ok(255u8)
++    assert (try (256i64).to_u8_checked()) == .Err(bad())
++    assert (try (9223372036854775806i64).to_u8_checked()) == .Err(bad())
++    assert (try (9223372036854775807i64).to_u8_checked()) == .Err(bad())
++    assert (try (std.i64.MIN).to_u16_checked()) == .Err(bad())
++    assert (try (-9223372036854775807i64).to_u16_checked()) == .Err(bad())
++    assert (try (-1i64).to_u16_checked()) == .Err(bad())
++    assert (try (0i64).to_u16_checked()) == .Ok(0u16)
++    assert (try (1i64).to_u16_checked()) == .Ok(1u16)
++    assert (try (65535i64).to_u16_checked()) == .Ok(65535u16)
++    assert (try (65536i64).to_u16_checked()) == .Err(bad())
++    assert (try (9223372036854775806i64).to_u16_checked()) == .Err(bad())
++    assert (try (9223372036854775807i64).to_u16_checked()) == .Err(bad())
++    assert (try (std.i64.MIN).to_u32_checked()) == .Err(bad())
++    assert (try (-9223372036854775807i64).to_u32_checked()) == .Err(bad())
++    assert (try (-1i64).to_u32_checked()) == .Err(bad())
++    assert (try (0i64).to_u32_checked()) == .Ok(0u32)
++    assert (try (1i64).to_u32_checked()) == .Ok(1u32)
++    assert (try (4294967295i64).to_u32_checked()) == .Ok(4294967295u32)
++    assert (try (4294967296i64).to_u32_checked()) == .Err(bad())
++    assert (try (9223372036854775806i64).to_u32_checked()) == .Err(bad())
++    assert (try (9223372036854775807i64).to_u32_checked()) == .Err(bad())
++    assert (try (std.i64.MIN).to_u64_checked()) == .Err(bad())
++    assert (try (-9223372036854775807i64).to_u64_checked()) == .Err(bad())
++    assert (try (-1i64).to_u64_checked()) == .Err(bad())
++    assert (try (0i64).to_u64_checked()) == .Ok(0u64)
++    assert (try (1i64).to_u64_checked()) == .Ok(1u64)
++    assert (try (9223372036854775806i64).to_u64_checked()) == .Ok(9223372036854775806u64)
++    assert (try (9223372036854775807i64).to_u64_checked()) == .Ok(9223372036854775807u64)
++    assert (try (std.i64.MIN).to_i8_checked()) == .Err(bad())
++    assert (try (-9223372036854775807i64).to_i8_checked()) == .Err(bad())
++    assert (try (-129i64).to_i8_checked()) == .Err(bad())
++    assert (try (-128i64).to_i8_checked()) == .Ok(std.i8.MIN)
++    assert (try (-1i64).to_i8_checked()) == .Ok(-1i8)
++    assert (try (0i64).to_i8_checked()) == .Ok(0i8)
++    assert (try (1i64).to_i8_checked()) == .Ok(1i8)
++    assert (try (127i64).to_i8_checked()) == .Ok(127i8)
++    assert (try (128i64).to_i8_checked()) == .Err(bad())
++    assert (try (9223372036854775806i64).to_i8_checked()) == .Err(bad())
++    assert (try (9223372036854775807i64).to_i8_checked()) == .Err(bad())
++    assert (try (std.i64.MIN).to_i16_checked()) == .Err(bad())
++    assert (try (-9223372036854775807i64).to_i16_checked()) == .Err(bad())
++    assert (try (-32769i64).to_i16_checked()) == .Err(bad())
++    assert (try (-32768i64).to_i16_checked()) == .Ok(std.i16.MIN)
++    assert (try (-1i64).to_i16_checked()) == .Ok(-1i16)
++    assert (try (0i64).to_i16_checked()) == .Ok(0i16)
++    assert (try (1i64).to_i16_checked()) == .Ok(1i16)
++    assert (try (32767i64).to_i16_checked()) == .Ok(32767i16)
++    assert (try (32768i64).to_i16_checked()) == .Err(bad())
++    assert (try (9223372036854775806i64).to_i16_checked()) == .Err(bad())
++    assert (try (9223372036854775807i64).to_i16_checked()) == .Err(bad())
++    assert (try (std.i64.MIN).to_i32_checked()) == .Err(bad())
++    assert (try (-9223372036854775807i64).to_i32_checked()) == .Err(bad())
++    assert (try (-2147483649i64).to_i32_checked()) == .Err(bad())
++    assert (try (-2147483648i64).to_i32_checked()) == .Ok(std.i32.MIN)
++    assert (try (-1i64).to_i32_checked()) == .Ok(-1i32)
++    assert (try (0i64).to_i32_checked()) == .Ok(0i32)
++    assert (try (1i64).to_i32_checked()) == .Ok(1i32)
++    assert (try (2147483647i64).to_i32_checked()) == .Ok(2147483647i32)
++    assert (try (2147483648i64).to_i32_checked()) == .Err(bad())
++    assert (try (9223372036854775806i64).to_i32_checked()) == .Err(bad())
++    assert (try (9223372036854775807i64).to_i32_checked()) == .Err(bad())
++}

@@ -1,0 +1,1469 @@
+{
+ "schema": "enhanced-blood-handoff/1",
+ "date": "2026-12-30",
+ "summary": [
+  "This work started from v0.0.5 while main advanced to v0.0.9; both are merged here, and nothing from either side was dropped. The general expression engine is packages/exact/expressions.blood; symbolic.blood remains the rational-function engine from main.",
+  "Previous claims were reproduced. The compiler now rebuilds itself, and stages 2 and 3 are byte-identical.",
+  "New exact mathematics, faster large integers, fast matrix products, cancellable waits, and AI tools were added and tested against independent oracles.",
+  "Of the 50 objectives, 13 are done within stated limits, 24 are partial and 13 are not started. Patches 0006, 0008, 0009, 0011 and 0012 change the compiler; every remaining test failure also occurs on pristine upstream.",
+  "The tree has 4.8 million lines. Only this repository's own code and a few upstream files were read; the rest was linted, checked or tested. See the ledger."
+ ],
+ "commits": {
+  "start": "4193fdbe193ed3b5c27a8056d0fc626feb9c8ff9",
+  "merged_main": "bf7bb162412127f968432471c6154cdda1386b95",
+  "code": "a045cd06f8c1aa22dd42bbb0414a3f7dabd2721b",
+  "end": "the commit that adds this file (`git log -1 -- GPT_HANDOFF.json`)",
+  "upstream_pin": "5e39bf1df33b6f948a10ad29dc8060682bf0233d",
+  "branch": "audit/independent-v0.0.6"
+ },
+ "objective_counts": {
+  "done": 13,
+  "partial": 24,
+  "not started": 13
+ },
+ "objectives": [
+  {
+   "id": 1,
+   "name": "Self-hosted compiler",
+   "status": "done",
+   "evidence": "Rebuilds itself with all twelve patches; stages 2 and 3 identical (docs/VALIDATION.md)",
+   "remaining": "One machine and platform only"
+  },
+  {
+   "id": 2,
+   "name": "Reproducible stage builds",
+   "status": "done",
+   "evidence": "Stages 2 and 3 identical, SHA-256 79563f54...; patches 0001-0008 also on a GitHub runner",
+   "remaining": "Hashes differ between machines with different LLVM versions"
+  },
+  {
+   "id": 3,
+   "name": "Lexer",
+   "status": "not started",
+   "evidence": "Lint, check and upstream tests only",
+   "remaining": "No defect found by tools; source not read. Start: ledger `next`, upstream/compiler/"
+  },
+  {
+   "id": 4,
+   "name": "Parser and AST",
+   "status": "not started",
+   "evidence": "As 3",
+   "remaining": "As 3"
+  },
+  {
+   "id": 5,
+   "name": "Type inference and checking",
+   "status": "partial",
+   "evidence": "Literals typed by later use, loop sources, all missing failure types at once",
+   "remaining": "`r.1` on an open tuple, `let (a, b) = (0, 3)`; most of the checker is unread"
+  },
+  {
+   "id": 6,
+   "name": "IR generation and transforms",
+   "status": "not started",
+   "evidence": "As 3",
+   "remaining": "Codegen judges pass with Clang 23, so changes can now be checked"
+  },
+  {
+   "id": 7,
+   "name": "Constant folding and propagation",
+   "status": "not started",
+   "evidence": "As 3",
+   "remaining": "Needs `blood profile` evidence first"
+  },
+  {
+   "id": 8,
+   "name": "DCE, CSE, LICM",
+   "status": "not started",
+   "evidence": "As 3",
+   "remaining": "As 7"
+  },
+  {
+   "id": 9,
+   "name": "Inlining cost model",
+   "status": "not started",
+   "evidence": "As 3",
+   "remaining": "As 7"
+  },
+  {
+   "id": 10,
+   "name": "Automatic SIMD",
+   "status": "not started",
+   "evidence": "Explicit SIMD kernels exist; no compiler vectorization work",
+   "remaining": "As 7"
+  },
+  {
+   "id": 11,
+   "name": "Incremental compilation",
+   "status": "not started",
+   "evidence": "Upstream's caches used as they are",
+   "remaining": "Not measured"
+  },
+  {
+   "id": 12,
+   "name": "Parallelism and peak memory",
+   "status": "partial",
+   "evidence": "Measured: 65 s and 8.6 GiB for a full self-build",
+   "remaining": "No improvement attempted"
+  },
+  {
+   "id": 13,
+   "name": "Allocation, ownership, borrowing",
+   "status": "partial",
+   "evidence": "Borrowed `str` returns are explicit (0011); borrow cleanup from 0003/0004",
+   "remaining": "82 non-test needless_clone advice items in the compiler, none profiled"
+  },
+  {
+   "id": 14,
+   "name": "Less cloning in std",
+   "status": "partial",
+   "evidence": "None left in non-test std since 0004",
+   "remaining": "Only what lint can see"
+  },
+  {
+   "id": 15,
+   "name": "Cache locality",
+   "status": "partial",
+   "evidence": "Packed matrix kernels",
+   "remaining": "Other data layouts not studied"
+  },
+  {
+   "id": 16,
+   "name": "Big-integer algorithms",
+   "status": "done",
+   "evidence": "NTT, recursive division, divide-and-conquer text conversion",
+   "remaining": "1-7% slower at 8 limbs; no comparison with GMP"
+  },
+  {
+   "id": 17,
+   "name": "Rationals and GCD",
+   "status": "partial",
+   "evidence": "Allocation-free size checks; primitive polynomial GCD",
+   "remaining": "No comparison with GMP"
+  },
+  {
+   "id": 18,
+   "name": "Arbitrary-precision floats",
+   "status": "partial",
+   "evidence": "`enclose`: certified intervals to 1,000 digits",
+   "remaining": "No float type with selectable rounding; extend packages/exact/enclose.blood"
+  },
+  {
+   "id": 19,
+   "name": "SIMD and GPU interfaces",
+   "status": "partial",
+   "evidence": "AVX2 and AVX-512 matrix kernels",
+   "remaining": "Upstream has only a GPU simulator; a Vulkan provider and SPIR-V output are needed"
+  },
+  {
+   "id": 20,
+   "name": "Exact dense and sparse matrices",
+   "status": "partial",
+   "evidence": "Dense to 16 x 16, sparse-aware elimination",
+   "remaining": "No sparse storage; Bareiss or modular methods for larger sizes"
+  },
+  {
+   "id": 21,
+   "name": "Algebraic numbers",
+   "status": "partial",
+   "evidence": "Real and complex roots as polynomial plus isolating region",
+   "remaining": "No arithmetic between them; needs resultants"
+  },
+  {
+   "id": 22,
+   "name": "Certified complex roots",
+   "status": "done",
+   "evidence": "Argument principle, degree 24",
+   "remaining": "Higher degree is slow (1.25 s at 24)"
+  },
+  {
+   "id": 23,
+   "name": "Square-free and full factorization",
+   "status": "done",
+   "evidence": "Yun; Cantor-Zassenhaus over Q, degree 32",
+   "remaining": "van Hoeij recombination for larger degree"
+  },
+  {
+   "id": 24,
+   "name": "Multivariate polynomials",
+   "status": "partial",
+   "evidence": "Canonical sums and products, expansion, derivatives",
+   "remaining": "No GCD, factorization or Groebner bases"
+  },
+  {
+   "id": 25,
+   "name": "Canonical expression trees",
+   "status": "done",
+   "evidence": "Hash-consed arena",
+   "remaining": ""
+  },
+  {
+   "id": 26,
+   "name": "Assumptions and domains",
+   "status": "partial",
+   "evidence": "Conditions are tracked and reported",
+   "remaining": "User-supplied assumptions are not accepted"
+  },
+  {
+   "id": 27,
+   "name": "Symbolic differentiation",
+   "status": "done",
+   "evidence": "Checked against high-precision differences",
+   "remaining": "Functions limited to sin, cos, exp, ln, sqrt"
+  },
+  {
+   "id": 28,
+   "name": "Symbolic integration",
+   "status": "partial",
+   "evidence": "All rational functions (Hermite, RootSum logarithms, from main); table, linear substitution and parts; each result verified",
+   "remaining": "No Risch algorithm; `integrate` does not yet hand rational functions to `symbolic-integrate`"
+  },
+  {
+   "id": 29,
+   "name": "Vector calculus",
+   "status": "done",
+   "evidence": "Gradient, divergence, curl, Jacobian, Hessian",
+   "remaining": "Cartesian coordinates only"
+  },
+  {
+   "id": 30,
+   "name": "Limits, series, convergence",
+   "status": "partial",
+   "evidence": "Limits of rational functions; Taylor coefficients",
+   "remaining": "No convergence tests or general limits"
+  },
+  {
+   "id": 31,
+   "name": "Exact linear algebra",
+   "status": "partial",
+   "evidence": "Systems, determinant, inverse, charpoly, isolated real eigenvalues",
+   "remaining": "No eigenvectors"
+  },
+  {
+   "id": 32,
+   "name": "Nonlinear systems",
+   "status": "not started",
+   "evidence": "Single polynomials only",
+   "remaining": "Needs 24 (Groebner) or resultants first"
+  },
+  {
+   "id": 33,
+   "name": "Certified inequalities",
+   "status": "partial",
+   "evidence": "One polynomial in one variable",
+   "remaining": "Rational and multivariate inequalities"
+  },
+  {
+   "id": 34,
+   "name": "ODE",
+   "status": "not started",
+   "evidence": "",
+   "remaining": "Build validated Taylor steps on enclose.blood; every result must be an interval"
+  },
+  {
+   "id": 35,
+   "name": "PDE",
+   "status": "not started",
+   "evidence": "",
+   "remaining": "Needs 34 and sparse matrices"
+  },
+  {
+   "id": 36,
+   "name": "Special functions",
+   "status": "not started",
+   "evidence": "Only sin, cos, exp, ln, sqrt, pi",
+   "remaining": "Add erf and gamma to enclose.blood with proven error bounds"
+  },
+  {
+   "id": 37,
+   "name": "Intervals and certificates",
+   "status": "partial",
+   "evidence": "Enclosures; every algebra command verifies its certificate",
+   "remaining": "Verifiers run in the same program; no separate formal checker"
+  },
+  {
+   "id": 38,
+   "name": "Code map",
+   "status": "partial",
+   "evidence": "Compiler-resolved map of this repository's packages",
+   "remaining": "Whole compiler tree not mapped: one query per symbol is too slow"
+  },
+  {
+   "id": 39,
+   "name": "Call graphs and effects",
+   "status": "partial",
+   "evidence": "Callers, callees, impact, effects, ownership of parameters",
+   "remaining": "No control or data flow inside functions"
+  },
+  {
+   "id": 40,
+   "name": "Incremental map updates",
+   "status": "done",
+   "evidence": "Equal to a fresh build over six edits in tests",
+   "remaining": ""
+  },
+  {
+   "id": 41,
+   "name": "Compact JSON for AI",
+   "status": "done",
+   "evidence": "Stable key order, exact numbers as strings",
+   "remaining": ""
+  },
+  {
+   "id": 42,
+   "name": "Semantic queries",
+   "status": "done",
+   "evidence": "Nine query kinds in tools/code_index.py",
+   "remaining": ""
+  },
+  {
+   "id": 43,
+   "name": "AI-readable diagnostics",
+   "status": "done",
+   "evidence": "Failed tests give line, values, locals, call path, suspects; compact JSON",
+   "remaining": "Crashes inside C under --release have no line"
+  },
+  {
+   "id": 44,
+   "name": "Bounded execution",
+   "status": "done",
+   "evidence": "tools/ai_exec.py; Linux only",
+   "remaining": "Not a security boundary"
+  },
+  {
+   "id": 45,
+   "name": "AI coding benchmark",
+   "status": "partial",
+   "evidence": "Eight tasks with hidden tests",
+   "remaining": "Too small for conclusions; no model scored"
+  },
+  {
+   "id": 46,
+   "name": "Property, differential, fuzz tests",
+   "status": "partial",
+   "evidence": "Independent seeded oracles for all new mathematics",
+   "remaining": "No coverage-guided fuzzing"
+  },
+  {
+   "id": 47,
+   "name": "Cross-platform validation",
+   "status": "partial",
+   "evidence": "Linux x86-64; `exact` on wasm32-wasi",
+   "remaining": "Needs Windows, macOS and ARM64 machines"
+  },
+  {
+   "id": 48,
+   "name": "Language interop",
+   "status": "not started",
+   "evidence": "Upstream has C examples; JSON output usable from anywhere",
+   "remaining": "No bindings written"
+  },
+  {
+   "id": 49,
+   "name": "Docs, packages, editors",
+   "status": "partial",
+   "evidence": "Docs rewritten; upstream editor files unchanged",
+   "remaining": ""
+  },
+  {
+   "id": 50,
+   "name": "Release pipeline",
+   "status": "partial",
+   "evidence": "Workflow file written",
+   "remaining": "Never run; no signing or publishing; needs the owner's decision and a licence"
+  }
+ ],
+ "defects": "docs/AUDIT_010.md, section 'Defects found'",
+ "unresolved": [
+  "With Clang 23, 6 compiler tests fail here, all also on pristine upstream (docs/VALIDATION.md)",
+  "2 std tests (CStr) time out here and quic MAX_STREAMS is flaky, on pristine upstream too",
+  "blas.FastPar reaches 50-85% of 12-thread OpenBLAS; packing is serial",
+  "Without AVX2 and FMA, blas.Fast calls a library routine per step and has not been benchmarked",
+  "`blood lint examples` refuses the target (not_found), so upstream/examples is type-checked but not linted"
+ ],
+ "benchmarks": {
+  "source": "docs/BENCHMARKS.md, raw data in benchmarks/results/",
+  "sgemm_n1024_gflops": {
+   "before": 0.98,
+   "one_thread": 278.6,
+   "parallel": 1080.3
+  },
+  "dgemm_n1024_gflops": {
+   "before": 1.08,
+   "one_thread": 140.3,
+   "parallel": 594.3
+  },
+  "bigint_6400_limbs_speedup": {
+   "mul": 1.49,
+   "sqr": 1.44,
+   "div": 4.25,
+   "to_str": 9.02,
+   "parse": 2.24
+  },
+  "bigint_8_limbs_speedup": {
+   "mul": 0.96,
+   "sqr": 0.94,
+   "div": 0.93,
+   "to_str": 0.94,
+   "parse": 0.99
+  },
+  "sort_1m_ns_per_item": {
+   "u64": [
+    50.0,
+    5.8
+   ],
+   "i32": [
+    42.9,
+    2.3
+   ],
+   "u8": [
+    38.0,
+    0.25
+   ]
+  },
+  "ln_ns": [
+   4.7,
+   2.92
+  ],
+  "loop_32_steps_ps_per_step": {
+   "heat": [
+    584,
+    208
+   ],
+   "fft_pass": [
+    904,
+    418
+   ],
+   "row_sums": [
+    200,
+    109
+   ]
+  },
+  "failure_line_named": [
+   "76/139",
+   "137/139"
+  ],
+  "real_roots_ms": {
+   "wilkinson40": [
+    332,
+    30
+   ],
+   "chebyshev64": [
+    585,
+    15
+   ],
+   "random64": [
+    "RESOURCE_LIMIT",
+    257
+   ]
+  }
+ },
+ "tests": {
+  "clean_clone": "37 exact and 549 upstream native tests and 23 external suites, all pass, with the released and the self-built compiler",
+  "std": "5616 run, 2 failed",
+  "pkg": "14075 run, 0 failed",
+  "compiler": "19129 run, 6 failed, all also on pristine upstream",
+  "lint": "std 0/7/693, compiler 0/336/18938, pkg 0/127/883, apps 0/20/1189, tools 0/0/0, bench 0/1/5 (errors/warnings/advice)",
+  "commands": [
+   "git submodule update --init upstream",
+   "bash scripts/test-enhanced-toolchain.sh",
+   "bash scripts/benchmark-kernels.sh",
+   "python3 scripts/audit-ledger.py summary"
+  ]
+ },
+ "architecture": "Source goes through lexer, parser, resolver, type and ownership checks, IR and LLVM text to Clang; upstream/docs/compiler-workflow.md and upstream/docs/invariants.md name the owners. Maps: docs/CODE_MAP.md and docs/AI_TOOLS.md",
+ "mathematics": "docs/EXACT_API.md lists commands, limits, methods, and what checks each answer",
+ "assumptions": [
+  "Certificates are checked by code in the same program, on the same integer library; the Python oracles are the independent check",
+  "Irreducibility rests on exhaustive recombination under a coefficient bound, not on a separately checkable proof",
+  "Functions are real-valued; ln and sqrt outside their domain are UNDEFINED"
+ ],
+ "rejected": [
+  "One NTT threshold at 1,200 limbs: 0.75-0.83x near 1,700 limbs",
+  "Recursive parsing from 3,000 digits: 0.75-0.88x; from 8,000: 0.92x",
+  "AVX-512 tile for tiny results: 0.58x at n = 16",
+  "Changing Latch.wait and Semaphore.acquire themselves: it would change existing callers"
+ ],
+ "next": [
+  "Read docs/CLAUDE_REVIEW_REPLY.md: answers to every point of the independent review",
+  "Read the compiler with `audit-ledger.py next`, then profile before changing any pass",
+  "Parallel packing in blas.FastPar; LU and Cholesky on blas.Fast",
+  "Resultants, then algebraic-number arithmetic and polynomial systems",
+  "Validated ODE steps and special functions on enclose.blood",
+  "Tensor type and a real GPU provider: ROADMAP Phase 5",
+  "Validate on Windows, macOS and ARM64"
+ ],
+ "files": [
+  {
+   "path": ".gitattributes",
+   "change": "added",
+   "purpose": "keeps LF in scripts and patches on Windows"
+  },
+  {
+   "path": ".github/workflows/combined-release.yml",
+   "change": "added",
+   "purpose": "release-gate workflow of the review branch"
+  },
+  {
+   "path": ".github/workflows/test.yml",
+   "change": "added",
+   "purpose": "Linux test workflow, never run"
+  },
+  {
+   "path": "GPT_HANDOFF.json",
+   "change": "added",
+   "purpose": "this handoff, machine-readable"
+  },
+  {
+   "path": "GPT_HANDOFF.md",
+   "change": "added",
+   "purpose": "this handoff"
+  },
+  {
+   "path": "README.md",
+   "change": "modified",
+   "purpose": "documentation"
+  },
+  {
+   "path": "benchmarks/ai/borrow-push/solution.blood",
+   "change": "added",
+   "purpose": "AI repair benchmark task"
+  },
+  {
+   "path": "benchmarks/ai/borrow-push/start.blood",
+   "change": "added",
+   "purpose": "AI repair benchmark task"
+  },
+  {
+   "path": "benchmarks/ai/borrow-push/task.json",
+   "change": "added",
+   "purpose": "AI repair benchmark task"
+  },
+  {
+   "path": "benchmarks/ai/borrow-push/tests.blood",
+   "change": "added",
+   "purpose": "AI repair benchmark task"
+  },
+  {
+   "path": "benchmarks/ai/euclid-zero/solution.blood",
+   "change": "added",
+   "purpose": "AI repair benchmark task"
+  },
+  {
+   "path": "benchmarks/ai/euclid-zero/start.blood",
+   "change": "added",
+   "purpose": "AI repair benchmark task"
+  },
+  {
+   "path": "benchmarks/ai/euclid-zero/task.json",
+   "change": "added",
+   "purpose": "AI repair benchmark task"
+  },
+  {
+   "path": "benchmarks/ai/euclid-zero/tests.blood",
+   "change": "added",
+   "purpose": "AI repair benchmark task"
+  },
+  {
+   "path": "benchmarks/ai/exact-sum/solution.blood",
+   "change": "added",
+   "purpose": "AI repair benchmark task"
+  },
+  {
+   "path": "benchmarks/ai/exact-sum/start.blood",
+   "change": "added",
+   "purpose": "AI repair benchmark task"
+  },
+  {
+   "path": "benchmarks/ai/exact-sum/task.json",
+   "change": "added",
+   "purpose": "AI repair benchmark task"
+  },
+  {
+   "path": "benchmarks/ai/exact-sum/tests.blood",
+   "change": "added",
+   "purpose": "AI repair benchmark task"
+  },
+  {
+   "path": "benchmarks/ai/lower-bound/solution.blood",
+   "change": "added",
+   "purpose": "AI repair benchmark task"
+  },
+  {
+   "path": "benchmarks/ai/lower-bound/start.blood",
+   "change": "added",
+   "purpose": "AI repair benchmark task"
+  },
+  {
+   "path": "benchmarks/ai/lower-bound/task.json",
+   "change": "added",
+   "purpose": "AI repair benchmark task"
+  },
+  {
+   "path": "benchmarks/ai/lower-bound/tests.blood",
+   "change": "added",
+   "purpose": "AI repair benchmark task"
+  },
+  {
+   "path": "benchmarks/ai/midpoint-overflow/solution.blood",
+   "change": "added",
+   "purpose": "AI repair benchmark task"
+  },
+  {
+   "path": "benchmarks/ai/midpoint-overflow/start.blood",
+   "change": "added",
+   "purpose": "AI repair benchmark task"
+  },
+  {
+   "path": "benchmarks/ai/midpoint-overflow/task.json",
+   "change": "added",
+   "purpose": "AI repair benchmark task"
+  },
+  {
+   "path": "benchmarks/ai/midpoint-overflow/tests.blood",
+   "change": "added",
+   "purpose": "AI repair benchmark task"
+  },
+  {
+   "path": "benchmarks/ai/run-length/solution.blood",
+   "change": "added",
+   "purpose": "AI repair benchmark task"
+  },
+  {
+   "path": "benchmarks/ai/run-length/start.blood",
+   "change": "added",
+   "purpose": "AI repair benchmark task"
+  },
+  {
+   "path": "benchmarks/ai/run-length/task.json",
+   "change": "added",
+   "purpose": "AI repair benchmark task"
+  },
+  {
+   "path": "benchmarks/ai/run-length/tests.blood",
+   "change": "added",
+   "purpose": "AI repair benchmark task"
+  },
+  {
+   "path": "benchmarks/ai/stable-order/solution.blood",
+   "change": "added",
+   "purpose": "AI repair benchmark task"
+  },
+  {
+   "path": "benchmarks/ai/stable-order/start.blood",
+   "change": "added",
+   "purpose": "AI repair benchmark task"
+  },
+  {
+   "path": "benchmarks/ai/stable-order/task.json",
+   "change": "added",
+   "purpose": "AI repair benchmark task"
+  },
+  {
+   "path": "benchmarks/ai/stable-order/tests.blood",
+   "change": "added",
+   "purpose": "AI repair benchmark task"
+  },
+  {
+   "path": "benchmarks/ai/typed-failure/solution.blood",
+   "change": "added",
+   "purpose": "AI repair benchmark task"
+  },
+  {
+   "path": "benchmarks/ai/typed-failure/start.blood",
+   "change": "added",
+   "purpose": "AI repair benchmark task"
+  },
+  {
+   "path": "benchmarks/ai/typed-failure/task.json",
+   "change": "added",
+   "purpose": "AI repair benchmark task"
+  },
+  {
+   "path": "benchmarks/ai/typed-failure/tests.blood",
+   "change": "added",
+   "purpose": "AI repair benchmark task"
+  },
+  {
+   "path": "benchmarks/bigint_large.blood",
+   "change": "added",
+   "purpose": "benchmark program"
+  },
+  {
+   "path": "benchmarks/blas.blood",
+   "change": "added",
+   "purpose": "benchmark program"
+  },
+  {
+   "path": "benchmarks/compare_bigint.py",
+   "change": "added",
+   "purpose": "benchmark program"
+  },
+  {
+   "path": "benchmarks/debug/bench.py",
+   "change": "added",
+   "purpose": "benchmark program"
+  },
+  {
+   "path": "benchmarks/debug/cases/h01_slice.case",
+   "change": "added",
+   "purpose": "benchmark program"
+  },
+  {
+   "path": "benchmarks/debug/cases/h02_ensures.case",
+   "change": "added",
+   "purpose": "benchmark program"
+  },
+  {
+   "path": "benchmarks/debug/cases/h03_deep_error.case",
+   "change": "added",
+   "purpose": "benchmark program"
+  },
+  {
+   "path": "benchmarks/debug/cases/h04_result_err.case",
+   "change": "added",
+   "purpose": "benchmark program"
+  },
+  {
+   "path": "benchmarks/debug/cases/h05_timeout.case",
+   "change": "added",
+   "purpose": "benchmark program"
+  },
+  {
+   "path": "benchmarks/debug/cases/h06_lost_wakeup.case",
+   "change": "added",
+   "purpose": "benchmark program"
+  },
+  {
+   "path": "benchmarks/debug/cases/h07_far_matrix.case",
+   "change": "added",
+   "purpose": "benchmark program"
+  },
+  {
+   "path": "benchmarks/debug/cases/h08_far_lru.case",
+   "change": "added",
+   "purpose": "benchmark program"
+  },
+  {
+   "path": "benchmarks/debug/cases/h09_far_escape.case",
+   "change": "added",
+   "purpose": "benchmark program"
+  },
+  {
+   "path": "benchmarks/debug/cases/h10_far_intervals.case",
+   "change": "added",
+   "purpose": "benchmark program"
+  },
+  {
+   "path": "benchmarks/debug/cases/h11_far_topo.case",
+   "change": "added",
+   "purpose": "benchmark program"
+  },
+  {
+   "path": "benchmarks/debug/cases/h12_native_crash.case",
+   "change": "added",
+   "purpose": "benchmark program"
+  },
+  {
+   "path": "benchmarks/debug/cases/h13_pool_fork.case",
+   "change": "added",
+   "purpose": "benchmark program"
+  },
+  {
+   "path": "benchmarks/debug/cases/h14_generic.case",
+   "change": "added",
+   "purpose": "benchmark program"
+  },
+  {
+   "path": "benchmarks/debug/cases/h15_closure.case",
+   "change": "added",
+   "purpose": "benchmark program"
+  },
+  {
+   "path": "benchmarks/debug/cases/h16_property_overflow.case",
+   "change": "added",
+   "purpose": "benchmark program"
+  },
+  {
+   "path": "benchmarks/debug/cases/h17_helper2.case",
+   "change": "added",
+   "purpose": "benchmark program"
+  },
+  {
+   "path": "benchmarks/debug/cases/h18_utf8.case",
+   "change": "added",
+   "purpose": "benchmark program"
+  },
+  {
+   "path": "benchmarks/debug/cases/t01_plain_assert.case",
+   "change": "added",
+   "purpose": "benchmark program"
+  },
+  {
+   "path": "benchmarks/debug/cases/t02_helper_assert.case",
+   "change": "added",
+   "purpose": "benchmark program"
+  },
+  {
+   "path": "benchmarks/debug/cases/t03_property_rle.case",
+   "change": "added",
+   "purpose": "benchmark program"
+  },
+  {
+   "path": "benchmarks/debug/cases/t04_overflow.case",
+   "change": "added",
+   "purpose": "benchmark program"
+  },
+  {
+   "path": "benchmarks/debug/cases/t05_div_zero.case",
+   "change": "added",
+   "purpose": "benchmark program"
+  },
+  {
+   "path": "benchmarks/debug/cases/t06_index.case",
+   "change": "added",
+   "purpose": "benchmark program"
+  },
+  {
+   "path": "benchmarks/debug/cases/t07_requires.case",
+   "change": "added",
+   "purpose": "benchmark program"
+  },
+  {
+   "path": "benchmarks/debug/cases/t08_deep_error.case",
+   "change": "added",
+   "purpose": "benchmark program"
+  },
+  {
+   "path": "benchmarks/debug/cases/t09_unexpected_none.case",
+   "change": "added",
+   "purpose": "benchmark program"
+  },
+  {
+   "path": "benchmarks/debug/cases/t10_timeout.case",
+   "change": "added",
+   "purpose": "benchmark program"
+  },
+  {
+   "path": "benchmarks/debug/cases/t11_deadlock.case",
+   "change": "added",
+   "purpose": "benchmark program"
+  },
+  {
+   "path": "benchmarks/debug/cases/t12_far_ledger.case",
+   "change": "added",
+   "purpose": "benchmark program"
+  },
+  {
+   "path": "benchmarks/debug/cases/t13_far_calc.case",
+   "change": "added",
+   "purpose": "benchmark program"
+  },
+  {
+   "path": "benchmarks/debug/cases/t14_far_leap.case",
+   "change": "added",
+   "purpose": "benchmark program"
+  },
+  {
+   "path": "benchmarks/debug/cases/t15_far_heap.case",
+   "change": "added",
+   "purpose": "benchmark program"
+  },
+  {
+   "path": "benchmarks/debug/cases/t16_native_crash.case",
+   "change": "added",
+   "purpose": "benchmark program"
+  },
+  {
+   "path": "benchmarks/debug/cases/t17_fork.case",
+   "change": "added",
+   "purpose": "benchmark program"
+  },
+  {
+   "path": "benchmarks/debug/cases/t18_generic.case",
+   "change": "added",
+   "purpose": "benchmark program"
+  },
+  {
+   "path": "benchmarks/debug/cases/t19_closure.case",
+   "change": "added",
+   "purpose": "benchmark program"
+  },
+  {
+   "path": "benchmarks/loop_ranges.blood",
+   "change": "added",
+   "purpose": "benchmark program"
+  },
+  {
+   "path": "benchmarks/results/2026-12-29-bigint-kernels.txt",
+   "change": "added",
+   "purpose": "raw benchmark data"
+  },
+  {
+   "path": "benchmarks/results/2026-12-29-blas.csv",
+   "change": "added",
+   "purpose": "raw benchmark data"
+  },
+  {
+   "path": "benchmarks/results/debug-after.json",
+   "change": "added",
+   "purpose": "raw benchmark data"
+  },
+  {
+   "path": "benchmarks/results/debug-baseline.json",
+   "change": "added",
+   "purpose": "raw benchmark data"
+  },
+  {
+   "path": "benchmarks/sort_ln.blood",
+   "change": "added",
+   "purpose": "benchmark program"
+  },
+  {
+   "path": "docs/AI_TOOLS.md",
+   "change": "added",
+   "purpose": "documentation"
+  },
+  {
+   "path": "docs/AUDIT_010.md",
+   "change": "added",
+   "purpose": "documentation"
+  },
+  {
+   "path": "docs/BENCHMARKS.md",
+   "change": "modified",
+   "purpose": "documentation"
+  },
+  {
+   "path": "docs/CLAUDE_REVIEW_REPLY.md",
+   "change": "added",
+   "purpose": "documentation"
+  },
+  {
+   "path": "docs/CLAUDE_REVIEW_REQUEST.md",
+   "change": "added",
+   "purpose": "documentation"
+  },
+  {
+   "path": "docs/COMBINED_RELEASE_CANDIDATE.md",
+   "change": "added",
+   "purpose": "documentation"
+  },
+  {
+   "path": "docs/EXACT_API.md",
+   "change": "modified",
+   "purpose": "documentation"
+  },
+  {
+   "path": "docs/INDEPENDENT_REVIEW_V010.md",
+   "change": "added",
+   "purpose": "documentation"
+  },
+  {
+   "path": "docs/ROADMAP.md",
+   "change": "modified",
+   "purpose": "documentation"
+  },
+  {
+   "path": "docs/VALIDATION.md",
+   "change": "modified",
+   "purpose": "documentation"
+  },
+  {
+   "path": "docs/audits/ledger.json",
+   "change": "added",
+   "purpose": "per-file audit evidence"
+  },
+  {
+   "path": "packages/exact/commands.blood",
+   "change": "added",
+   "purpose": "square-free and inequality commands"
+  },
+  {
+   "path": "packages/exact/complex_roots.blood",
+   "change": "added",
+   "purpose": "certified complex isolation"
+  },
+  {
+   "path": "packages/exact/enclose.blood",
+   "change": "added",
+   "purpose": "outward-rounded enclosures"
+  },
+  {
+   "path": "packages/exact/eval.blood",
+   "change": "modified",
+   "purpose": "trivial powers no longer hit the exponent limit"
+  },
+  {
+   "path": "packages/exact/eval_tests.blood",
+   "change": "modified",
+   "purpose": "regression tests"
+  },
+  {
+   "path": "packages/exact/expressions.blood",
+   "change": "added",
+   "purpose": "expression arena, simplify, differentiate, integrate, series"
+  },
+  {
+   "path": "packages/exact/factor.blood",
+   "change": "added",
+   "purpose": "factorization over Q"
+  },
+  {
+   "path": "packages/exact/hermite.blood",
+   "change": "modified",
+   "purpose": "code or tool change"
+  },
+  {
+   "path": "packages/exact/main.blood",
+   "change": "modified",
+   "purpose": "new commands, --batch, WebAssembly input"
+  },
+  {
+   "path": "packages/exact/matrix.blood",
+   "change": "added",
+   "purpose": "determinant, charpoly, inverse"
+  },
+  {
+   "path": "packages/exact/poly_algebra.blood",
+   "change": "modified",
+   "purpose": "primitive remainder chains, faster GCD"
+  },
+  {
+   "path": "packages/exact/quadratic.blood",
+   "change": "modified",
+   "purpose": "verifier rejects missing rational roots"
+  },
+  {
+   "path": "packages/exact/real_roots.blood",
+   "change": "modified",
+   "purpose": "faster real-root isolation, multiplicities"
+  },
+  {
+   "path": "packages/exact/root_details.blood",
+   "change": "modified",
+   "purpose": "code or tool change"
+  },
+  {
+   "path": "packages/exact/squarefree.blood",
+   "change": "added",
+   "purpose": "Yun square-free factorization with witness"
+  },
+  {
+   "path": "packages/exact/symbolic.blood",
+   "change": "modified",
+   "purpose": "code or tool change"
+  },
+  {
+   "path": "packages/exact/symbolic_commands.blood",
+   "change": "added",
+   "purpose": "symbolic, matrix and limit commands"
+  },
+  {
+   "path": "packages/exact/symbolic_tests.blood",
+   "change": "modified",
+   "purpose": "code or tool change"
+  },
+  {
+   "path": "packages/exact/v6_tests.blood",
+   "change": "added",
+   "purpose": "native tests for v0.0.10"
+  },
+  {
+   "path": "patches/0005-large-integers-matrix-kernels-cancellable-waits.patch",
+   "change": "added",
+   "purpose": "all upstream changes of v0.0.10"
+  },
+  {
+   "path": "patches/0006-loop-source-and-literal-inference.patch",
+   "change": "added",
+   "purpose": "loop sources and literal inference"
+  },
+  {
+   "path": "patches/0007-bigint-gcd-limbs-modular-words.patch",
+   "change": "added",
+   "purpose": "exact gcd, limbs, modular words"
+  },
+  {
+   "path": "patches/0008-checked-conversions-and-brace-lint.patch",
+   "change": "added",
+   "purpose": "checked conversions, brace lint"
+  },
+  {
+   "path": "patches/0009-explained-failures-compact-json-integer-sorts-ln.patch",
+   "change": "added",
+   "purpose": "failure reports, compact JSON, integer sorts, ln"
+  },
+  {
+   "path": "patches/0010-cancel-races-checked-identities.patch",
+   "change": "added",
+   "purpose": "cancel races, checked identities"
+  },
+  {
+   "path": "patches/0011-explicit-view-returns.patch",
+   "change": "added",
+   "purpose": "explicit view returns"
+  },
+  {
+   "path": "patches/0012-loop-range-guards.patch",
+   "change": "added",
+   "purpose": "loop range guards"
+  },
+  {
+   "path": "scripts/apply-patches.sh",
+   "change": "modified",
+   "purpose": "idempotent patch application"
+  },
+  {
+   "path": "scripts/audit-ledger.py",
+   "change": "added",
+   "purpose": "resumable audit ledger"
+  },
+  {
+   "path": "scripts/benchmark-kernels.sh",
+   "change": "added",
+   "purpose": "integer and matrix benchmarks"
+  },
+  {
+   "path": "scripts/benchmark-pow.sh",
+   "change": "modified",
+   "purpose": "keeps an existing upstream checkout"
+  },
+  {
+   "path": "scripts/build-probe.sh",
+   "change": "added",
+   "purpose": "builds one-file programs against a tree"
+  },
+  {
+   "path": "scripts/test.sh",
+   "change": "modified",
+   "purpose": "all suites, in parallel"
+  },
+  {
+   "path": "tests/ai_tools_contract.py",
+   "change": "added",
+   "purpose": "test suite or oracle"
+  },
+  {
+   "path": "tests/algebra_v6.py",
+   "change": "added",
+   "purpose": "test suite or oracle"
+  },
+  {
+   "path": "tests/audit_boundaries.py",
+   "change": "modified",
+   "purpose": "test suite or oracle"
+  },
+  {
+   "path": "tests/batch_cases.py",
+   "change": "added",
+   "purpose": "test suite or oracle"
+  },
+  {
+   "path": "tests/bigint_large_differential.py",
+   "change": "added",
+   "purpose": "test suite or oracle"
+  },
+  {
+   "path": "tests/bigint_probe.blood",
+   "change": "added",
+   "purpose": "test suite or oracle"
+  },
+  {
+   "path": "tests/code_map_contract.py",
+   "change": "modified",
+   "purpose": "test suite or oracle"
+  },
+  {
+   "path": "tests/expression_oracle.py",
+   "change": "added",
+   "purpose": "test suite or oracle"
+  },
+  {
+   "path": "tests/ln_sort_differential.py",
+   "change": "added",
+   "purpose": "test suite or oracle"
+  },
+  {
+   "path": "tests/ln_sort_probe.blood",
+   "change": "added",
+   "purpose": "test suite or oracle"
+  },
+  {
+   "path": "tests/number_theory_differential.py",
+   "change": "added",
+   "purpose": "test suite or oracle"
+  },
+  {
+   "path": "tests/number_theory_probe.blood",
+   "change": "added",
+   "purpose": "test suite or oracle"
+  },
+  {
+   "path": "tests/range_guard_fuzz.py",
+   "change": "added",
+   "purpose": "test suite or oracle"
+  },
+  {
+   "path": "tests/real_root_certificates.py",
+   "change": "modified",
+   "purpose": "test suite or oracle"
+  },
+  {
+   "path": "tests/square_free_inequality.py",
+   "change": "added",
+   "purpose": "test suite or oracle"
+  },
+  {
+   "path": "tests/symbolic_oracle.py",
+   "change": "modified",
+   "purpose": "test suite or oracle"
+  },
+  {
+   "path": "tests/wasm_parity.mjs",
+   "change": "added",
+   "purpose": "test suite or oracle"
+  },
+  {
+   "path": "tests/word_arithmetic_model.py",
+   "change": "added",
+   "purpose": "test suite or oracle"
+  },
+  {
+   "path": "tools/ai_bench.py",
+   "change": "added",
+   "purpose": "repair benchmark grader"
+  },
+  {
+   "path": "tools/ai_exec.py",
+   "change": "added",
+   "purpose": "bounded execution with diagnostics"
+  },
+  {
+   "path": "tools/code_index.py",
+   "change": "added",
+   "purpose": "incremental index and queries"
+  },
+  {
+   "path": "GPT_HANDOFF.md",
+   "change": "added",
+   "purpose": "this handoff"
+  },
+  {
+   "path": "GPT_HANDOFF.json",
+   "change": "added",
+   "purpose": "this handoff, machine-readable"
+  }
+ ],
+ "upstream_files_in_patches": [
+  ".github/release/compiler-plan.sh",
+  ".github/release/compiler-seed-pr.sh",
+  ".github/release/lib.sh",
+  ".github/workflows/compiler-release.yml",
+  ".github/workflows/windows.yml",
+  "apps/bbench/binary/ldd.blood",
+  "apps/bdev/ci/ratchet_diff.blood",
+  "apps/bdev/ci/ratchet_diff_tests.blood",
+  "apps/bdev/release/check.blood",
+  "apps/bdev/release_check_parity_tests.blood",
+  "apps/bdev/skill/errors.blood",
+  "apps/bjq/builtins/shapes.blood",
+  "apps/bjq/query/modules.blood",
+  "apps/bjq/query/parser.blood",
+  "apps/bjq/query/primary.blood",
+  "apps/bjq/value/compare.blood",
+  "compiler/check/call.blood",
+  "compiler/check/call/args.blood",
+  "compiler/check/call/dot.blood",
+  "compiler/check/contracts/refine.blood",
+  "compiler/check/dot_tests.blood",
+  "compiler/check/expr/aggregate.blood",
+  "compiler/check/expr/assign.blood",
+  "compiler/check/expr/collection.blood",
+  "compiler/check/expr/scalar.blood",
+  "compiler/check/fails.blood",
+  "compiler/check/fails/propagate.blood",
+  "compiler/check/fails_tests.blood",
+  "compiler/check/generic_tests.blood",
+  "compiler/check/loop_init_infer_tests.blood",
+  "compiler/check/pattern.blood",
+  "compiler/check/pattern/refutable.blood",
+  "compiler/check/positional_variant_tests.blood",
+  "compiler/check/refine_tests.blood",
+  "compiler/check/result_propagate_tests.blood",
+  "compiler/check/return_owner_tests.blood",
+  "compiler/check/scalar_view_bind_tests.blood",
+  "compiler/check/service_tests.blood",
+  "compiler/check/stage/body.blood",
+  "compiler/check/stage/prop.blood",
+  "compiler/check/traits_concrete_tests.blood",
+  "compiler/check/types/obligations/defer.blood",
+  "compiler/check/types/obligations/elab.blood",
+  "compiler/check/types/traits/impl_ops.blood",
+  "compiler/check/untyped_lit_use_tests.blood",
+  "compiler/diag/render/hints.blood",
+  "compiler/diag/render_tests.blood",
+  "compiler/drive/build/multi_target_tests.blood",
+  "compiler/drive/build/product/closure.blood",
+  "compiler/drive/build/product/verify.blood",
+  "compiler/drive/build/product_tests.blood",
+  "compiler/drive/build_tests.blood",
+  "compiler/drive/cli.blood",
+  "compiler/drive/cli/eval_dx_tests.blood",
+  "compiler/drive/cli/repr_nopad_tests.blood",
+  "compiler/drive/cli_guide.blood",
+  "compiler/drive/cli_parse.blood",
+  "compiler/drive/cli_parse_tests.blood",
+  "compiler/drive/cli_tests.blood",
+  "compiler/drive/default_call_reach_tests.blood",
+  "compiler/drive/derive_diag_tests.blood",
+  "compiler/drive/dx_wiring_tests.blood",
+  "compiler/drive/io_fault_tests.blood",
+  "compiler/drive/lint/cache_tests.blood",
+  "compiler/drive/lint/run.blood",
+  "compiler/drive/profile/prove_fault_tests.blood",
+  "compiler/drive/profile/query_prove.blood",
+  "compiler/drive/query_v2.blood",
+  "compiler/drive/query_v2_tests.blood",
+  "compiler/drive/qv2/artifacts.blood",
+  "compiler/drive/qv2/evidence.blood",
+  "compiler/drive/qv2/evidence_tests.blood",
+  "compiler/drive/qv2/frozen_ordinary_tests.blood",
+  "compiler/drive/qv2/load_fold_tests.blood",
+  "compiler/drive/qv2/scoped_borrow_tests.blood",
+  "compiler/drive/read/prepare.blood",
+  "compiler/drive/read/query_tests.blood",
+  "compiler/drive/read_tests.blood",
+  "compiler/drive/run_tests.blood",
+  "compiler/drive/scalpel_cli.blood",
+  "compiler/drive/session/edit_tests.blood",
+  "compiler/drive/session/execute.blood",
+  "compiler/drive/session/prepare_readonly.blood",
+  "compiler/drive/skill_drift_tests.blood",
+  "compiler/drive/std_sysroot/archive_test_exec_tests.blood",
+  "compiler/drive/std_sysroot/archive_tests.blood",
+  "compiler/drive/std_sysroot/startup_tests.blood",
+  "compiler/drive/symbols_dwarf_cli_tests.blood",
+  "compiler/drive/test_run/exec/explain.blood",
+  "compiler/drive/test_run/exec/explain_tests.blood",
+  "compiler/drive/test_run/exec/run.blood",
+  "compiler/drive/test_run/graph.blood",
+  "compiler/drive/test_run/plan_tests.blood",
+  "compiler/drive/test_run/receipt.blood",
+  "compiler/drive/test_run/verdicts.blood",
+  "compiler/drive/test_run/verdicts_tests.blood",
+  "compiler/drive_core/toolchain/dispatch.blood",
+  "compiler/drive_core/toolchain/dispatch_tests.blood",
+  "compiler/drive_core/why_summary.blood",
+  "compiler/drive_core/why_summary_tests.blood",
+  "compiler/emit/backing_obj_tests.blood",
+  "compiler/emit/cc/flags.blood",
+  "compiler/emit/cc/pgo_note.blood",
+  "compiler/emit/cc_digest.blood",
+  "compiler/emit/cc_tests.blood",
+  "compiler/emit/libllvm.blood",
+  "compiler/emit/libllvm/load.blood",
+  "compiler/emit/libllvm_tests.blood",
+  "compiler/eval/explain.blood",
+  "compiler/eval/interp.blood",
+  "compiler/eval/trace.blood",
+  "compiler/eval/vm_fibers.blood",
+  "compiler/ingest/stage_v3/m1.blood",
+  "compiler/ir/diag.blood",
+  "compiler/lint/bare_interp_tests.blood",
+  "compiler/lint/fixable_tests.blood",
+  "compiler/lint/lint_tests.blood",
+  "compiler/lint/rules/brace_name.blood",
+  "compiler/lint/types.blood",
+  "compiler/lint/walk_rules.blood",
+  "compiler/llvm/body/cow_hoist.blood",
+  "compiler/llvm/body/fn_emit.blood",
+  "compiler/llvm/body/function.blood",
+  "compiler/llvm/body/jump_thread.blood",
+  "compiler/llvm/body/ops.blood",
+  "compiler/llvm/body/places.blood",
+  "compiler/llvm/body/range_guard.blood",
+  "compiler/llvm/body/tail_fail.blood",
+  "compiler/llvm/buf.blood",
+  "compiler/llvm/buf_push_within_cap_tests.blood",
+  "compiler/llvm/jump_thread_tests.blood",
+  "compiler/llvm/llvm_abi_tests.blood",
+  "compiler/llvm/llvm_body.blood",
+  "compiler/llvm/llvm_body_tests.blood",
+  "compiler/llvm/llvm_calls_owned_move_tests.blood",
+  "compiler/llvm/llvm_wasm32_tests.blood",
+  "compiler/llvm/range_guard_tests.blood",
+  "compiler/own/count_holes_shadow_tests.blood",
+  "compiler/own/loop_source_tests.blood",
+  "compiler/own/mode/solve.blood",
+  "compiler/own/mode_tests.blood",
+  "compiler/own/sig/ceiling.blood",
+  "compiler/own/sig/scc.blood",
+  "compiler/own/strict_tests.blood",
+  "compiler/query/schema.blood",
+  "compiler/resolve/expr_collection_tests.blood",
+  "compiler/runner/explain.blood",
+  "compiler/runner/selected_test_exec.blood",
+  "compiler/runner/suspects.blood",
+  "compiler/syntax/foreign_tests.blood",
+  "compiler/syntax/parse.blood",
+  "compiler/syntax/parse/expr.blood",
+  "compiler/syntax/parse/lex.blood",
+  "compiler/syntax/parse_cascade_tests.blood",
+  "compiler/syntax/parse_expr_tests.blood",
+  "compiler/syntax/parse_foreign.blood",
+  "docs/compiler-workflow.md",
+  "docs/features/ownership-spec.md",
+  "docs/guide/concurrency.md",
+  "docs/guide/ownership.md",
+  "docs/guide/testing.md",
+  "docs/releasing.md",
+  "docs/style.md",
+  "pkg/blas/README.md",
+  "pkg/blas/fast.blood",
+  "pkg/blas/fast_tests.blood",
+  "pkg/blas/package.blood",
+  "pkg/rational/README.md",
+  "pkg/rational/diff_tests.blood",
+  "pkg/rational/gcd.blood",
+  "pkg/rational/rational.blood",
+  "pkg/rational/rational_tests.blood",
+  "pkg/regex/parse/escapes.blood",
+  "skills/blood/SKILL.md",
+  "skills/blood/references/errors.md",
+  "skills/blood/references/install.md",
+  "skills/blood/references/language.md",
+  "skills/blood/references/traps.md",
+  "std/bigint.blood",
+  "std/bigint/arith.blood",
+  "std/bigint/gcd.blood",
+  "std/bigint/large.blood",
+  "std/bigint_tests.blood",
+  "std/bits.blood",
+  "std/bits_tests.blood",
+  "std/inferred_values_tests.blood",
+  "std/math/exp.blood",
+  "std/math_tests.blood",
+  "std/num.blood",
+  "std/num_checked.blood",
+  "std/num_checked_tests.blood",
+  "std/simd_gemm.blood",
+  "std/slice.blood",
+  "std/slice_tests.blood",
+  "std/sort_tests.blood",
+  "std/sync/channel.blood",
+  "std/sync/channel_tests.blood",
+  "std/sync/latch.blood",
+  "std/sync/latch_tests.blood",
+  "std/sync/semaphore.blood",
+  "std/sync/semaphore_tests.blood",
+  "std/vec.blood",
+  "tools/diff-fuzz/src/diff_fuzz_tests.blood",
+  "tools/diff-fuzz/src/oracle.blood",
+  "tools/diff-fuzz/src/runner.blood",
+  "tools/docs-budget.tsv",
+  "tools/k2-stage2.sh",
+  "tools/stage-compiler-share-test.sh",
+  "tools/stage-compiler-share.sh"
+ ]
+}

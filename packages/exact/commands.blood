@@ -1,0 +1,80 @@
+namespace exact
+
+/// `[["lo","hi"],...]` in JSON, `[(lo,hi],...]` in text.
+priv fn format_intervals(values: [RealRootInterval], json: bool) -> str {
+    let out = std.text.with_capacity(128u64)
+    out.push("[")
+    for i in 0u64..values.len() {
+        if i != 0u64 { out.push(",") }
+        let lo = values[i].lo.to_str()
+        let hi = values[i].hi.to_str()
+        if json { out.push("[\"${lo}\",\"${hi}\"]") } else { out.push("(${lo},${hi}]") }
+    }
+    out.push("]")
+    out
+}
+
+priv fn format_polys(values: [Vec<rational.Rational>], json: bool) -> str {
+    let out = std.text.with_capacity(128u64)
+    out.push("[")
+    for i in 0u64..values.len() {
+        if i != 0u64 { out.push(",") }
+        out.push(format_values(values[i].view_of(), json))
+    }
+    out.push("]")
+    out
+}
+
+/// `square-free c0 c1 ...`
+priv fn square_free_command(args: [str], json: bool) -> str fails { EvalError, std.Malformed, std.DivByZero, std.Overflow } {
+    let p = parse_values(args, 1u64, 65u64)?
+    let w = square_free(p.view_of())?
+    if !verify_square_free(p.view_of(), w)? { return status("INTERNAL_ERROR", "certificate verification failed", json) }
+    let c = w.leading.to_str()
+    let f = format_polys(w.factors.view_of(), json)
+    if !json { return "EXACT leading=${c} factors=${f}" }
+    let r = format_values(w.radical.view_of(), true)
+    let s = format_values(w.coprime.bezout_a.view_of(), true)
+    let t = format_values(w.coprime.bezout_b.view_of(), true)
+    "{\"status\":\"EXACT\",\"kind\":\"square_free\",\"leading\":\"${c}\",\"factors\":${f},\"radical\":${r},\"bezout_a\":${s},\"bezout_b\":${t}}"
+}
+
+/// `inequality lt|le|gt|ge c0 c1 ...` solves `p(x) op 0` over the reals.
+priv fn inequality_command(args: [str], json: bool) -> str fails { EvalError, std.Malformed, std.DivByZero, std.Overflow } {
+    let op = args[1]
+    if op != "lt" && op != "le" && op != "gt" && op != "ge" { return status("INVALID", "operator must be lt, le, gt or ge", json) }
+    let p = parse_values(args, 2u64, 65u64)?
+    let or_equal = op == "le" || op == "ge"
+    let pieces = Vec.new<SolutionPiece>()
+    let intervals = "[]"
+    let mults = "[]"
+    let defining = "[]"
+    if poly_zero(p.view_of()) {
+        if or_equal { pieces.push(SolutionPiece { from: .None, to: .None }) }
+    } else {
+        let roots = isolate_real_roots(p.view_of())?
+        let sf = square_free(p.view_of())?
+        if !verify_real_roots(p.view_of(), roots)? || !verify_square_free(p.view_of(), sf)? {
+            return status("INTERNAL_ERROR", "certificate verification failed", json)
+        }
+        let m = root_multiplicities(sf, roots.intervals.view_of())?
+        let want = if op == "gt" || op == "ge" { 1i64 } else { -1i64 }
+        pieces = solve_inequality(sf.leading.signum(), m.view_of(), want, or_equal)
+        intervals = format_intervals(roots.intervals.view_of(), json)
+        mults = format_pivots(m.view_of())
+        defining = format_values(roots.squarefree.view_of(), json)
+    }
+    let text = std.text.with_capacity(64u64)
+    text.push("[")
+    for i in 0u64..pieces.len() {
+        if i != 0u64 { text.push(",") }
+        let lo = if pieces[i].from is .Some(r) { "${r}" } else if json { "null" } else { "-inf" }
+        let hi = if pieces[i].to is .Some(r) { "${r}" } else if json { "null" } else { "inf" }
+        text.push("[${lo},${hi}]")
+    }
+    text.push("]")
+    if json {
+        return "{\"status\":\"EXACT\",\"kind\":\"inequality\",\"endpoints_included\":${or_equal},\"solution\":${text},\"squarefree\":${defining},\"intervals\":${intervals},\"multiplicities\":${mults}}"
+    }
+    "EXACT endpoints_included=${or_equal} between_roots=${text} roots=${intervals}"
+}

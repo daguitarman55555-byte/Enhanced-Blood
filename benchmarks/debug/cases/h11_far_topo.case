@@ -1,0 +1,38 @@
+kind: far from cause
+split: held
+values: 
+=== a.blood
+namespace topo
+
+/// Order `n` nodes so every edge `(a, b)` puts `a` before `b`; shorter when there is a cycle.
+pub fn order(n: u64, edges: [(u64, u64)]) -> Vec<u64> {
+    let waiting: Vec<u64> = Vec.filled(n, 0)
+    for (_, b) in edges { waiting[b] = 1 } //!BUG
+    let ready: Vec<u64> = []
+    for i in 0..n { if waiting[i] == 0 { ready.push(i) } }
+    let out: Vec<u64> = []
+    let at: u64 = 0
+    while at < ready.len() {
+        let node = ready[at]
+        at += 1
+        out.push(node)
+        for (a, b) in edges {
+            if a != node || waiting[b] == 0 { continue }
+            waiting[b] -= 1
+            if waiting[b] == 0 { ready.push(b) }
+        }
+    }
+    out
+}
+=== a_tests.blood
+namespace topo
+
+test "chain" {
+    let es: Vec<(u64, u64)> = [(2, 1), (1, 0)]
+    assert order(3, es) == [2, 1, 0]
+}
+
+test "diamond" {
+    let es: Vec<(u64, u64)> = [(0, 2), (0, 1), (1, 2)]
+    assert order(3, es) == [0, 1, 2] //!FAIL
+}

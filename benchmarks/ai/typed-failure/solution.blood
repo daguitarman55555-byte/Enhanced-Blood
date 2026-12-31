@@ -1,0 +1,15 @@
+namespace task
+
+pub struct BadPercent {}
+
+pub fn parse_percent(s: str) -> u64 fails { BadPercent } {
+    let b: [u8] = s
+    if b.len() == 0 || b.len() > 3 { fail BadPercent {} }
+    let n: u64 = 0
+    for c in b {
+        if c < '0' || c > '9' { fail BadPercent {} }
+        n = n * 10 + (c - '0').to_u64()
+    }
+    if n > 100 { fail BadPercent {} }
+    n
+}

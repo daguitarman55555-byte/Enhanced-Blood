@@ -1,0 +1,18 @@
+kind: closure
+split: held
+values: 0
+=== a.blood
+namespace rate
+
+pub fn shares(parts: Vec<u64>) -> Vec<u64> {
+    let total: u64 = 0
+    for p in parts { if p > 10 { total += p } } //!BUG
+    parts.map { p => p * 100 / total } //!FAIL
+}
+=== a_tests.blood
+namespace rate
+
+test "splits into shares" {
+    assert shares([20, 60]) == [25, 75]
+    assert shares([5, 5]) == [50, 50]
+}

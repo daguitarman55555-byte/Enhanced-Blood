@@ -84,9 +84,13 @@ for p,roots in cases:
     if len(sf)>1:assert chain[1]==derivative(sf)
     else:assert len(chain)==1
     for a,b,c in zip(chain,chain[1:],chain[2:]):
-        assert len(c)<len(b) and c==[-v for v in remainder(a,b)]
+        # Later entries are positive multiples of the negated remainder.
+        e=[-v for v in remainder(a,b)];k=c[-1]/e[-1]
+        assert len(c)==len(e)<len(b) and k>0 and c==[k*v for v in e]
     bound=F(result["bound"])
-    assert bound==1+sum(abs(x/sf[-1]) for x in sf[:-1])
+    # |a_(n-i)/a_n| <= (B/2)^i for i >= 1 puts every root strictly inside (-B, B).
+    n=len(sf)-1
+    assert bound>0 and all(abs(sf[n-i]/sf[-1])<=(bound/2)**i for i in range(1,n+1))
     intervals=[tuple(map(F,i)) for i in result["intervals"]]
     assert len(intervals)==len(roots)==variations(chain,-bound)-variations(chain,bound),(p,result,roots)
     found=set();prev=-bound

@@ -2,7 +2,7 @@
 set -euo pipefail
 cd "$(dirname "$0")/.."
 root="$PWD"
-git submodule update --init upstream
+[ -e upstream/.git ] || git submodule update --init upstream
 pin=5e39bf1df33b6f948a10ad29dc8060682bf0233d
 scratch="$(mktemp -d)"
 cleanup() {

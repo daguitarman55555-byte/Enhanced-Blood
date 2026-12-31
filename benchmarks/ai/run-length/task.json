@@ -1,0 +1,1 @@
+{"id":"run-length","prompt":"`encode` must run-length encode ASCII text: aaab becomes a3b1, and empty text stays empty.","wall_s":30}

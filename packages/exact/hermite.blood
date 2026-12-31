@@ -98,11 +98,7 @@ priv fn hermite_modular_solve(r: [rational.Rational],v: [rational.Rational],s: [
     let width=k+1u64
     let matrix=hermite_recurrence_matrix(v,s,t) catch {
         EvalError.Limit {} => hermite_direct_matrix(v,s,t)?,
-        EvalError.Syntax {at} => { fail EvalError.Syntax {at} },
-        EvalError.NonIntegerExponent {} => { fail EvalError.NonIntegerExponent {} },
-        EvalError.Unsupported {} => { fail EvalError.Unsupported {} },
-        EvalError.Certificate {} => { fail EvalError.Certificate {} },
-        std.DivByZero {} => { fail std.DivByZero {} },
+        _ => ?,
     }
     let rhs=polynomial_divide(r,v)?
     for i in 0u64..rhs.remainder.len() { matrix[i*width+k]=rhs.remainder[i].clone() }

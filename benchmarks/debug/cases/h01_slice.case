@@ -1,0 +1,22 @@
+kind: slice bounds
+split: held
+values: 5 | 4
+=== a.blood
+namespace cut
+
+pub fn window(xs: [u64], at: u64, size: u64) -> Vec<u64> {
+    let end = at + size
+    if end > xs.len() + 1 { end = xs.len() } //!BUG
+    let out: Vec<u64> = []
+    for x in xs[at..end] { out.push(x) } //!FAIL
+    out
+}
+=== a_tests.blood
+namespace cut
+
+test "windows" {
+    let xs: Vec<u64> = [1, 2, 3, 4]
+    assert window(xs, 0, 2) == [1, 2]
+    assert window(xs, 2, 9) == [3, 4]
+    assert window(xs, 3, 2) == [4]
+}

@@ -1,0 +1,1181 @@
+diff --git a/compiler/emit/backing_obj_tests.blood b/compiler/emit/backing_obj_tests.blood
+index a997284c6..dede83578 100644
+--- a/compiler/emit/backing_obj_tests.blood
++++ b/compiler/emit/backing_obj_tests.blood
+@@ -400,6 +400,8 @@ test "emit_backing_obj rejects symlinks and unsafe filenames, and compile_object
+             (CcIdentity { flags: bo_with_flags(base_flags, ["-Xcc", "-fsanitize=address"]), ..cc_b.clone() }, false),
+             (CcIdentity { flags: bo_with_flag(base_flags, "-Xcc=-flto=thin"), ..cc_b.clone() }, false),
+             (CcIdentity { flags: bo_with_flags(base_flags, ["-mllvm", "-stats"]), ..cc_b.clone() }, false),
++            (CcIdentity { flags: bo_with_flags(base_flags, ["-mllvm", "-unswitch-threshold=201"]), ..cc_b.clone() }, false),
++            (CcIdentity { flags: bo_with_flags(base_flags, ["-mllvm", LLVM_UNSWITCH_THRESHOLD, "-mllvm"]), ..cc_b.clone() }, false),
+             (CcIdentity { flags: bo_with_flag(base_flags, "-mllvm=-x86-asm-syntax=intel"), ..cc_b.clone() }, false),
+             (CcIdentity { flags: bo_with_flag(base_flags, "-cc1"), ..cc_b.clone() }, false),
+             (CcIdentity { flags: bo_with_flag(base_flags, "-cc1as"), ..cc_b.clone() }, false),
+@@ -418,6 +420,8 @@ test "emit_backing_obj rejects symlinks and unsafe filenames, and compile_object
+             (CcIdentity { target: "", flags: ["-O0"], ..cc_b.clone() }, false),
+         ]
+         assert emit_cc_backing_eligible(cc_b, false)
++        // The one backend option Blood passes itself keeps the objects shareable.
++        assert emit_cc_backing_eligible(CcIdentity { flags: bo_with_flags(base_flags, ["-mllvm", LLVM_UNSWITCH_THRESHOLD]), ..cc_b.clone() }, false)
+         for idx: u64 in 0..bad_ccs.len() {
+             let (bcc, rem) = bad_ccs[idx]
+             assert !emit_cc_backing_eligible(bcc, rem)
+diff --git a/compiler/emit/cc/flags.blood b/compiler/emit/cc/flags.blood
+index cacf97767..0b51317bd 100644
+--- a/compiler/emit/cc/flags.blood
++++ b/compiler/emit/cc/flags.blood
+@@ -246,6 +246,10 @@ priv fn emit_cc_flags_for_resolved(purpose: blood.drive_core.EmitPurpose, target
+         if (wasm || apple) && f == "-faddrsig" { continue }
+         out.push(f.clone())
+     }
++    if purpose is .Release {
++        out.push("-mllvm")
++        out.push(LLVM_UNSWITCH_THRESHOLD.clone())
++    }
+     out
+ }
+ 
+diff --git a/compiler/emit/cc_digest.blood b/compiler/emit/cc_digest.blood
+index 376c49b28..29a33a15d 100644
+--- a/compiler/emit/cc_digest.blood
++++ b/compiler/emit/cc_digest.blood
+@@ -384,7 +384,8 @@ priv fn emit_backing_is_cpu_sep_flag(f: str) -> bool {
+ 
+ /// Whether `f` is a forwarded cc1/backend/offload/config or plugin flag that can carry arbitrary
+ /// options (such as `-fsanitize=address` or `-flto=thin`) past top-level driver flag checks.
+-/// Default Blood `clang` and `libLLVM` builds emit none of these.
++/// Default Blood builds emit one, `-mllvm` with [[LLVM_UNSWITCH_THRESHOLD]], which
++/// [[emit_backing_spec_from_cc]] accepts by its exact text.
+ priv fn emit_backing_flag_is_forwarded(f: str) -> bool {
+     if f == "-Xclang" || f.starts_with("-Xclang=") { return true }
+     if f == "-Xclangas" || f.starts_with("-Xclangas=") { return true }
+@@ -625,6 +626,11 @@ pub fn emit_backing_spec_from_cc(cc: CcIdentity, purpose: blood.drive_core.EmitP
+             // unsupported; exclude trailing positional input paths from `ordered_flags`.
+             scan.has_unsupported_flag = true
+             break
++        } else if f == "-mllvm" && i + 1u64 < n && flags[i + 1u64] == LLVM_UNSWITCH_THRESHOLD {
++            // Blood's own fixed option: it is part of the key, and it carries nothing else.
++            scan.ordered_flags.push(f.clone())
++            scan.ordered_flags.push(flags[i + 1u64].clone())
++            i += 2u64
+         } else if emit_backing_flag_is_forwarded(f) {
+             i += emit_backing_scan_forwarded(mut scan, flags, i, f)
+         } else if emit_backing_scan_output_or_pair(mut scan, flags, i, f) is Option.Some(step) {
+diff --git a/compiler/emit/cc_tests.blood b/compiler/emit/cc_tests.blood
+index 877dc4264..4096fd06a 100644
+--- a/compiler/emit/cc_tests.blood
++++ b/compiler/emit/cc_tests.blood
+@@ -159,30 +159,30 @@ test "emit_cc_flags_for_cpu: Release asks -flto=thin only when the linker can re
+     let linux_rel = emit_cc_flags_for_cpu(blood.drive_core.EmitPurpose.Release, "x86_64-pc-linux-gnu\n", "", blood.drive_core.LtoMode.Thin)
+     assert cc_flags_eq(linux_rel, [
+         "-O3", "-flto=thin", "-march=x86-64-v3",
+-        "-ffp-contract=off", "-Wno-override-module", "-ffunction-sections", "-fdata-sections", "-faddrsig", "-Werror=frame-larger-than",
++        "-ffp-contract=off", "-Wno-override-module", "-ffunction-sections", "-fdata-sections", "-faddrsig", "-Werror=frame-larger-than", "-mllvm", "-unswitch-threshold=200",
+     ])
+     // `BLOOD_NO_LTO=1`, or an ELF host without `ld.lld`: same Release objects, no bitcode.
+     let linux_rel_native = emit_cc_flags_for_cpu(blood.drive_core.EmitPurpose.Release, "x86_64-pc-linux-gnu\n", "", blood.drive_core.LtoMode.Off)
+     assert cc_flags_eq(linux_rel_native, [
+         "-O3", "-march=x86-64-v3",
+-        "-ffp-contract=off", "-Wno-override-module", "-ffunction-sections", "-fdata-sections", "-faddrsig", "-Werror=frame-larger-than",
++        "-ffp-contract=off", "-Wno-override-module", "-ffunction-sections", "-fdata-sections", "-faddrsig", "-Werror=frame-larger-than", "-mllvm", "-unswitch-threshold=200",
+     ])
+     let mac_rel = emit_cc_flags_for_cpu(blood.drive_core.EmitPurpose.Release, "arm64-apple-darwin24.0.0\n", "", blood.drive_core.LtoMode.Thin)
+     assert cc_flags_eq(mac_rel, [
+         "-O3", "-flto=thin", "-mcpu=apple-m1",
+-        "-ffp-contract=off", "-Wno-override-module", "-ffunction-sections", "-fdata-sections", "-Werror=frame-larger-than",
++        "-ffp-contract=off", "-Wno-override-module", "-ffunction-sections", "-fdata-sections", "-Werror=frame-larger-than", "-mllvm", "-unswitch-threshold=200",
+     ])
+     let mac_aarch64 = emit_cc_flags_for_cpu(blood.drive_core.EmitPurpose.Release, "aarch64-apple-darwin", "", blood.drive_core.LtoMode.Thin)
+     assert mac_aarch64[0] == "-O3" && mac_aarch64[1] == "-flto=thin" && mac_aarch64[2] == "-mcpu=apple-m1" && !mac_aarch64.contains("-faddrsig")
+     let linux_arm64 = emit_cc_flags_for_cpu(blood.drive_core.EmitPurpose.Release, "aarch64-unknown-linux-gnu", "", blood.drive_core.LtoMode.Thin)
+     assert cc_flags_eq(linux_arm64, [
+         "-O3", "-flto=thin", "-march=armv8.2-a+dotprod+lse",
+-        "-ffp-contract=off", "-Wno-override-module", "-ffunction-sections", "-fdata-sections", "-faddrsig", "-Werror=frame-larger-than",
++        "-ffp-contract=off", "-Wno-override-module", "-ffunction-sections", "-fdata-sections", "-faddrsig", "-Werror=frame-larger-than", "-mllvm", "-unswitch-threshold=200",
+     ])
+     let linux_arm64_gen = emit_cc_flags_for_cpu(blood.drive_core.EmitPurpose.Release, "aarch64-unknown-linux-gnu", "generic", blood.drive_core.LtoMode.Thin)
+     assert cc_flags_eq(linux_arm64_gen, [
+         "-O3", "-flto=thin",
+-        "-ffp-contract=off", "-Wno-override-module", "-ffunction-sections", "-fdata-sections", "-faddrsig", "-Werror=frame-larger-than",
++        "-ffp-contract=off", "-Wno-override-module", "-ffunction-sections", "-fdata-sections", "-faddrsig", "-Werror=frame-larger-than", "-mllvm", "-unswitch-threshold=200",
+     ])
+     // Dev and Test are byte-for-byte the plain native `-O0` objects the 29 ms inner loop links,
+     // whatever `lto` says.
+@@ -209,7 +209,7 @@ test "emit_cc_flags_for_cpu: full LTO asks -flto=full on Release including wasm
+     let full = emit_cc_flags_for_cpu(blood.drive_core.EmitPurpose.Release, "x86_64-pc-linux-gnu\n", "", blood.drive_core.LtoMode.Full)
+     assert cc_flags_eq(full, [
+         "-O3", "-flto=full", "-march=x86-64-v3",
+-        "-ffp-contract=off", "-Wno-override-module", "-ffunction-sections", "-fdata-sections", "-faddrsig", "-Werror=frame-larger-than",
++        "-ffp-contract=off", "-Wno-override-module", "-ffunction-sections", "-fdata-sections", "-faddrsig", "-Werror=frame-larger-than", "-mllvm", "-unswitch-threshold=200",
+     ])
+     let mac_full = emit_cc_flags_for_cpu(blood.drive_core.EmitPurpose.Release, "arm64-apple-darwin", "", blood.drive_core.LtoMode.Full)
+     assert mac_full[1] == "-flto=full" && mac_full[2] == "-mcpu=apple-m1" && !mac_full.contains("-flto=thin")
+diff --git a/compiler/emit/libllvm.blood b/compiler/emit/libllvm.blood
+index d668f080b..3adc80f9c 100644
+--- a/compiler/emit/libllvm.blood
++++ b/compiler/emit/libllvm.blood
+@@ -18,6 +18,7 @@ pub struct LlvmFault { msg: str }
+ /// `LLVMTargetMachineRef` after main-thread target table registration.
+ priv shareable extern service LlvmC {
+     @indirect fn v0(fp: u64)
++    @indirect fn options(fp: u64, argc: i32, argv: Vec<str>, overview: u64)
+     @indirect fn v1(fp: u64, a: u64)
+     @indirect fn h0(fp: u64) -> u64
+     @indirect fn h1(fp: u64, a: u64) -> u64
+@@ -88,7 +89,15 @@ priv shareable extern service LlvmC {
+ /// 23: emits ELF `SHT_LLVM_ADDRSIG` (`.llvm_addrsig`) via `.addrsig`/`.addrsig_sym` module inline asm on object outputs (`!o.asm`), mirroring `clang -faddrsig` so `ld.lld --icf=safe` can fold identical non-address-significant sections.
+ /// 24: installs `LLVMContextSetDiagnosticHandler` in `Llvm.compile_bytes_with` to fail closed on stack-frame-size overflow, `LLVMDSError`, and null-description error/warning diagnostics.
+ /// 25: treats `sub (ptrtoint @a, ptrtoint @b)` of two non-TLS implicitly DSO-local globals as non-relocating in `Llvm.relocates`, placing offset-only ELF constants in `.rodata.*` (or LLVM's default `.rodata` when `unnamed_addr`) instead of `.data.rel.ro.*`.
+-pub const LIBLLVM_RECIPE: str = "25"
++/// 26: raises `-unswitch-threshold` to [[LLVM_UNSWITCH_THRESHOLD]], so `-O3` splits loops on the
++///    flags of `compiler.RangeGuard`.
++pub const LIBLLVM_RECIPE: str = "26"
++
++/// The largest loop LLVM copies to take a condition out of it, in its own cost units. Its default
++/// of 50 stops short of a loop with a handful of checked indexes, which is what
++/// `compiler.RangeGuard` writes its flags for. Both backends use it: this one through
++/// `LLVMParseCommandLineOptions`, clang through `-mllvm`.
++pub const LLVM_UNSWITCH_THRESHOLD: str = "-unswitch-threshold=200"
+ 
+ /// The libLLVM tier for code that runs at most once (the `EntryShard`, an all-cold `FnShard`):
+ /// [[libllvm_pass_pipeline]]'s `always-inline,function(sroa,early-cse,simplifycfg,dce)` at
+diff --git a/compiler/emit/libllvm/load.blood b/compiler/emit/libllvm/load.blood
+index 50f1ef0af..89618ec0b 100644
+--- a/compiler/emit/libllvm/load.blood
++++ b/compiler/emit/libllvm/load.blood
+@@ -285,7 +285,7 @@ pub fn libllvm_load() -> Llvm needs { std.os.Libc } fails { LlvmFault } {
+                 }
+                 fail LlvmFault { msg: "failed to allocate libLLVM state record" }
+             }
+-            match (try libllvm_ensure_target(llvm, "")) {
++            match (try libllvm_ready(llvm)) {
+                 .Ok(_) => {
+                     libllvm_store_loaded_state_ptr(cell)
+                     libllvm_unlock_root_bit(slot, LIBLLVM_LOAD_UNLOCK_MASK, LIBLLVM_LOAD_READY)
+@@ -309,6 +309,14 @@ pub fn libllvm_load() -> Llvm needs { std.os.Libc } fails { LlvmFault } {
+     }
+ }
+ 
++/// Sets the process-wide LLVM options and registers the host target. Runs once, under the load
++/// lock, before any worker holds the library.
++priv fn libllvm_ready(l: Llvm) fails { LlvmFault } {
++    let parse = libllvm_sym(l.lib, "ParseCommandLineOptions")?
++    provide { LlvmC } { LlvmC.options(parse, 2i32, ["blood", LLVM_UNSWITCH_THRESHOLD.clone()], 0) }
++    libllvm_ensure_target(l, "")?
++}
++
+ /// Registers all five LLVM target entry points (`TargetInfo`, `Target`, `TargetMC`, `AsmPrinter`,
+ /// `AsmParser`) for `triple`'s architecture once per process, tracked by an atomic bitmask + init
+ /// lock in `RtRoot[ROOT_LIBLLVM_TARGETS]`. Unlike probing `TargetHasTargetMachine`/`TargetHasAsmBackend`
+diff --git a/compiler/emit/libllvm_tests.blood b/compiler/emit/libllvm_tests.blood
+index cad7d4679..5756217bc 100644
+--- a/compiler/emit/libllvm_tests.blood
++++ b/compiler/emit/libllvm_tests.blood
+@@ -769,7 +769,7 @@ test "libllvm_pass_pipeline names default<O<level>> and the cold tier's minimal
+     assert libllvm_loop_unroll_flag(0i32) == 0i32 && libllvm_loop_unroll_flag(1i32) == 0i32
+     assert libllvm_loop_unroll_flag(2i32) == 0i32 && libllvm_loop_unroll_flag(3i32) == 1i32
+     assert libllvm_loop_unroll_flag(LIBLLVM_LEVEL_COLD) == 0i32
+-    assert LIBLLVM_RECIPE == "25"
++    assert LIBLLVM_RECIPE == "26"
+ }
+ 
+ /// The `BLOOD_LIBLLVM_TRACE=1` summary totals every tile's phases and level, then names at most
+diff --git a/compiler/llvm/body/cow_hoist.blood b/compiler/llvm/body/cow_hoist.blood
+index 8ab7a026a..5cd02a544 100644
+--- a/compiler/llvm/body/cow_hoist.blood
++++ b/compiler/llvm/body/cow_hoist.blood
+@@ -7,7 +7,7 @@ priv const COW_MAX_FIELDS: u64 = 4u64
+ priv const COW_REG_NONE: u32 = 0xFFFFFFFFu32
+ priv const COW_REG_MULTI: u32 = 0xFFFFFFFEu32
+ 
+-@derive(Copy)
++@derive(Copy, Eq)
+ priv struct CowBufKey {
+     root: u32,
+     depth: u8,
+diff --git a/compiler/llvm/body/fn_emit.blood b/compiler/llvm/body/fn_emit.blood
+index c33029b60..4060ec471 100644
+--- a/compiler/llvm/body/fn_emit.blood
++++ b/compiler/llvm/body/fn_emit.blood
+@@ -200,6 +200,9 @@ pub struct FnEmitter {
+     /// Scoped `!alias.scope` / `!noalias` metadata suffix active for the current validated
+     /// triangular-loop element load or store; empty for all other instructions.
+     pub active_alias_md: str = ""
++    /// The `i1` that says the check of the op being emitted cannot fail, or empty when no
++    /// [[RangeGuard]] covers it.
++    pub range_flag: str = ""
+     priv clmul_override: ClmulOverride = .Auto
+     priv clmul_twin_callees: Vec<u32> = []
+     /// Resolved ancestor register for each zero-offset H6 `DestField` (moved from
+diff --git a/compiler/llvm/body/function.blood b/compiler/llvm/body/function.blood
+index 6e9388ccd..9ec80f5b9 100644
+--- a/compiler/llvm/body/function.blood
++++ b/compiler/llvm/body/function.blood
+@@ -293,6 +293,13 @@ pub fn prepare_function(mut e: Emit, mut run: FnEmit, m: BirModule) -> IrFnDef f
+         c, m, mut e.memo.abi, ops, blocks, run.state.frame, homes.lifetimes, cscan.bits,
+         steps, e.bounds, loop_idioms, has_union_fn_caps,
+     )
++    let range_plan: RangeGuardPlan = if tre.active || has_union_fn_caps {
++        RangeGuardPlan {}
++    } else {
++        plan_range_guards(
++            c, m, e.memo.abi, ops, blocks, run.state.frame, cscan.bits, loop_idioms, steps, e.bounds,
++        )
++    }
+     // Skip scoped noalias when TRE is active to preserve mutual exclusion and keep
+     // `prepare_function` and `emit_function_blocks` agreeing on `tre.active`.
+     let tri = if !tre.active
+@@ -332,6 +339,7 @@ pub fn prepare_function(mut e: Emit, mut run: FnEmit, m: BirModule) -> IrFnDef f
+         loop_idioms,
+         buf_pushes: homes.buf_pushes,
+         cow_hoists,
++        range_plan,
+         vec_lits,
+         tri_preheaders: tri.preheaders,
+         tri_insts: tri.insts,
+@@ -460,6 +468,7 @@ pub fn emit_function_blocks(mut e: Emit, mut run: FnEmit, m: BirModule) fails {
+     let active_veclit: Option<ActiveVecLit> = Option.None
+     let tri_pre_cursor: u64 = 0u64
+     let tri_inst_cursor: u64 = 0u64
++    let range_cursor: u64 = 0u64
+     let active_buf: Option<BufReserve> = Option.None
+     let active_push_inst: u64 = std.u64.MAX
+     let active_push_elem: u32 = 0u32
+@@ -473,6 +482,7 @@ pub fn emit_function_blocks(mut e: Emit, mut run: FnEmit, m: BirModule) fails {
+     }
+     let loop_pre = LoopPrePlans {
+         idioms: run.flow.loop_idioms, cow_hoists: run.flow.cow_hoists,
++        guards: run.flow.range_plan.guards,
+     }
+     let has_loop_pre = !loop_pre.idioms.is_empty() || !loop_pre.cow_hoists.is_empty()
+     let has_tri = !run.flow.tri_preheaders.is_empty()
+@@ -681,6 +691,12 @@ pub fn emit_function_blocks(mut e: Emit, mut run: FnEmit, m: BirModule) fails {
+                 } else {
+                     false
+                 }
++                while range_cursor < run.flow.range_plan.checks.len() && run.flow.range_plan.checks[range_cursor].inst < next {
++                    range_cursor += 1u64
++                }
++                if range_cursor < run.flow.range_plan.checks.len() && run.flow.range_plan.checks[range_cursor].inst == next {
++                    run.state.range_flag = range_flag(run.flow.range_plan.checks[range_cursor].header)
++                }
+                 match run.ctx.f.blocks[b].insts[j].ownership {
+                     Option.None => if !(
+                         run.ops[next] is BirOp.LoadPlace { dst, .. }
+@@ -693,6 +709,7 @@ pub fn emit_function_blocks(mut e: Emit, mut run: FnEmit, m: BirModule) fails {
+                     }
+                 }
+                 if had_alias { run.state.active_alias_md = "" }
++                run.state.range_flag = ""
+             }
+             if run.ctx.ownership.blocks[b].insts[j].changes.len() > 0 { step_ownership(mut run.state.states, run.ctx.ownership.blocks[b].insts[j]) }
+             if run.ctx.ownership.blocks[b].insts[j].dead_uses.len() > 0 || run.state.moved.len() > 0 || run.ctx.ownership.blocks[b].insts[j].unused_def is Option.Some { post_kills(mut e.out, mut run.state, run.ctx, m, mut e.memo, run.ctx.ownership.blocks[b].insts[j], run.ops[next])? }
+@@ -716,6 +733,9 @@ pub fn emit_function_blocks(mut e: Emit, mut run: FnEmit, m: BirModule) fails {
+             let (ln, col) = profile_origin_loc(run.source, origin)
+             run.state.debug = DebugInfo.Dwarfd { location: debug_location_col(mut e.md, scope, ln, col) }
+         }
++        for g in run.flow.range_plan.guards {
++            if g.pre == b { push_range_guard(mut e.out, mut run.state, run.ctx, m, mut e.memo, g)? }
++        }
+         if block_end_marker < run.flow.block_lifetime_ends.len() {
+             push_block_lifetime_ends(mut e.out, run.state, run.flow.block_lifetime_ends, mut block_end_marker, b)?
+         }
+@@ -925,6 +945,7 @@ priv struct TrePlan {
+ priv struct LoopPrePlans {
+     priv idioms: view Vec<LoopIdiom>
+     priv cow_hoists: view Vec<CowHoist>
++    priv guards: view Vec<RangeGuard>
+ }
+ 
+ @derive(Copy)
+diff --git a/compiler/llvm/body/jump_thread.blood b/compiler/llvm/body/jump_thread.blood
+index a998c6cf7..a018238c5 100644
+--- a/compiler/llvm/body/jump_thread.blood
++++ b/compiler/llvm/body/jump_thread.blood
+@@ -868,8 +868,16 @@ priv fn plan_jump_thread(
+     }
+     if !jt_mark_cfg(ro, mut st) { return empty }
+     let blocked_src: Vec<bool> = []
+-    if !loop_pre.idioms.is_empty() || !loop_pre.cow_hoists.is_empty() {
++    if !loop_pre.idioms.is_empty() || !loop_pre.cow_hoists.is_empty() || !loop_pre.guards.is_empty() {
+         blocked_src = Vec.filled(nb, false)
++        // The preheader computes the loop's flag, so every way into the loop must run it.
++        for g in loop_pre.guards {
++            for v in [g.pre, g.header] {
++                st.is_header[v] = true
++                st.unsafe_skip[v] = true
++                blocked_src[v] = true
++            }
++        }
+         for li in loop_pre.idioms {
+             if !jt_mark_loop_region(nb, li.header, li.body, li.exit_bb, mut st, mut blocked_src) {
+                 return empty
+diff --git a/compiler/llvm/body/ops.blood b/compiler/llvm/body/ops.blood
+index cbac3abbb..34f754019 100644
+--- a/compiler/llvm/body/ops.blood
++++ b/compiler/llvm/body/ops.blood
+@@ -384,7 +384,8 @@ pub fn emit_binary(mut out: str, mut fe: FnEmitter, op: BirBinOp, x: BinOperands
+             let name: str = or_empty(overflow_op(op, sign)); let n: u64 = fresh_tmp(mut fe)
+             out.push("  %ovp_"); out.push_u64(n); out.push(" = call { "); out.push(ty); out.push(", i1 } @llvm."); out.push(name); out.push(".with.overflow."); out.push(ty); out.push("("); out.push(ty); out.push(" "); out.push(l); out.push(", "); out.push(ty); out.push(" "); out.push(r); out.push(")"); push_inst_end(mut out, fe)
+             out.push("  %ovb_"); out.push_u64(n); out.push(" = extractvalue { "); out.push(ty); out.push(", i1 } %ovp_"); out.push_u64(n); out.push(", 1"); push_inst_end(mut out, fe)
+-            out.push("  br i1 %ovb_"); out.push_u64(n); out.push(", label %ov_trap_"); out.push_u64(n); out.push(", label %ov_ok_"); out.push_u64(n); out.push(cold_branch_prof(ColdEdge.Then)); push_inst_end(mut out, fe)
++            let failed: str = range_guarded(mut out, mut fe, ir_id("%ovb_", n))
++            out.push("  br i1 "); out.push(failed); out.push(", label %ov_trap_"); out.push_u64(n); out.push(", label %ov_ok_"); out.push_u64(n); out.push(cold_branch_prof(ColdEdge.Then)); push_inst_end(mut out, fe)
+             out.push("ov_trap_"); out.push_u64(n); out.push(":\n"); inst_trap(mut out, mut fe, "integer_overflow"); out.push("ov_ok_"); out.push_u64(n); out.push(":\n")
+             out.push("  "); out.push(d); out.push(" = extractvalue { "); out.push(ty); out.push(", i1 } %ovp_"); out.push_u64(n); out.push(", 0"); push_inst_end(mut out, fe)
+         }
+diff --git a/compiler/llvm/body/places.blood b/compiler/llvm/body/places.blood
+index f162be7c0..ace582725 100644
+--- a/compiler/llvm/body/places.blood
++++ b/compiler/llvm/body/places.blood
+@@ -530,7 +530,9 @@ pub fn rt_bounds_trap_idx(mut out: str, mut fe: FnEmitter, idx: str, len: str) {
+ }
+ 
+ pub fn bounds_branch_at(mut out: str, mut fe: FnEmitter, n: u64, idx: str, len: str) {
+-    emit_ir2(mut out, fe, "  %oob_~n = icmp uge i64 ~0, ~1\n  br i1 %oob_~n, label %idx_trap_~n, label %idx_ok_~n~T\nidx_trap_~:", n, idx, len)
++    emit_ir2(mut out, fe, "  %oob_~n = icmp uge i64 ~0, ~1\n", n, idx, len)
++    let failed: str = range_guarded(mut out, mut fe, ir_id("%oob_", n))
++    emit_ir1(mut out, fe, "  br i1 ~0, label %idx_trap_~n, label %idx_ok_~n~T\nidx_trap_~:", n, failed)
+     rt_bounds_trap_idx(mut out, mut fe, idx, len)
+     emit_ir0(mut out, fe, "idx_ok_~:", n)
+ }
+diff --git a/compiler/llvm/body/range_guard.blood b/compiler/llvm/body/range_guard.blood
+new file mode 100644
+index 000000000..b45185249
+--- /dev/null
++++ b/compiler/llvm/body/range_guard.blood
+@@ -0,0 +1,629 @@
++/// Loop versioning for checked indexes and checked unsigned arithmetic, left to LLVM to carry out.
++///
++/// A counted loop whose indexes are built from its counter and from values the loop never changes
++/// needs its range checks only when the whole range of the counter does not fit. This file finds
++/// such checks, computes once in the loop's preheader one flag that says the whole range fits,
++/// and emits each check as `flag ? false : failed`. LLVM's loop unswitching then splits the loop
++/// on the flag: the copy for a true flag has no checks left, the other one is today's loop.
++///
++/// Proof obligation. The flag may be false at any time: the check then reads `failed`, exactly
++/// what it read before. When the flag is true, `failed` must be false every time the check runs
++/// in this entry of the loop. So no result, trap, trap site or write before a trap can differ,
++/// whether or not LLVM splits the loop. The argument has three parts:
++///
++/// 1. Every value in [[RangeNode]] lies between its low and high end whenever the loop computes
++///    it. A constant and a value the loop never writes are their own ends. The counter goes up
++///    only, in the only latch, and is read only after the header tested it, so it lies between
++///    its value at entry and the bound's high end minus one. Sums, differences and products of
++///    unsigned values follow by interval arithmetic, given the no-overflow terms of the flag.
++/// 2. The flag holds one term for every checked operation (its ends do not overflow) and one for
++///    every index (its high end is below the length), and the lengths do not change in the loop
++///    ([[cow_buf_invariant_in_loop]], no push).
++/// 3. If the loop runs no iteration, the counter's ends may be the wrong way round. No check that
++///    depends on the counter runs then, so the flag's value does not matter.
++///
++/// The flag reads only slots the loop itself reads. A slot may be unset when the loop reads it
++/// only behind a condition. Each load is frozen on its own, so such a slot makes only the terms
++/// built from it arbitrary, and the checks behind those terms do not run. One `freeze` of the
++/// whole flag would not do: poison in one term would swallow a term that must make it false.
++///
++/// The empty `asm` keeps LLVM from folding `flag ? false : failed` back into `failed`, which it
++/// can prove equal, before unswitching has seen it. It emits no instruction.
++namespace compiler;
++
++/// Limits on what is worth splitting: a larger loop gains little and doubles in size.
++priv const RANGE_MAX_BLOCKS: u64 = 64
++priv const RANGE_MAX_OPS: u64 = 256
++priv const RANGE_MAX_NODES: u64 = 96
++/// Counter ranges shorter than this keep the flag false and skip the rest of its computation, which
++/// would cost more than so few iterations save.
++priv const RANGE_MIN_SPAN: u64 = 8
++priv const RANGE_NONE: u32 = 0xFFFF_FFFF
++
++/// How the preheader computes the two ends of one unsigned value. Operands are node indexes.
++@derive(Copy, Eq)
++priv enum RangeKind {
++    Const { bits: u64 }
++    /// A register defined before the loop.
++    Reg { reg: u32 }
++    /// A scalar the loop never writes: a slot, or a field path in one.
++    Load { key: CowBufKey }
++    /// The loop counter: from its value at entry to the bound's high end minus one.
++    Counter { slot: u32, bound: u32 }
++    Add { a: u32, b: u32 }
++    Sub { a: u32, b: u32 }
++    Mul { a: u32, b: u32 }
++    /// Zero to a constant: a mask or a remainder.
++    UpTo { max: u64 }
++    /// An unsigned widening of a narrower value.
++    Widen { a: u32 }
++}
++
++@derive(Copy)
++priv struct RangeNode {
++    kind: RangeKind
++    scalar: BirScalar
++    /// The low end when it is a compile-time constant.
++    low: Option<u64>
++    /// Whether a covered check needs it. The others add no term to the flag.
++    used: bool
++}
++
++/// Where the length an index is checked against comes from.
++@derive(Copy, Eq)
++priv enum RangeLen {
++    Fixed { len: u64 }
++    /// A `buf` or slice header at a field path.
++    Header { key: CowBufKey }
++    /// A slice parameter held in registers.
++    Param { slot: u32 }
++}
++
++@derive(Copy, Eq)
++priv struct RangeIndex { node: u32, len: RangeLen }
++
++/// One loop's flag: computed at the end of block `pre`, named after `header`.
++priv struct RangeGuard {
++    header: u64
++    pre: u64
++    nodes: Vec<RangeNode>
++    indexes: Vec<RangeIndex>
++}
++
++/// Op `inst` of the function has one check, and it is covered by the flag of `header`.
++@derive(Copy)
++priv struct RangeCheck { inst: u64, header: u64 }
++
++priv struct RangeGuardPlan {
++    guards: Vec<RangeGuard> = []
++    checks: Vec<RangeCheck> = []
++}
++
++/// What one loop's search knows.
++priv struct RangeScan {
++    header: u64
++    pre: u64
++    latch: u64
++    body: buf<bool>
++    blocks: Vec<u64>
++    /// Bit `i` of `dom[b]`: `blocks[i]` runs before block `b` in every iteration that reaches it.
++    dom: buf<u64>
++    counter: u32
++    bound: u32
++    nodes: Vec<RangeNode>
++    by_reg: Map<u32, u32>
++}
++
++/// The function whose loops are being searched.
++priv struct RangeFn {
++    c: view FnCtx
++    m: view BirModule
++    ops: view Vec<BirOp>
++    frame: view ValueFrame
++    start: view buf<u64>
++    defs: view Vec<Option<CounterDef>>
++    plain_locals: view buf<bool>
++    plain_params: view buf<bool>
++    /// Slots a call or a lend may write behind the loop's back.
++    exposed: view buf<bool>
++}
++
++/// An innermost loop of plain work with one way in, one latch and its exit test in the header.
++priv struct RangeLoop {
++    header: u64
++    pre: u64
++    latch: u64
++    cond: u32
++    then_bb: u32
++    body: buf<bool>
++    blocks: Vec<u64>
++}
++
++/// Ops a split loop may hold: plain data work. A call, an allocation or a string op costs far
++/// more than a check, and doubling it buys nothing.
++priv fn range_op_ok(f: BirFunction, m: BirModule, op: BirOp) -> bool {
++    match op {
++        .Const | .LoadConstDef | .Copy | .Unary | .Binary | .Cast | .MathUnary | .CarryArith
++        | .LaneBinary | .LaneSplat | .LaneGet | .LaneOp | .ContractBegin | .ContractEnd | .TraceFail
++        | .TypeSize | .MakeStruct | .MakeTuple | .ExtractField | .LoadPlace | .StorePlace
++        | .CheckBounds | .BufLen | .SliceLen | .SwapPlaces | .LendPlace => true
++        .BufGet { take, .. } => !take
++        // How an `if` without a value ends: it moves nothing.
++        .TakeSlot { slot, .. } => slot.to_u64() < f.slots.len() && tri_is_unit_ty(m, f.slots[slot.to_u64()].ty)
++        .BufSet { taken, .. } => !taken
++        _ => false
++    }
++}
++
++priv fn range_scalar(m: BirModule, ty: u32) -> Option<BirScalar> {
++    let .Some(sc) = unsigned_scalar_of(m, ty) else { return .None }
++    if bit_width(sc) <= 64 { .Some(sc) } else { .None }
++}
++
++/// The node for `kind`. A node's ends depend only on its kind, so equal kinds share one.
++priv fn range_push(mut s: RangeScan, kind: RangeKind, scalar: BirScalar, low: Option<u64>) -> Option<u32> {
++    for i in 0..s.nodes.len() {
++        if s.nodes[i].scalar == scalar && s.nodes[i].kind == kind { return .Some(i.to_u32()) }
++    }
++    if s.nodes.len() >= RANGE_MAX_NODES { return .None }
++    s.nodes.push(RangeNode { kind, scalar, low, used: false })
++    .Some((s.nodes.len() - 1).to_u32())
++}
++
++/// Whether the loop leaves the header or scalar at `key` as it was.
++priv fn range_key_fixed(x: RangeFn, s: RangeScan, abi: AbiMemo, key: CowBufKey) -> bool {
++    cow_buf_invariant_in_loop(x.c, x.m, abi, x.frame, x.c.f, x.ops, x.start, s.blocks, key, x.exposed)
++}
++
++priv fn range_plain(x: RangeFn, slot: u32) -> bool {
++    let su = slot.to_u64()
++    su < x.plain_locals.len() && (x.plain_locals.get(su) || x.plain_params.get(su))
++}
++
++/// Whether op `w` in block `wb` runs before op `r` in block `rb` in every iteration that runs `r`.
++priv fn range_runs_before(s: RangeScan, wb: u64, w: u64, rb: u64, r: u64) -> bool {
++    if wb == rb { return w < r }
++    for i in 0..s.blocks.len() {
++        if s.blocks[i] == wb { return (s.dom.get(rb) >> i) & 1 == 1 }
++    }
++    false
++}
++
++/// The value of whole scalar slot `slot` as op `at` of block `b` reads it.
++priv fn range_slot(x: RangeFn, abi: AbiMemo, mut s: RangeScan, slot: u32, b: u64, at: u64, depth: u64) -> Option<u32> {
++    if !range_plain(x, slot) || !(x.frame.slots[slot.to_u64()] is .Ptr) { return .None }
++    let .Some(sc) = range_scalar(x.m, x.c.f.slots[slot.to_u64()].ty) else { return .None }
++    let writes = slot_writes(x.ops, x.start, x.c.f, s.body, slot)
++    if writes.is_empty() {
++        let .Some(key) = cow_key_from_place(BirPlace { root: slot, projections: [] }, 0) else { return .None }
++        return range_push(mut s, .Load { key }, sc, range_entry_const(x, s, slot, 0))
++    }
++    if writes.len() != 1 { return .None }
++    let w = writes[0]
++    if slot == s.counter {
++        // Past the header's test and before the step, the counter is below the bound.
++        if s.bound == RANGE_NONE || b == s.header || (b == s.latch && at > w) { return .None }
++        return range_push(mut s, .Counter { slot, bound: s.bound }, sc, range_entry_const(x, s, slot, 0))
++    }
++    let BirOp.StorePlace { place, src } = x.ops[w] else { return .None }
++    if !place.projections.is_empty() { return .None }
++    for wb in s.blocks {
++        if in_block(x.start, x.c.f, wb, w) {
++            if !range_runs_before(s, wb, w, b, at) { return .None }
++            return range_reg(x, abi, mut s, src, depth + 1)
++        }
++    }
++    .None
++}
++
++/// The constant `slot` holds when the preheader ends, when its last write there is one.
++priv fn range_entry_const(x: RangeFn, s: RangeScan, slot: u32, depth: u64) -> Option<u64> {
++    range_const_before(x, s, slot, x.start.get(s.pre) + x.c.f.blocks[s.pre].insts.len(), depth)
++}
++
++priv fn range_const_before(x: RangeFn, s: RangeScan, slot: u32, end: u64, depth: u64) -> Option<u64> {
++    if depth > 4 || !range_plain(x, slot) { return .None }
++    let i = end
++    while i > x.start.get(s.pre) {
++        i -= 1
++        let BirOp.StorePlace { place, src } = x.ops[i] else { continue }
++        if place.root != slot { continue }
++        if !place.projections.is_empty() || src.to_u64() >= x.defs.len() { return .None }
++        let .Some(d) = x.defs[src.to_u64()] else { return .None }
++        return match x.ops[d.flat] {
++            .Const => unroll_const(.Some(x.ops[d.flat].clone()))
++            .LoadPlace { place: from, .. } if from.projections.is_empty() && d.block == s.pre =>
++                range_const_before(x, s, from.root, d.flat, depth + 1)
++            _ => .None
++        }
++    }
++    .None
++}
++
++/// The node of register `reg`, or `None` when its ends are not known before the loop.
++priv fn range_reg(x: RangeFn, abi: AbiMemo, mut s: RangeScan, reg: u32, depth: u64) -> Option<u32> {
++    if depth > 24 || reg.to_u64() >= x.defs.len() { return .None }
++    if (try s.by_reg.get(reg)).ok() is .Some(at) { return if at == RANGE_NONE { .None } else { .Some(at) } }
++    let node = range_reg_new(x, abi, mut s, reg, depth)
++    s.by_reg.insert(reg, node ?? RANGE_NONE)
++    node
++}
++
++priv fn range_reg_new(x: RangeFn, abi: AbiMemo, mut s: RangeScan, reg: u32, depth: u64) -> Option<u32> {
++    let .Some(sc) = range_scalar(x.m, x.c.f.reg_types[reg.to_u64()]) else { return .None }
++    let .Some(d) = x.defs[reg.to_u64()] else { return .None }
++    if x.ops[d.flat] is .Const {
++        let .Some(bits) = unroll_const(.Some(x.ops[d.flat].clone())) else { return .None }
++        return range_push(mut s, .Const { bits }, sc, .Some(bits))
++    }
++    if !s.body.get(d.block) { return range_push(mut s, .Reg { reg }, sc, .None) }
++    match x.ops[d.flat] {
++        .Copy { src, .. } => range_reg(x, abi, mut s, src, depth + 1)
++        .LoadPlace { place, .. } => {
++            if place.projections.is_empty() { return range_slot(x, abi, mut s, place.root, d.block, d.flat, depth) }
++            range_load(x, abi, mut s, place, sc)
++        }
++        .Cast { kind: .IntExtendUnsigned, src, .. } => {
++            let a = range_reg(x, abi, mut s, src, depth + 1) ?? return .None
++            range_push(mut s, .Widen { a }, sc, s.nodes[a.to_u64()].low)
++        }
++        .Binary { op, lhs, rhs, .. } => range_binary(x, abi, mut s, op, lhs, rhs, sc, depth)
++        _ => .None
++    }
++}
++
++/// A scalar field or a buffer length the loop leaves alone.
++priv fn range_load(x: RangeFn, abi: AbiMemo, mut s: RangeScan, place: BirPlace, sc: BirScalar) -> Option<u32> {
++    let upto = place.projections.len()
++    let .Some(ty) = cow_plain_ptr_field_ty(x.c, x.m, abi, x.frame, s.header, place, upto) else { return .None }
++    let .Some(key) = cow_key_from_place(place, upto) else { return .None }
++    if !(range_scalar(x.m, ty) is .Some) || !range_key_fixed(x, s, abi, key) { return .None }
++    range_push(mut s, .Load { key }, sc, .None)
++}
++
++priv fn range_binary(x: RangeFn, abi: AbiMemo, mut s: RangeScan, op: BirBinOp, lhs: u32, rhs: u32, sc: BirScalar, depth: u64) -> Option<u32> {
++    if op is .BitAnd | .IntRemChecked | .IntRemNonZero {
++        let right = range_const_reg(x, s, rhs)
++        let known = if right is .None && op is .BitAnd { range_const_reg(x, s, lhs) } else { right }
++        let .Some(k) = known else { return .None }
++        if op is .BitAnd { return range_push(mut s, .UpTo { max: k }, sc, .Some(0)) }
++        return if k == 0 { .None } else { range_push(mut s, .UpTo { max: k - 1 }, sc, .Some(0)) }
++    }
++    if !(op is .IntAddChecked | .IntSubChecked | .IntMulChecked | .IntAddNoWrap | .IntSubNoWrap | .IntMulNoWrap) { return .None }
++    let a = range_reg(x, abi, mut s, lhs, depth + 1) ?? return .None
++    let b = range_reg(x, abi, mut s, rhs, depth + 1) ?? return .None
++    let low = (s.nodes[a.to_u64()].low, s.nodes[b.to_u64()].low)
++    match op {
++        .IntAddChecked | .IntAddNoWrap => range_push(mut s, .Add { a, b }, sc, .None)
++        .IntMulChecked | .IntMulNoWrap => range_push(mut s, .Mul { a, b }, sc, if low.0 == .Some(0) || low.1 == .Some(0) { .Some(0) } else { .None })
++        _ => {
++            // `i - 1` with `i` from 0: the range never fits, and one such term would spoil the flag.
++            if low.0 is .Some(from) && s.nodes[b.to_u64()].kind is .Const { bits } && from < bits { return .None }
++            range_push(mut s, .Sub { a, b }, sc, .None)
++        }
++    }
++}
++
++priv fn range_const_reg(x: RangeFn, s: RangeScan, reg: u32) -> Option<u64> {
++    if reg.to_u64() >= x.defs.len() { return .None }
++    let .Some(d) = x.defs[reg.to_u64()] else { return .None }
++    unroll_const(.Some(x.ops[d.flat].clone()))
++}
++
++/// The length `place.projections[upto]` indexes, when the loop leaves it alone.
++priv fn range_len(x: RangeFn, s: RangeScan, abi: AbiMemo, place: BirPlace, upto: u64) -> Option<RangeLen> {
++    let root = place.root.to_u64()
++    if root >= x.frame.slots.len() { return .None }
++    if x.frame.slots[root] is .SsaSlice { return if upto == 0 { .Some(.Param { slot: place.root }) } else { .None } }
++    let .Some(ty) = cow_plain_ptr_field_ty(x.c, x.m, abi, x.frame, s.header, place, upto) else { return .None }
++    match x.m.types[ty.to_u64()] {
++        .Array { len, .. } => .Some(.Fixed { len: len.to_u64() })
++        .Slice | .Buf => {
++            let .Some(key) = cow_key_from_place(place, upto) else { return .None }
++            if range_key_fixed(x, s, abi, key) { .Some(.Header { key }) } else { .None }
++        }
++        _ => .None
++    }
++}
++
++/// The one index op `at` checks, as the place holding the elements and the index register.
++/// `None` when it checks no index or more than one.
++priv fn range_op_index(x: RangeFn, inst: BirInst, op: BirOp) -> Option<(BirPlace, u64, u32)> {
++    match op {
++        .BufGet { source: .Place(place), index, bounds, .. } | .BufSet { place, index, bounds, .. } => {
++            if bounds is .Proved || !(inst.ownership is .None) || !buf_field_path(place) { return .None }
++            .Some((place.clone(), place.projections.len(), index))
++        }
++        .LoadPlace { place, .. } | .StorePlace { place, .. } => {
++            let own_ok = match inst.ownership {
++                .None => true
++                .Some(.Read { access: .Root(at), .. }) | .Some(.Copy { access: .Root(at), .. })
++                | .Some(.Fill { access: .Root(at), .. }) | .Some(.Replace { access: .Root(at), .. }) => tri_place_eq(at, place)
++                _ => false
++            }
++            let .Some(first) = cow_first_index(place) else { return .None }
++            if !own_ok { return .None }
++            for i in first + 1..place.projections.len() {
++                if !(place.projections[i] is .Field | .Index { bounds: .Proved, .. }) { return .None }
++            }
++            if place.projections[first] is .Index { index, bounds, .. } && !(bounds is .Proved) { .Some((place.clone(), first, index)) } else { .None }
++        }
++        _ => .None
++    }
++}
++
++/// The blocks every path from `header` to each block passes, as bits over `s.blocks`.
++priv fn range_dominators(s: RangeScan, pred_off: buf<u64>, pred_from: buf<u32>, nb: u64) -> buf<u64> {
++    let dom = std.buf.filled<u64>(nb, std.u64.MAX)
++    let bit = std.buf.filled<u64>(nb, 0)
++    for i in 0..s.blocks.len() { bit.set(s.blocks[i], 1u64 << i) }
++    dom.set(s.header, bit.get(s.header))
++    let changed = true
++    while changed {
++        changed = false
++        for b in s.blocks {
++            if b == s.header { continue }
++            let all = std.u64.MAX
++            for k in pred_off.get(b)..pred_off.get(b + 1) { all = all & dom.get(pred_from.get(k).to_u64()) }
++            all = all | bit.get(b)
++            if all != dom.get(b) { dom.set(b, all); changed = true }
++        }
++    }
++    dom
++}
++
++/// Sets the counter and the node of its bound when `s.header` is `counter < bound` and the only
++/// latch steps the counter up.
++priv fn range_find_counter(x: RangeFn, abi: AbiMemo, mut s: RangeScan, cond: u32, then_bb: u32) {
++    let f = x.c.f
++    if cond.to_u64() >= x.defs.len() { return }
++    let .Some(d) = x.defs[cond.to_u64()] else { return }
++    if d.block != s.header { return }
++    let BirOp.Binary { op: .Lt, lhs, rhs, operand_ty, .. } = x.ops[d.flat] else { return }
++    if !(range_scalar(x.m, operand_ty) is .Some) || lhs.to_u64() >= x.defs.len() { return }
++    let .Some(ld) = x.defs[lhs.to_u64()] else { return }
++    if ld.block != s.header { return }
++    let .Some(slot) = whole_load(.Some(x.ops[ld.flat].clone())) else { return }
++    if !range_plain(x, slot) { return }
++    let latches: Vec<u32> = [s.latch.to_u32()]
++    let up = unroll_counts_up(x.ops, x.start, f, s.body, latches, slot, then_bb, .CheckedPositive)
++        || (unroll_unit_step_safe(x.ops, x.start, f, s.body, s.header.to_u32(), cond, latches, slot)
++            && unroll_counts_up(x.ops, x.start, f, s.body, latches, slot, then_bb, .Unit))
++    if !up || slot_writes(x.ops, x.start, f, s.body, slot).len() != 1 { return }
++    if range_reg(x, abi, mut s, rhs, 0) is .Some(bound) {
++        s.counter = slot
++        s.bound = bound
++    }
++    // The bound was read with no counter known; anything that needs one is looked up again.
++    s.by_reg.clear()
++}
++
++/// Finds every innermost loop with checks one flag can cover.
++priv fn plan_range_guards(
++    c: FnCtx, m: BirModule, abi: AbiMemo, ops: Vec<BirOp>, blocks: Vec<DebugBlock>, frame: ValueFrame,
++    nowrap_adds: buf<u64>, loop_idioms: Vec<LoopIdiom>, steps: StepCount, bounds: BoundsPolicy,
++) -> RangeGuardPlan {
++    let plan = RangeGuardPlan {}
++    let f = c.f
++    let nb = blocks.len()
++    if !c.hoist_buf_grow || !(steps is .Off) || !(bounds is .Checked) || !(f.budget is .None) || f.signal_safe
++        || c.recoverable_handles || c.target is .Wasm32Unknown {
++        return plan
++    }
++    if nb < 3 || nb > COUNTER_MAX_BLOCKS || nb != f.blocks.len() || nb != c.ownership.blocks.len() || ops.len() > COUNTER_MAX_OPS
++        || frame.slots.len() != f.slots.len() || !(block_id_map(f.blocks) is .Identity) || !cow_slots_identity(f) || !cow_ops_match_blocks(f, ops.len()) {
++        return plan
++    }
++    let edges = backedges(blocks)
++    if edges.is_empty() { return plan }
++    let start = block_starts(f)
++    let (h_counts, h_latches) = group_backedges_by_header(nb, edges)
++    let (pred_off, pred_from) = build_pred_csr(blocks)
++    let loops: Vec<RangeLoop> = []
++    for h in 1..nb {
++        if h_counts.get(h + 1) - h_counts.get(h) != 1 { continue }
++        let latch = h_latches.get(h_counts.get(h)).to_u64()
++        if latch == h || find_loop_idiom(loop_idioms, h.to_u32()) is .Some { continue }
++        if !(f.blocks[latch].term is .Jump { target } && target.to_u64() == h) { continue }
++        let BirTerminator.Branch { cond, then_bb, else_bb, .. } = f.blocks[h].term else { continue }
++        let body = loop_body_with_preds(nb, pred_off, pred_from, h.to_u32(), [latch.to_u32()])
++        if !body.get(then_bb.to_u64()) || body.get(else_bb.to_u64()) || then_bb.to_u64() == h { continue }
++        let list: Vec<u64> = [b for b in 0..nb if body.get(b)]
++        if list.len() > RANGE_MAX_BLOCKS { continue }
++        let n_ops: u64 = 0
++        let plain = for b in list {
++            if b != h && h_counts.get(b + 1) != h_counts.get(b) { break false }
++            n_ops += f.blocks[b].insts.len()
++            let odd = for j in start.get(b)..start.get(b) + f.blocks[b].insts.len() { if !range_op_ok(f, m, ops[j]) { break true } } else { false }
++            if odd { break false }
++        } else { true }
++        if !plain || n_ops > RANGE_MAX_OPS || !tri_verify_single_entry_loop(blocks, pred_off, pred_from, h, latch, body) { continue }
++        let outside: Vec<u64> = [pred_from.get(k).to_u64() for k in pred_off.get(h)..pred_off.get(h + 1) if !body.get(pred_from.get(k).to_u64())]
++        if outside.len() != 1 { continue }
++        loops.push(RangeLoop { header: h, pre: outside[0], latch, cond, then_bb, body, blocks: list })
++    }
++    if loops.is_empty() { return plan }
++    let defs = all_reg_defs(f, ops, start).0
++    let plain_locals = plain_scalar_slots(f, ops, .LocalOrTemp)
++    let plain_params = plain_scalar_slots(f, ops, .Param)
++    let exposed = cow_build_exposed_slots(f, abi, frame, ops, start)
++    let x = RangeFn { c, m, ops, frame, start, defs, plain_locals, plain_params, exposed }
++    for lp in loops {
++        let s = RangeScan {
++            header: lp.header, pre: lp.pre, latch: lp.latch, body: lp.body.clone(), blocks: lp.blocks.clone(),
++            dom: std.buf.new(), counter: RANGE_NONE, bound: RANGE_NONE, nodes: [], by_reg: Map.new(),
++        }
++        s.dom = range_dominators(s, pred_off, pred_from, nb)
++        range_find_counter(x, abi, mut s, lp.cond, lp.then_bb)
++        if s.counter != RANGE_NONE { range_collect(x, abi, move s, nowrap_adds, mut plan) }
++    }
++    plan.checks.sort_by({ a, b => a.inst.cmp(b.inst) })
++    plan
++}
++
++/// Adds the flag of loop `s` and the checks it covers, when there are any.
++priv fn range_collect(x: RangeFn, abi: AbiMemo, move s: RangeScan, nowrap_adds: buf<u64>, mut plan: RangeGuardPlan) {
++    let indexes: Vec<RangeIndex> = []
++    let found = false
++    let blocks = s.blocks.clone()
++    for b in blocks {
++        for j in 0..x.c.f.blocks[b].insts.len() {
++            let at = x.start.get(b) + j
++            if x.ops[at] is .Binary { dst, op, .. } && op is .IntAddChecked | .IntSubChecked | .IntMulChecked {
++                if !is_nowrap_add(nowrap_adds, dst) && range_reg(x, abi, mut s, dst, 0) is .Some(node) {
++                    s.nodes[node.to_u64()].used = true
++                    plan.checks.push(RangeCheck { inst: at, header: s.header })
++                    found = true
++                }
++                continue
++            }
++            let .Some((place, upto, index)) = range_op_index(x, x.c.f.blocks[b].insts[j], x.ops[at]) else { continue }
++            let .Some(node) = range_reg(x, abi, mut s, index, 0) else { continue }
++            if bit_width(s.nodes[node.to_u64()].scalar) != 64 { continue }
++            let .Some(len) = range_len(x, s, abi, place, upto) else { continue }
++            if len is .Fixed { len: n } && s.nodes[node.to_u64()].low is .Some(low) && low >= n { continue }
++            s.nodes[node.to_u64()].used = true
++            let ix = RangeIndex { node, len }
++            if !indexes.contains(ix) { indexes.push(ix) }
++            plan.checks.push(RangeCheck { inst: at, header: s.header })
++            found = true
++        }
++    }
++    if !found { return }
++    // Operands come before the nodes that use them.
++    let i = s.nodes.len()
++    while i > 0 {
++        i -= 1
++        if !s.nodes[i].used { continue }
++        match s.nodes[i].kind {
++            .Counter { bound: a } | .Widen { a } => s.nodes[a.to_u64()].used = true
++            .Add { a, b } | .Sub { a, b } | .Mul { a, b } => {
++                s.nodes[a.to_u64()].used = true
++                s.nodes[b.to_u64()].used = true
++            }
++            .Const | .Reg | .Load | .UpTo => ()
++        }
++    }
++    plan.guards.push(RangeGuard { header: s.header, pre: s.pre, nodes: s.nodes, indexes })
++}
++
++/// The flag of the loop at `header`, an `i1` in every block of that loop.
++priv fn range_flag(header: u64) -> str { "%rg_ok_$header" }
++
++/// Computes `g`'s flag. Runs at the end of the preheader, after its last op.
++priv fn push_range_guard(mut out: str, mut fe: FnEmitter, c: FnCtx, m: BirModule, mut memo: EmitMemo, g: RangeGuard) fails { BodyGap } {
++    let lo: Vec<str> = []
++    let hi: Vec<str> = []
++    let bad: Vec<str> = []
++    // Set once the counter's range is known: a short one skips the rest of the work.
++    let split: Option<u64> = .None
++    for node in g.nodes {
++        if !node.used {
++            lo.push("")
++            hi.push("")
++            continue
++        }
++        let n = fresh_tmp(mut fe)
++        let ty = llvm_scalar(node.scalar)
++        let (l, h): (str, str) = match node.kind {
++            .Const { bits } => ("$bits", "$bits")
++            .Reg { reg } => (reg_ssa(fe, reg), reg_ssa(fe, reg))
++            .Load { key } => {
++                let p = cow_emit_key_ptr(mut out, mut fe, c, m, mut memo, key)?
++                inst_push(mut out, fe, "  %rg_r_$n = load $ty, ptr $p, align ${bit_width(node.scalar) / 8}")
++                inst_push(mut out, fe, "  %rg_v_$n = freeze $ty %rg_r_$n")
++                ("%rg_v_$n", "%rg_v_$n")
++            }
++            .Counter { slot, bound } => {
++                inst_push(mut out, fe, "  %rg_r_$n = load $ty, ptr ${cow_plain_base(fe, c, slot)?}, align ${bit_width(node.scalar) / 8}")
++                inst_push(mut out, fe, "  %rg_v_$n = freeze $ty %rg_r_$n")
++                inst_push(mut out, fe, "  %rg_h_$n = sub $ty ${hi[bound.to_u64()]}, 1")
++                inst_push(mut out, fe, "  %rg_n_$n = sub $ty %rg_h_$n, %rg_v_$n")
++                inst_push(mut out, fe, "  %rg_b_$n = icmp ult $ty %rg_n_$n, ${RANGE_MIN_SPAN - 1}")
++                if split is .None {
++                    split = .Some(n)
++                    inst_push(mut out, fe, "  br label %rg_try_$n")
++                    out.push("rg_try_$n:\n")
++                    inst_push(mut out, fe, "  br i1 %rg_b_$n, label %rg_end_$n, label %rg_all_$n")
++                    out.push("rg_all_$n:\n")
++                } else { bad.push("%rg_b_$n") }
++                ("%rg_v_$n", "%rg_h_$n")
++            }
++            .UpTo { max } => ("0", "$max")
++            .Widen { a } => {
++                let from = llvm_scalar(g.nodes[a.to_u64()].scalar)
++                inst_push(mut out, fe, "  %rg_v_$n = zext $from ${lo[a.to_u64()]} to $ty")
++                inst_push(mut out, fe, "  %rg_h_$n = zext $from ${hi[a.to_u64()]} to $ty")
++                ("%rg_v_$n", "%rg_h_$n")
++            }
++            .Add { a, b } => {
++                inst_push(mut out, fe, "  %rg_v_$n = add $ty ${lo[a.to_u64()]}, ${lo[b.to_u64()]}")
++                inst_push(mut out, fe, "  %rg_h_$n = add $ty ${hi[a.to_u64()]}, ${hi[b.to_u64()]}")
++                inst_push(mut out, fe, "  %rg_b_$n = icmp ult $ty %rg_h_$n, ${hi[a.to_u64()]}")
++                bad.push("%rg_b_$n")
++                ("%rg_v_$n", "%rg_h_$n")
++            }
++            .Sub { a, b } => {
++                inst_push(mut out, fe, "  %rg_v_$n = sub $ty ${lo[a.to_u64()]}, ${hi[b.to_u64()]}")
++                inst_push(mut out, fe, "  %rg_h_$n = sub $ty ${hi[a.to_u64()]}, ${lo[b.to_u64()]}")
++                inst_push(mut out, fe, "  %rg_b_$n = icmp ult $ty ${lo[a.to_u64()]}, ${hi[b.to_u64()]}")
++                bad.push("%rg_b_$n")
++                ("%rg_v_$n", "%rg_h_$n")
++            }
++            .Mul { a, b } => {
++                inst_push(mut out, fe, "  %rg_v_$n = mul $ty ${lo[a.to_u64()]}, ${lo[b.to_u64()]}")
++                inst_push(mut out, fe, "  %rg_p_$n = call { $ty, i1 } @llvm.umul.with.overflow.$ty($ty ${hi[a.to_u64()]}, $ty ${hi[b.to_u64()]})")
++                inst_push(mut out, fe, "  %rg_h_$n = extractvalue { $ty, i1 } %rg_p_$n, 0")
++                inst_push(mut out, fe, "  %rg_b_$n = extractvalue { $ty, i1 } %rg_p_$n, 1")
++                bad.push("%rg_b_$n")
++                ("%rg_v_$n", "%rg_h_$n")
++            }
++        }
++        lo.push(l)
++        hi.push(h)
++    }
++    for ix in g.indexes {
++        let n = fresh_tmp(mut fe)
++        let len: str = match ix.len {
++            .Fixed { len } => "$len"
++            .Param { slot } => match fe.frame.slots[slot.to_u64()] {
++                .SsaSlice { len, .. } => len.clone()
++                _ => fail BodyGap { reason: "a range guard's slice parameter moved out of registers" }
++            }
++            .Header { key } => {
++                let p = cow_emit_key_ptr(mut out, mut fe, c, m, mut memo, key)?
++                inst_push(mut out, fe, "  %rg_lp_$n = getelementptr inbounds { ptr, i64 }, ptr $p, i64 0, i32 1")
++                inst_push(mut out, fe, "  %rg_r_$n = load i64, ptr %rg_lp_$n, align 8")
++                inst_push(mut out, fe, "  %rg_l_$n = freeze i64 %rg_r_$n")
++                "%rg_l_$n"
++            }
++        }
++        inst_push(mut out, fe, "  %rg_b_$n = icmp uge i64 ${hi[ix.node.to_u64()]}, $len")
++        bad.push("%rg_b_$n")
++    }
++    let any: str = "false"
++    for b in bad {
++        let n = fresh_tmp(mut fe)
++        inst_push(mut out, fe, "  %rg_o_$n = or i1 $any, $b")
++        any = "%rg_o_$n"
++    }
++    if split is .Some(at) {
++        inst_push(mut out, fe, "  br label %rg_end_$at")
++        out.push("rg_end_$at:\n")
++        inst_push(mut out, fe, "  %rg_e_$at = phi i1 [ true, %rg_try_$at ], [ $any, %rg_all_$at ]")
++        any = "%rg_e_$at"
++    }
++    let n = fresh_tmp(mut fe)
++    inst_push(mut out, fe, "  %rg_z_$n = zext i1 $any to i32")
++    inst_push(mut out, fe, "  %rg_a_$n = call i32 asm \"\", \"=r,0\"(i32 %rg_z_$n) nounwind readnone willreturn")
++    inst_push(mut out, fe, "  ${range_flag(g.header)} = icmp eq i32 %rg_a_$n, 0")
++}
++
++/// The condition a check branches on: `cond` itself, or, for a check the active flag covers,
++/// `cond` with the flag's answer in front.
++pub fn range_guarded(mut out: str, mut fe: FnEmitter, cond: str) -> str {
++    if fe.range_flag.is_empty() { return cond.clone() }
++    let n = fresh_tmp(mut fe)
++    inst_push(mut out, fe, "  %rg_c_$n = select i1 ${fe.range_flag}, i1 false, i1 $cond")
++    "%rg_c_$n"
++}
+diff --git a/compiler/llvm/body/tail_fail.blood b/compiler/llvm/body/tail_fail.blood
+index 05fbc0fac..bfed7a7b9 100644
+--- a/compiler/llvm/body/tail_fail.blood
++++ b/compiler/llvm/body/tail_fail.blood
+@@ -425,6 +425,12 @@ priv fn plan_tail_fail_calls(
+             return empty
+         }
+     }
++    for g in loop_pre.guards {
++        for v in [g.pre, g.header] {
++            blocked_skip[v] = true
++            blocked_tail[v] = true
++        }
++    }
+     for ch in loop_pre.cow_hoists {
+         if !TailFailPlan.mark_loop_region(
+             f, ch.header, ch.body, ch.exit_bb, mut blocked_skip, mut blocked_tail,
+diff --git a/compiler/llvm/buf.blood b/compiler/llvm/buf.blood
+index 4e4d3e362..a9dca906d 100644
+--- a/compiler/llvm/buf.blood
++++ b/compiler/llvm/buf.blood
+@@ -233,7 +233,8 @@ pub fn push_buf_op(mut out: str, mut fe: FnEmitter, c: FnCtx, m: BirModule, mut
+             let (ptr, len, cap): (str, str, str) = buf_handle_load_ranged(mut out, fe, "bs$n", p, buf_len_range_md(c, fe, m, memo, place, ty, ty), !owned)
+             if !(bounds is Bounds.Proved) {
+                 inst_ir3(mut out, fe, "  %bsoob_~0 = icmp uge i64 ~1, ~2", nid, idx, len)
+-                inst_ir1(mut out, fe, "  br i1 %bsoob_~0, label %bs_trap_~0, label %bs_inb_~0~T", nid)
++                let failed: str = range_guarded(mut out, mut fe, "%bsoob_$nid")
++                inst_ir2(mut out, fe, "  br i1 ~1, label %bs_trap_~0, label %bs_inb_~0~T", nid, failed)
+                 push_ir_label_id(mut out, "bs_trap_", n)
+                 rt_bounds_trap_idx(mut out, mut fe, idx, len)
+             } else { inst_ir1(mut out, fe, "  br label %bs_inb_~0", nid) }
+@@ -307,7 +308,8 @@ pub fn push_buf_get(mut out: str, mut fe: FnEmitter, c: FnCtx, m: BirModule, mut
+     if len.len() > 0 {
+         let nid = ir_id("", n)
+         inst_ir3(mut out, fe, "  %bgoob_~0 = icmp uge i64 ~1, ~2", nid, idx, len)
+-        inst_ir1(mut out, fe, "  br i1 %bgoob_~0, label %bg_trap_~0, label %bg_ok_~0~T", nid)
++        let failed: str = range_guarded(mut out, mut fe, "%bgoob_$nid")
++        inst_ir2(mut out, fe, "  br i1 ~1, label %bg_trap_~0, label %bg_ok_~0~T", nid, failed)
+         push_ir_label_id(mut out, "bg_trap_", n)
+         rt_bounds_trap_idx(mut out, mut fe, idx, len)
+         push_ir_label_id(mut out, "bg_ok_", n)
+diff --git a/compiler/llvm/jump_thread_tests.blood b/compiler/llvm/jump_thread_tests.blood
+index a333d5476..a2a13131e 100644
+--- a/compiler/llvm/jump_thread_tests.blood
++++ b/compiler/llvm/jump_thread_tests.blood
+@@ -737,7 +737,7 @@ test "loop_pre: tail-fail forwarding stays active on a loop idiom exit block" {
+ }
+ 
+ priv fn plan_jt_with_loops(
+-    m: BirModule, idioms: Vec<LoopIdiom>, cow_hoists: Vec<CowHoist>,
++    m: BirModule, idioms: Vec<LoopIdiom>, cow_hoists: Vec<CowHoist>, guards: Vec<RangeGuard>,
+ ) -> JumpThreadPlan fails { BodyGap } {
+     let f = m.functions[0].function.clone()
+     let memo = emit_memo(m)
+@@ -758,7 +758,7 @@ priv fn plan_jt_with_loops(
+         next: 0,
+     }
+     let latch = std.buf.filled<str>(nb, "")
+-    let loop_pre = LoopPrePlans { idioms, cow_hoists }
++    let loop_pre = LoopPrePlans { idioms, cow_hoists, guards }
+     plan_jump_thread(
+         m, mut memo.abi, ctx, ops, frame, [], [], [], [], latch, loop_pre, .Enabled,
+     )
+@@ -787,15 +787,17 @@ test "loop_pre: jump threading excludes guarded loop regions and stops ancestor
+     ]
+     let wm = jt_wrap_fn(m, params, slots, regs, blocks)
+     // Positive control: unblocked plan threads bb_0 -> bb_3.
+-    assert plan_jt_with_loops(wm, [], [])?.active
++    assert plan_jt_with_loops(wm, [], [], [])?.active
+     // Guarding bb_2 (skip), bb_3 (target), or OOB blocks threading for both idioms and CoW hoists.
+-    assert !plan_jt_with_loops(wm, [loop_pre_test_idiom(2, [2], 4)], [])?.active
+-    assert !plan_jt_with_loops(wm, [loop_pre_test_idiom(3, [3], 4)], [])?.active
+-    assert !plan_jt_with_loops(wm, [loop_pre_test_idiom(4, [4], 99)], [])?.active
+-    assert !plan_jt_with_loops(wm, [], [loop_pre_test_hoist(2, [2], 4)])?.active
+-    assert !plan_jt_with_loops(wm, [], [loop_pre_test_hoist(3, [3], 4)])?.active
++    assert !plan_jt_with_loops(wm, [loop_pre_test_idiom(2, [2], 4)], [], [])?.active
++    assert !plan_jt_with_loops(wm, [loop_pre_test_idiom(3, [3], 4)], [], [])?.active
++    assert !plan_jt_with_loops(wm, [loop_pre_test_idiom(4, [4], 99)], [], [])?.active
++    assert !plan_jt_with_loops(wm, [], [loop_pre_test_hoist(2, [2], 4)], [])?.active
++    assert !plan_jt_with_loops(wm, [], [loop_pre_test_hoist(3, [3], 4)], [])?.active
+     // Guarding bb_0 as a loop header exiting to bb_1 blocks bb_0 as source AND clears
+     // uniq_pred[1] so bb_1 cannot inherit bb_0's edge fact to thread bb_1 -> bb_3.
+-    assert !plan_jt_with_loops(wm, [loop_pre_test_idiom(0, [0], 1)], [])?.active
+-    assert !plan_jt_with_loops(wm, [], [loop_pre_test_hoist(0, [0], 1)])?.active
++    assert !plan_jt_with_loops(wm, [loop_pre_test_idiom(0, [0], 1)], [], [])?.active
++    assert !plan_jt_with_loops(wm, [], [loop_pre_test_hoist(0, [0], 1)], [])?.active
++    // A range guard's flag lives in its preheader, so no edge may skip bb_1 on the way to bb_2.
++    assert !plan_jt_with_loops(wm, [], [], [RangeGuard { header: 2, pre: 1, nodes: [], indexes: [] }])?.active
+ }
+diff --git a/compiler/llvm/llvm_body.blood b/compiler/llvm/llvm_body.blood
+index 46717e584..d61e33b12 100644
+--- a/compiler/llvm/llvm_body.blood
++++ b/compiler/llvm/llvm_body.blood
+@@ -707,6 +707,7 @@ pub struct FnFlow {
+     pub loop_idioms: Vec<LoopIdiom> = [],
+     pub buf_pushes: Vec<BufPushPlan> = [],
+     pub cow_hoists: Vec<CowHoist> = [],
++    priv range_plan: RangeGuardPlan = RangeGuardPlan {},
+     pub vec_lits: Vec<VecLitPlan> = [],
+     pub tri_preheaders: Vec<TriPreheaderScope> = [],
+     pub tri_insts: Vec<TriInstAlias> = [],
+diff --git a/compiler/llvm/llvm_body_tests.blood b/compiler/llvm/llvm_body_tests.blood
+index daa783220..4a13b3ab7 100644
+--- a/compiler/llvm/llvm_body_tests.blood
++++ b/compiler/llvm/llvm_body_tests.blood
+@@ -797,7 +797,7 @@ priv fn plan_tail_fail_with_loops(
+     let ctx = FnCtx {
+         f: move f, target: .X86_64Linux, abi, ownership: move own, strings: static_strings(),
+     }
+-    let loop_pre = LoopPrePlans { idioms, cow_hoists }
++    let loop_pre = LoopPrePlans { idioms, cow_hoists, guards: [] }
+     plan_tail_fail_calls(
+         m, mut memo.abi, ctx, ops, ret, buf_pushes, vec_lits, loop_pre, .Enabled,
+     )
+diff --git a/compiler/llvm/range_guard_tests.blood b/compiler/llvm/range_guard_tests.blood
+new file mode 100644
+index 000000000..6a1bd232c
+--- /dev/null
++++ b/compiler/llvm/range_guard_tests.blood
+@@ -0,0 +1,85 @@
++/// Tests for `range_guard.blood`: which checks a loop's flag covers, and what is left alone.
++namespace compiler;
++
++/// `dst[d0 + j] = src[s0 + j]` for `j` below `take` in steps of two, which no loop idiom takes.
++priv fn rg_test_case() -> CopyCase {
++    let c = li_test_copy_default()
++    c.step = 2
++    c
++}
++
++priv fn rg_test_ir(id: u64, steps: StepCount, unchecked: bool, cfg: CopyCase) -> str fails { Malformed, BodyGap } {
++    li_test_emit(id, ir_judge_host_target(), steps, unchecked, false, 1u64, li_test_copy_fn(cfg))?
++}
++
++priv const RG_FLAG: str = "  %rg_ok_1 = icmp eq i32 "
++priv const RG_USE: str = " = select i1 %rg_ok_1, i1 false, i1 "
++
++test "range guard: one flag before the loop covers both sums and both indexes" {
++    let ir = rg_test_ir(0xE301u64, .Off, false, rg_test_case())?
++    assert ir.count(RG_FLAG) == 1
++    // The flag is computed in the entry block, before the header.
++    assert ir.split("\nbb_1:")[0].contains(RG_FLAG)
++    // The two sums and the two indexes. The counter's own step may pass the bound, so its check
++    // stays, but no index reads it there.
++    assert ir.count("${RG_USE}%oob_") == 2
++    assert ir.count("${RG_USE}%ovb_") >= 2
++    // A counter range of fewer than eight values keeps the flag false.
++    assert ir.count("icmp ult i64 %rg_n_") == 1 && ir.contains(", 7\n")
++    assert ir.count(" = phi i1 [ true, %rg_try_") == 1
++    // Every trap is still there, for the copy of the loop whose flag is false.
++    assert ir.contains("br i1 %rg_c_")
++    // Each value the flag reads is frozen on its own, so an unset one cannot hide a failed term.
++    assert ir.count("  %rg_r_") >= 1 && ir.count("  %rg_r_") == ir.count(" = freeze i64 %rg_r_")
++}
++
++test "range guard: a `BufSet` into a `buf` is covered like an array store" {
++    let c = rg_test_case()
++    c.dst_ty = 9
++    c.use_buf_set = true
++    assert rg_test_ir(0xE308u64, .Off, false, c)?.count("${RG_USE}%bsoob_") == 1
++}
++
++test "range guard: no flag when steps are counted or bounds are unchecked" {
++    assert !rg_test_ir(0xE302u64, .Shared, false, rg_test_case())?.contains("%rg_")
++    assert !rg_test_ir(0xE303u64, .Off, true, rg_test_case())?.contains("%rg_")
++}
++
++test "range guard: a counter read after its step, or a wrapping sum, is not covered" {
++    // After the step the counter can equal the bound, one past the range the flag tested.
++    let late = rg_test_case()
++    late.inc_before_use = true
++    let ir_late = rg_test_ir(0xE304u64, .Off, false, late)?
++    assert ir_late.contains("%oob_") && !ir_late.contains("${RG_USE}%oob_")
++    // `d0 +% j` can wrap back into range, so its ends say nothing about the values between.
++    let wrap = rg_test_case()
++    wrap.add_op = .IntAddWrap
++    let ir_wrap = rg_test_ir(0xE305u64, .Off, false, wrap)?
++    assert ir_wrap.contains("%oob_") && !ir_wrap.contains("${RG_USE}%oob_")
++}
++
++test "range guard: clang accepts a guarded loop whose counter goes through a slot" {
++    let c = rg_test_case()
++    c.via_latch = true
++    let ir = rg_test_ir(0xE306u64, .Off, false, c)?
++    assert ir.contains(RG_FLAG)
++    provide { std.os.Libc } {
++        let cc = ir_judge_cc()
++        assert cc != ""
++        ir_judge(cc, "range_guard_via", ir)?
++        ir_judge(cc, "range_guard_plain", rg_test_ir(0xE307u64, .Off, false, rg_test_case())?)?
++    }
++}
++
++test "range guard: a loop may move a unit out of a slot, as an `if` does, but no other value" {
++    let m = empty_module()
++    m.refs = [tcallee(0xE309)]
++    m.types = [ty_scalar(.U64), .Unit]
++    let slots: Vec<BirSlot> = [jt_test_slot(0, "n", 0, .ParamValue), jt_test_slot(1, "u", 1, .ParamValue)]
++    let wm = jt_wrap_fn(m, [], slots, [0, 1], [quiet_block(0, [], .Return { value: 0, origin: .None })])
++    let f = wm.functions[0].function
++    assert range_op_ok(f, wm, .TakeSlot { dst: 1, slot: 1 })
++    assert !range_op_ok(f, wm, .TakeSlot { dst: 0, slot: 0 })
++    assert !range_op_ok(f, wm, .TakeSlot { dst: 0, slot: 2 })
++    assert !range_op_ok(f, wm, .DropSlot { slot: 1 })
++}

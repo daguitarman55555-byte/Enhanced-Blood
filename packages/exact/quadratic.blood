@@ -64,7 +64,7 @@ pub fn solve_quadratic(a: rational.Rational,b: rational.Rational,c: rational.Rat
 
 /// Checks the coefficient identity a*((x-center)^2-radicand) = a*x^2+b*x+c
 /// and, if rational roots are supplied, verifies their distinctness and completeness.
-pub fn verify_quadratic(a: rational.Rational,b: rational.Rational,c: rational.Rational,witness: QuadraticSolution) -> bool fails { EvalError } {
+pub fn verify_quadratic(a: rational.Rational,b: rational.Rational,c: rational.Rational,witness: QuadraticSolution) -> bool fails { EvalError,std.DivByZero } {
     check_bound(a)?
     check_bound(b)?
     check_bound(c)?
@@ -82,7 +82,8 @@ pub fn verify_quadratic(a: rational.Rational,b: rational.Rational,c: rational.Ra
             let cb=bounded(move bounded(move a.mul(center))?.mul_i64(-2))?
             let cc=bounded(move a.mul(bounded(move bounded(move center.mul(center))?.sub(radicand))?))?
             if cb!=b || cc!=c { return false }
-            if rational_roots.len()==0u64 { return true }
+            // An omitted root list claims that the roots are irrational or not real.
+            if rational_roots.len()==0u64 { return rational_sqrt(radicand)?.len()==0u64 }
             if rational_roots.len()==1u64 { return radicand.is_zero() && rational_roots[0]==center }
             if rational_roots.len()!=2u64 || rational_roots[0]==rational_roots[1] || radicand.is_neg() { return false }
             for root in rational_roots {

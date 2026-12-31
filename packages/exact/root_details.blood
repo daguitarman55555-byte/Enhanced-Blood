@@ -53,18 +53,19 @@ priv fn multiplicity_factors(p: [rational.Rational]) -> Vec<MultiplicityFactor> 
 /// Refine the existing disjoint half-open intervals without changing root identity.
 priv fn refine_intervals(mut roots: RealRootCertificate,bits: u64) fails { EvalError,std.DivByZero } {
     let tolerance=root_tolerance(bits)?
+    let chain=integer_chain(roots.chain.view_of())?
     let steps=0u64
     for i in 0u64..roots.intervals.len() {
         let lo=roots.intervals[i].lo.clone()
         let hi=roots.intervals[i].hi.clone()
-        let vl=variations(roots.chain.view_of(),lo)?
-        let vh=variations(roots.chain.view_of(),hi)?
+        let vl=variations(chain.view_of(),lo)?
+        let vh=variations(chain.view_of(),hi)?
         if vl<=vh || vl-vh!=1u64 { fail EvalError.Certificate {} }
         while bounded(move hi.sub(lo))? > tolerance {
             steps+=1u64
             if steps>32768u64 { fail EvalError.Limit {} }
             let mid=bounded(move bounded(move hi.add(lo))?.div_i64(2)?)?
-            let vm=variations(roots.chain.view_of(),mid)?
+            let vm=variations(chain.view_of(),mid)?
             // A midpoint that is the root belongs to the left half (lo,mid].
             if vm==vh { hi=move mid }
             else if vm==vl { lo=move mid }
@@ -78,7 +79,7 @@ priv fn refine_intervals(mut roots: RealRootCertificate,bits: u64) fails { EvalE
 priv fn root_multiplicity_labels(roots: RealRootCertificate,factors: [MultiplicityFactor]) -> Vec<u64> fails { EvalError,std.DivByZero } {
     let result=Vec.filled<u64>(roots.intervals.len(),0u64)
     for f in factors {
-        let chain=sturm_chain(f.factor.view_of())?
+        let chain=integer_chain(sturm_chain(f.factor.view_of())?.view_of())?
         for i in 0u64..roots.intervals.len() {
             let interval=roots.intervals[i]
             let vl=variations(chain.view_of(),interval.lo)?

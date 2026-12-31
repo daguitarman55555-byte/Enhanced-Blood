@@ -1,0 +1,22 @@
+kind: unexpected Result
+split: held
+values: Err
+=== a.blood
+namespace ver
+
+@derive(Eq, Copy)
+pub enum Why { Empty, TooLong }
+
+pub fn check_tag(s: str) -> Result<u64, Why> {
+    if s.len() == 0 { return .Err(.Empty) }
+    if s.len() >= 8 { return .Err(.TooLong) } //!BUG
+    .Ok(s.len())
+}
+=== a_tests.blood
+namespace ver
+
+test "short tags" { assert check_tag("abc") == .Ok(3) }
+
+test "eight bytes fit" {
+    assert check_tag("v1.0.0.1") == .Ok(8) //!FAIL
+}

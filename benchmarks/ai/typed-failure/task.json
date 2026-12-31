@@ -1,0 +1,1 @@
+{"id":"typed-failure","prompt":"`parse_percent` must accept 1 to 3 ASCII digits with value 0..=100 and fail with `BadPercent` otherwise.","wall_s":30}

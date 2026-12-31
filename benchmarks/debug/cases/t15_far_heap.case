@@ -1,0 +1,44 @@
+kind: far from cause
+split: tune
+values: 
+=== a.blood
+namespace heap
+
+pub fn sift_down(mut xs: [u64], start: u64, end: u64) {
+    let root = start
+    loop {
+        let child = root * 2 + 1
+        if child >= end { break }
+        if child + 1 < end && xs[child] > xs[child + 1] { child += 1 } //!BUG
+        if xs[root] >= xs[child] { break }
+        xs.swap(root, child)
+        root = child
+    }
+}
+
+pub fn sort(mut xs: [u64]) {
+    let n = xs.len()
+    let i = n / 2
+    while i > 0 {
+        i -= 1
+        sift_down(mut xs, i, n)
+    }
+    let end = n
+    while end > 1 {
+        end -= 1
+        xs.swap(0, end)
+        sift_down(mut xs, 0, end)
+    }
+}
+=== a_tests.blood
+namespace heap
+
+test "sorted" (seed: u64, mut t: std.Tape) {
+    let n = t.pick(8)
+    let xs: Vec<u64> = []
+    for _ in 0..n { xs.push(t.pick(50)) }
+    let want = xs.clone()
+    want.sort()
+    sort(mut xs)
+    assert xs == want //!FAIL
+}

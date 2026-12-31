@@ -1,0 +1,21 @@
+kind: ensures
+split: held
+values: 101
+=== a.blood
+namespace vol
+
+pub fn louder(level: u64, step: u64) -> u64
+    ensures { r => r <= 100 } //!FAIL
+{
+    let next = level + step
+    if next > 101 { return 100 } //!BUG
+    next
+}
+=== a_tests.blood
+namespace vol
+
+test "volume stays in range" {
+    assert louder(10, 5) == 15
+    assert louder(99, 5) == 100
+    assert louder(99, 2) == 100
+}

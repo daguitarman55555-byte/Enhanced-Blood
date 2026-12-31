@@ -1,0 +1,1 @@
+{"id":"stable-order","prompt":"`order` must sort rows by descending score, then ascending name.","wall_s":30}

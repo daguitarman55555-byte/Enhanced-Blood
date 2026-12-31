@@ -1,0 +1,44 @@
+kind: far from cause
+split: tune
+values: 70 | 90
+=== a.blood
+namespace ledger
+
+pub enum Entry {
+    Deposit { amount: u64 }
+    Withdraw { amount: u64 }
+    Fee { amount: u64 }
+    Refund { amount: u64 }
+}
+
+pub fn apply(balance: u64, e: Entry) -> u64 {
+    match e {
+        .Deposit { amount } => balance + amount
+        .Withdraw { amount } => balance - amount
+        .Fee { amount } => balance - amount
+        .Refund { amount } => balance - amount //!BUG
+    }
+}
+
+pub fn closing(entries: [Entry]) -> u64 {
+    let balance: u64 = 0
+    for e in entries { balance = apply(balance, e) }
+    balance
+}
+=== a_tests.blood
+namespace ledger
+
+test "deposits only" {
+    let es: Vec<Entry> = [.Deposit { amount: 5 }, .Deposit { amount: 6 }]
+    assert closing(es) == 11
+}
+
+test "fees and withdrawals" {
+    let es: Vec<Entry> = [.Deposit { amount: 50 }, .Withdraw { amount: 20 }, .Fee { amount: 1 }]
+    assert closing(es) == 29
+}
+
+test "closing balance" {
+    let es: Vec<Entry> = [.Deposit { amount: 100 }, .Withdraw { amount: 15 }, .Fee { amount: 5 }, .Refund { amount: 10 }]
+    assert closing(es) == 90 //!FAIL
+}

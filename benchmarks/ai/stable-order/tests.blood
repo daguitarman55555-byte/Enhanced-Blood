@@ -1,0 +1,7 @@
+namespace task
+
+test "score then name" {
+    let rows: Vec<Row> = [Row { name: "b", score: 2 }, Row { name: "c", score: 9 }, Row { name: "a", score: 2 }]
+    order(mut rows)
+    assert rows[0].name == "c" && rows[1].name == "a" && rows[2].name == "b"
+}

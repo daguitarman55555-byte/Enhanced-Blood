@@ -1,0 +1,25 @@
+kind: native crash
+split: tune
+engines: native
+values: 6
+ffi: crashy
+=== a.blood
+namespace crash
+
+extern service Crashy {
+    fn read_slot(i: u64) -> u64 = "crashy_read"
+}
+
+pub fn slot(i: u64) -> u64 needs { Crashy } {
+    let at = i * 2 //!BUG
+    Crashy.read_slot(at) //!FAIL
+}
+=== a_tests.blood
+namespace crash
+
+test "reads slots" {
+    provide { Crashy } {
+        assert slot(1) == 2
+        assert slot(3) == 3
+    }
+}

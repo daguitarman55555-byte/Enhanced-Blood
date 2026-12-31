@@ -1,0 +1,1 @@
+{"id":"exact-sum","prompt":"`balanced` must report whether the parts, in thousandths, sum exactly to the total for all i64 inputs. Use exact arithmetic.","wall_s":30}

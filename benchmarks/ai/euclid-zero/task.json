@@ -1,0 +1,1 @@
+{"id":"euclid-zero","prompt":"`gcd` must return the greatest common divisor, with gcd(0, n) = gcd(n, 0) = n.","wall_s":30}

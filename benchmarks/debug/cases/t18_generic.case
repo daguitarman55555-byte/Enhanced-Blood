@@ -1,0 +1,16 @@
+kind: generic function
+split: tune
+values: 3 | 3
+=== a.blood
+namespace gen
+
+pub fn last_of<T: Clone>(xs: [T]) -> T {
+    xs[xs.len()].clone() //!BUG //!FAIL
+}
+=== a_tests.blood
+namespace gen
+
+test "last" {
+    let xs: Vec<u32> = [1, 2, 3]
+    assert last_of(xs) == 3
+}

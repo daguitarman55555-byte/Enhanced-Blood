@@ -1,0 +1,45 @@
+kind: far from cause
+split: held
+values: 5 | 10
+=== a.blood
+namespace span
+
+@derive(Copy, Eq)
+pub struct Span { pub lo: u64, pub hi: u64 }
+
+/// Merge spans already sorted by `lo`.
+pub fn merge(xs: [Span]) -> Vec<Span> {
+    let out: Vec<Span> = []
+    for s in xs {
+        let n = out.len()
+        if n > 0 && s.lo <= out[n - 1].hi {
+            out[n - 1].hi = s.hi //!BUG
+        } else {
+            out.push(s)
+        }
+    }
+    out
+}
+
+pub fn covered(xs: [Span]) -> u64 {
+    let sum: u64 = 0
+    for s in merge(xs) { sum += s.hi - s.lo }
+    sum
+}
+=== a_tests.blood
+namespace span
+
+test "apart" {
+    let xs: Vec<Span> = [Span { lo: 0, hi: 2 }, Span { lo: 5, hi: 6 }]
+    assert covered(xs) == 3
+}
+
+test "overlap" {
+    let xs: Vec<Span> = [Span { lo: 0, hi: 4 }, Span { lo: 2, hi: 6 }]
+    assert covered(xs) == 6
+}
+
+test "nested" {
+    let xs: Vec<Span> = [Span { lo: 0, hi: 10 }, Span { lo: 2, hi: 5 }]
+    assert covered(xs) == 10 //!FAIL
+}

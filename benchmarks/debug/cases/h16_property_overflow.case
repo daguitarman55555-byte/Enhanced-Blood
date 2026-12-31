@@ -1,0 +1,22 @@
+kind: property/tape
+split: held
+values: 100
+=== a.blood
+namespace mix
+
+/// Blend `a` and `b`; `weight` is the percentage of `b`.
+pub fn blend(a: u64, b: u64, weight: u64) -> u64 {
+    let left = a * (99 - weight) //!FAIL //!BUG
+    let right = b * weight
+    (left + right + 99) / 100
+}
+=== a_tests.blood
+namespace mix
+
+test "stays between" (seed: u64, mut t: std.Tape) {
+    let a = t.pick(50)
+    let b = a + t.pick(50)
+    let weight = t.pick(5) * 25
+    let got = blend(a, b, weight)
+    assert got <= b + 1
+}

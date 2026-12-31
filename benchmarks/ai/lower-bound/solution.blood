@@ -1,0 +1,11 @@
+namespace task
+
+pub fn lower_bound(v: Vec<i64>, x: i64) -> u64 {
+    let lo: u64 = 0
+    let hi: u64 = v.len()
+    while lo < hi {
+        let mid = lo + (hi - lo) / 2
+        if v[mid] < x { lo = mid + 1 } else { hi = mid }
+    }
+    lo
+}

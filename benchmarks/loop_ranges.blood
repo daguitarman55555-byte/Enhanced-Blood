@@ -1,0 +1,98 @@
+/// Inner loops with checked indexes, at row lengths from 4 to 4096 and equal work per length.
+/// Prints nanoseconds per inner step (thousandths) and a fingerprint of the result.
+namespace loopranges;
+
+/// One step of the five-point heat equation on a `w` by `h` grid.
+@inline(never)
+fn heat(a: [f64], mut b: [f64], w: u64, h: u64, k: f64) {
+    for y in 1u64..h - 1 {
+        for x in 1u64..w - 1 {
+            let c = a[y * w + x]
+            b[y * w + x] = c + k * (a[y * w + x - 1] + a[y * w + x + 1] + a[(y - 1) * w + x] + a[(y + 1) * w + x] - 4.0 * c)
+        }
+    }
+}
+
+/// Radix-2 butterflies of half length `half` over the whole of `re` and `im`.
+@inline(never)
+fn butterflies(mut re: [f64], mut im: [f64], wr: [f64], wi: [f64], half: u64) {
+    let n = re.len()
+    let at: u64 = 0
+    while at < n {
+        for j in 0u64..half {
+            let (xr, xi) = (re[at + half + j], im[at + half + j])
+            let tr = xr * wr[j] - xi * wi[j]
+            let ti = xr * wi[j] + xi * wr[j]
+            let (ur, ui) = (re[at + j], im[at + j])
+            re[at + j] = 0.5 * (ur + tr)
+            im[at + j] = 0.5 * (ui + ti)
+            re[at + half + j] = 0.5 * (ur - tr)
+            im[at + half + j] = 0.5 * (ui - ti)
+        }
+        at += 2 * half
+    }
+}
+
+/// Sum of a matrix's rows through `row * width + column`.
+@inline(never)
+fn row_sums(m: [u32], mut out: [u64], w: u64) {
+    for y in 0u64..out.len() {
+        let s: u64 = 0
+        for x in 0u64..w { s += m[y * w + x].to_u64() }
+        out[y] = s
+    }
+}
+
+fn wave(n: u64) -> Vec<f64> {
+    let v: Vec<f64> = []
+    for i in 0u64..n { v.push((i * 37 % 101).to_f64() * 0.01) }
+    v
+}
+
+fn mark(xs: [f64]) -> u64 {
+    let h: u64 = 14695981039346656037
+    for x in xs { h = (h ^ x.to_bits()).wrapping_mul(1099511628211) }
+    h
+}
+
+pub fn main() needs { std.sys.Stdio } fails { std.sys.IoError } {
+    let out = ""
+    let total: u64 = 65536
+    for n in [4u64, 8, 16, 32, 64, 256, 4096] {
+        let best: [u64; 3] = [std.u64.MAX; 3]
+        let marks: [u64; 3] = [0u64; 3]
+        for _r in 0u64..15 {
+            let w = n + 2
+            let h = total / n + 2
+            let a = wave(w * h)
+            let b = wave(w * h)
+            let t0 = std.perf.now_ns()
+            for _s in 0u64..4 {
+                heat(a[0..a.len()], mut b[0..b.len()], w, h, 0.1)
+                heat(b[0..b.len()], mut a[0..a.len()], w, h, 0.1)
+            }
+            best[0] = std.num.min(best[0], (std.perf.now_ns() - t0) * 1000 / (8 * total))
+            marks[0] = mark(a[0..a.len()])
+
+            let re = wave(2 * total)
+            let im = wave(2 * total)
+            let wr = wave(n)
+            let wi = wave(n)
+            let t1 = std.perf.now_ns()
+            for _s in 0u64..8 { butterflies(mut re[0..re.len()], mut im[0..im.len()], wr[0..n], wi[0..n], n) }
+            best[1] = std.num.min(best[1], (std.perf.now_ns() - t1) * 1000 / (8 * total))
+            marks[1] = mark(re[0..re.len()]) ^ mark(im[0..im.len()])
+
+            let m: Vec<u32> = []
+            for i in 0u64..total { m.push((i * 2654435761 >> 7 & 65535).to_u32()) }
+            let sums = Vec.filled<u64>(total / n, 0)
+            let t2 = std.perf.now_ns()
+            for _s in 0u64..8 { row_sums(m[0..total], mut sums[0..sums.len()], n) }
+            best[2] = std.num.min(best[2], (std.perf.now_ns() - t2) * 1000 / (8 * total))
+            marks[2] = 0
+            for s in sums { marks[2] = (marks[2] ^ s).wrapping_mul(1099511628211) }
+        }
+        out.push("$n heat ${best[0]} fft ${best[1]} sums ${best[2]} ps/step ${marks[0] ^ marks[1] ^ marks[2]}\n")
+    }
+    std.sys.Stdio.write_out(out)?
+}

@@ -1,0 +1,155 @@
+namespace exact
+
+/// Open rectangle `(re_lo, re_hi) x (im_lo, im_hi)` with `count` roots, none on its boundary.
+pub struct RootBox {
+    pub re_lo: rational.Rational,
+    pub re_hi: rational.Rational,
+    pub im_lo: rational.Rational,
+    pub im_hi: rational.Rational,
+    pub count: u64,
+}
+
+priv const COMPLEX_DEGREE: u64 = 24
+
+/// `(U, V)` with `U(t) + i V(t) = (3 + turn i) * f(z0 + t dz)`.
+priv fn edge_polys(f: [rational.Rational], x0: rational.Rational, y0: rational.Rational, dx: rational.Rational, dy: rational.Rational, turn: i64) -> (Vec<rational.Rational>, Vec<rational.Rational>) fails { EvalError } {
+    let u = Vec.filled<rational.Rational>(f.len(), rational.Rational.zero())
+    let v = Vec.filled<rational.Rational>(f.len(), rational.Rational.zero())
+    let i = f.len()
+    while i > 0u64 {
+        i -= 1u64
+        // (u + iv) <- (u + iv) * (z0 + t dz) + f[i], highest power first so lower ones stay unread.
+        let k = f.len()
+        while k > 0u64 {
+            k -= 1u64
+            let nu = u[k].mul(x0).sub(v[k].mul(y0))
+            let nv = u[k].mul(y0).add(v[k].mul(x0))
+            if k > 0u64 {
+                nu = nu.add(u[k - 1u64].mul(dx)).sub(v[k - 1u64].mul(dy))
+                nv = nv.add(u[k - 1u64].mul(dy)).add(v[k - 1u64].mul(dx))
+            }
+            u[k] = bounded(move nu)?
+            v[k] = bounded(move nv)?
+        }
+        u[0] = bounded(move u[0].add(f[i]))?
+    }
+    for k in 0u64..f.len() {
+        let nu = u[k].mul_i64(3).sub(v[k].mul_i64(turn))
+        v[k] = v[k].mul_i64(3).add(u[k].mul_i64(turn))
+        u[k] = move nu
+    }
+    trim_poly(mut u)
+    trim_poly(mut v)
+    (move u, move v)
+}
+
+/// `-(a mod b)` up to a positive factor, as a primitive integer polynomial; `[]` is zero.
+priv fn negated_remainder(a: [std.bigint.BigInt], b: [std.bigint.BigInt]) -> Vec<std.bigint.BigInt> fails { EvalError, std.DivByZero } {
+    let r = a.to_vec()
+    let top = b[b.len() - 1u64]
+    let scale = top.abs()
+    while r.len() >= b.len() {
+        // r <- |top| r - sign(top) lead(r) x^s b, a positive multiple of the usual step.
+        let s = r.len() - b.len()
+        let lead = if top.is_neg() { r[r.len() - 1u64].neg() } else { r[r.len() - 1u64].clone() }
+        for i in 0u64..(r.len() - 1u64) {
+            let t = r[i].mul(scale)
+            r[i] = if i >= s { t.sub(lead.mul(b[i - s])) } else { t }
+        }
+        r.truncate(r.len() - 1u64)
+        mod_trim(mut r)
+    }
+    if r.len() == 0u64 { return r }
+    let c = integer_content(r.view_of())?.abs().neg()
+    for i in 0u64..r.len() {
+        r[i] = r[i].div(c)?
+        if r[i].bit_len() > SIGN_BITS { fail EvalError.Limit {} }
+    }
+    r
+}
+
+/// Cauchy index of `V/U` on `(0, 1)`: jumps from -inf to +inf minus jumps from +inf to -inf.
+/// `.None` when `U` vanishes at an endpoint or `U` and `V` may share a root on the edge.
+priv fn cauchy_index(u: [rational.Rational], v: [rational.Rational]) -> Option<i64> fails { EvalError, std.DivByZero } {
+    if poly_zero(u) || u[0].is_zero() || polynomial_at(u, rational.Rational.one())?.is_zero() { return .None }
+    let chain = Vec.new<Vec<std.bigint.BigInt>>()
+    chain.push(integer_poly(u)?)
+    let next = if poly_zero(v) { Vec.new<std.bigint.BigInt>() } else { integer_poly(v)? }
+    while next.len() > 0u64 {
+        chain.push(move next)
+        let n = chain.len()
+        next = negated_remainder(chain[n - 2u64].view_of(), chain[n - 1u64].view_of())?
+    }
+    if chain[chain.len() - 1u64].len() != 1u64 { return .None }
+    .Some(variations(chain.view_of(), rational.Rational.zero())?.to_i64() - variations(chain.view_of(), rational.Rational.one())?.to_i64())
+}
+
+/// Number of roots of `f` in an open rectangle by the argument principle, or `.None` when the
+/// boundary is not in general position. `V/U` falls through a pole twice per turn of `f`, so the
+/// winding number is minus half the sum of the four edge indices.
+pub fn roots_in_box(f: [rational.Rational], x0: rational.Rational, x1: rational.Rational, y0: rational.Rational, y1: rational.Rational) -> Option<u64> fails { EvalError, std.DivByZero } {
+    let w = x1.sub(x0)
+    let h = y1.sub(y0)
+    let zero = rational.Rational.zero()
+    for turn in [1i64, 7i64, -5i64] {
+        let (u0, v0) = edge_polys(f, x0, y0, w, zero, turn)?
+        let .Some(a) = cauchy_index(u0.view_of(), v0.view_of())? else { continue }
+        let (u1, v1) = edge_polys(f, x1, y0, zero, h, turn)?
+        let .Some(b) = cauchy_index(u1.view_of(), v1.view_of())? else { continue }
+        let (u2, v2) = edge_polys(f, x1, y1, w.neg(), zero, turn)?
+        let .Some(c) = cauchy_index(u2.view_of(), v2.view_of())? else { continue }
+        let (u3, v3) = edge_polys(f, x0, y1, zero, h.neg(), turn)?
+        let .Some(d) = cauchy_index(u3.view_of(), v3.view_of())? else { continue }
+        let total = -(a + b + c + d)
+        if total < 0i64 || total % 2i64 != 0i64 { fail EvalError.Limit {} }
+        return .Some((total / 2i64).to_u64())
+    }
+    .None
+}
+
+/// Disjoint rectangles that each hold exactly one of the distinct complex roots of `coeffs`
+/// (degree at most 24). Counts are proved by the argument principle in exact arithmetic, and
+/// together they account for the full degree of the square-free part.
+pub fn isolate_complex_roots(coeffs: [rational.Rational]) -> (Vec<rational.Rational>, Vec<RootBox>) fails { EvalError, std.DivByZero } {
+    let sf = square_free(coeffs)?
+    let f = move sf.radical
+    let n = f.len() - 1u64
+    if n > COMPLEX_DEGREE { fail EvalError.Limit {} }
+    let done = Vec.new<RootBox>()
+    if n == 0u64 { return (move f, move done) }
+    let bound = root_bound(f.view_of())?
+    let stack = Vec.new<RootBox>()
+    stack.push(RootBox { re_lo: bound.neg(), re_hi: bound.clone(), im_lo: bound.neg(), im_hi: bound.clone(), count: n })
+    let steps = 0u64
+    while (try stack.pop()).ok() is .Some(node) {
+        if node.count == 1u64 { done.push(node); continue }
+        steps += 1u64
+        if steps > 512u64 { fail EvalError.Limit {} }
+        let wide = node.re_hi.sub(node.re_lo) >= node.im_hi.sub(node.im_lo)
+        // Off-centre cuts avoid the symmetry axes that roots of rational polynomials favour.
+        let split = for cut in [15i64, 17i64, 13i64, 19i64, 11i64, 21i64] {
+            let r = rational.Rational.from_ratio(cut, 32)?
+            let a = RootBox { re_lo: node.re_lo.clone(), re_hi: node.re_hi.clone(), im_lo: node.im_lo.clone(), im_hi: node.im_hi.clone(), count: 0u64 }
+            let b = RootBox { re_lo: node.re_lo.clone(), re_hi: node.re_hi.clone(), im_lo: node.im_lo.clone(), im_hi: node.im_hi.clone(), count: 0u64 }
+            if wide {
+                let m = node.re_lo.add(node.re_hi.sub(node.re_lo).mul(r))
+                a.re_hi = m.clone()
+                b.re_lo = move m
+            } else {
+                let m = node.im_lo.add(node.im_hi.sub(node.im_lo).mul(r))
+                a.im_hi = m.clone()
+                b.im_lo = move m
+            }
+            let .Some(ca) = roots_in_box(f.view_of(), a.re_lo, a.re_hi, a.im_lo, a.im_hi)? else { continue }
+            let .Some(cb) = roots_in_box(f.view_of(), b.re_lo, b.re_hi, b.im_lo, b.im_hi)? else { continue }
+            if ca + cb != node.count { fail EvalError.Limit {} }
+            a.count = ca
+            b.count = cb
+            if cb > 0u64 { stack.push(move b) }
+            if ca > 0u64 { stack.push(move a) }
+            break true
+        } else { false }
+        if !split { fail EvalError.Limit {} }
+    }
+    (move f, move done)
+}

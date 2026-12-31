@@ -1,0 +1,6 @@
+namespace task
+
+test "gcd including zero" {
+    assert gcd(0, 0) == 0 && gcd(0, 5) == 5 && gcd(5, 0) == 5 && gcd(48, 36) == 12
+    assert gcd(18446744073709551615, 4294967295) == 4294967295
+}

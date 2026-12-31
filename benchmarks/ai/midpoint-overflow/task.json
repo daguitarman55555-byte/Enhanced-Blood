@@ -1,0 +1,1 @@
+{"id":"midpoint-overflow","prompt":"`midpoint` must return floor((a + b) / 2) for all u64 inputs without trapping.","wall_s":30}
