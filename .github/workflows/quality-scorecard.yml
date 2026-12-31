@@ -6,7 +6,7 @@ on:
 permissions:
   contents: read
 concurrency:
-  group: quality-scorecard-v3-${{ github.ref }}
+  group: quality-scorecard-v4-${{ github.ref }}
   cancel-in-progress: false
 jobs:
   index-quality:
@@ -75,18 +75,20 @@ jobs:
       - name: Same-host baseline before direction scan and width-four experiments
         run: |
           set -euo pipefail
+          git -C upstream apply -R "$PWD/patches/0021-preserve-generic-reduction-opt-in-width4.patch"
           git -C upstream apply -R "$PWD/patches/0020-isolate-fixed-row-kernels-candidate.patch"
           git -C upstream apply -R "$PWD/patches/0019-ordered-scan-and-four-row-candidate.patch"
           python3 benchmarks/quality/build_native.py --label before --out build/quality/before
           git -C upstream apply "$PWD/patches/0019-ordered-scan-and-four-row-candidate.patch"
           git -C upstream apply "$PWD/patches/0020-isolate-fixed-row-kernels-candidate.patch"
+          git -C upstream apply "$PWD/patches/0021-preserve-generic-reduction-opt-in-width4.patch"
           git -C upstream diff --check
       - name: Native correctness and same-host release-compiler screening
         run: |
           set -euo pipefail
           (cd upstream; blood test pkg/blas/row_sums_u32_tests.blood pkg/blas/row_sums_width4_tests.blood pkg/blas/row_sums_width8_tests.blood std/sort_ordered_regression_tests.blood std/sort_tests.blood --engine native)
           python3 benchmarks/quality/build_native.py --label released --out build/quality/released
-          python3 benchmarks/quality/native_scorecard.py --exe "blood-before=$PWD/build/quality/before/blood-before" --exe "blood-released=$PWD/build/quality/released/blood-released" --exe "c-gcc=$PWD/build/quality/released/c-gcc" --exe "c-clang=$PWD/build/quality/released/c-clang" --exe "c-gcc-adaptive=$PWD/build/quality/released/c-gcc-adaptive" --exe "c-clang-adaptive=$PWD/build/quality/released/c-clang-adaptive" --report build/quality/paired.json
+          python3 benchmarks/quality/native_scorecard.py --exe "blood-before=$PWD/build/quality/before/blood-before" --exe "blood-released=$PWD/build/quality/released/blood-released" --exe "blood-specialized-released=$PWD/build/quality/released/blood-specialized-released" --exe "c-gcc=$PWD/build/quality/released/c-gcc" --exe "c-clang=$PWD/build/quality/released/c-clang" --exe "c-gcc-adaptive=$PWD/build/quality/released/c-gcc-adaptive" --exe "c-clang-adaptive=$PWD/build/quality/released/c-clang-adaptive" --report build/quality/paired.json
       - name: Publish release-compiler screening immediately
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
         with:

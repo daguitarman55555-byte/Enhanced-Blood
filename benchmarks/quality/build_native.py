@@ -21,19 +21,26 @@ def main():
     app.mkdir() # refuses to overwrite an existing app
     records={}
     try:
-        shutil.copyfile(db_source,app/"main.blood")
         (app/"package.blood").write_text('Package { name: "enhanced-probe-qualityprobe", entry: "qualityprobe.main", deps: [Dep { name: "blas", caps: [] }], caps: [.Stdio], test_caps: [] }\n')
         with tempfile.TemporaryDirectory() as tmp:
             b=shutil.which(a.blood)
             if not b:raise RuntimeError("Blood compiler missing")
             b=str(pathlib.Path(b).resolve())
-            label="blood-"+a.label
-            exe=dest/label
-            cmd=[b,"build","qualityprobe.main","--db",str(pathlib.Path(tmp)/"db"),"-o",str(exe)]
-            _,metric=measured(cmd,timeout=900,cwd=up)
             version,_=measured([b,"--version"])
-            records[label]={"command":cmd,"compiler_version":version.decode().strip(),**metric,
-                            "source":source_metrics(db_source),"binary_bytes":exe.stat().st_size}
+            original=db_source.read_text()
+            variants=[("blood-"+a.label,original)]
+            if a.label!="before":
+                marker="    blas.row_sums_u32_exact(m,n,a,n,mut y)?"
+                if original.count(marker)!=1:raise RuntimeError("benchmark wrapper changed")
+                specialized=original.replace(marker,"    if n==4u64 { blas.row_sums_u32_exact_contiguous4(m,a,mut y)?; return };\n"+marker)
+                variants.append(("blood-specialized-"+a.label,specialized))
+            for label,source in variants:
+                (app/"main.blood").write_text(source)
+                exe=dest/label
+                cmd=[b,"build","qualityprobe.main","--db",str(pathlib.Path(tmp)/("db-"+label)),"-o",str(exe)]
+                _,metric=measured(cmd,timeout=900,cwd=up)
+                records[label]={"command":cmd,"compiler_version":version.decode().strip(),**metric,
+                                "source":source_metrics(app/"main.blood"),"binary_bytes":exe.stat().st_size}
     finally:
         shutil.rmtree(app)
     for compiler in ("gcc","clang"):

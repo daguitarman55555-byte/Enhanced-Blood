@@ -93,3 +93,14 @@ byte lanes). The original 15.27x reverse-sort advantage was over the simple comp
 be extrapolated to adaptive C. Both C variants passed the independent Python oracle locally.
 A `--require-no-regression` option rejects greater than 5% per-case slowdowns relative to
 `blood-before` after preserving the report; exploratory CI logs the raw ratios for review.
+
+## Regression decision after stronger C screening
+
+Patch 0020 was not accepted as a default dispatch change: paired speed versus prior Blood for width
+four was 3.156x, but width eight was 0.754x. With adaptive C, width four was 2.565x C and several
+sorting ratios previously above C parity fell below it. All 96,528 output integers per execution
+still matched. Patch 0021 restores the exact original generic reduction body, retains four-wide
+arithmetic as explicit `blas.row_sums_u32_exact_contiguous4`, and removes the automatic width-eight
+experiment. The benchmark builds generic and opt-in Blood executables from equivalent source,
+separately, so no generic speed is claimed from the specialized path. Final paired measurement
+and native tests of patch 0021 are pending. No source changes touch main.
