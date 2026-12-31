@@ -1,0 +1,59 @@
+diff --git a/compiler/drive/session/edit.blood b/compiler/drive/session/edit.blood
+--- a/compiler/drive/session/edit.blood
++++ b/compiler/drive/session/edit.blood
+@@ -1892,20 +1892,35 @@
+-    if frame_base is .Some(cat_base) {
+-        let local: Vec<V2Decl> = Vec.with_capacity(local_decl_count + born_decls.len())
+-        let base_decls: Vec<V2Decl> = Vec.with_capacity(decls.len() - local_decl_count)
+-        let idx = 0u64
+-        for d in move decls {
+-            if idx < local_decl_count {
+-                if !removed_lins.contains(d.lineage) { local.push(move d) }
+-            } else {
+-                base_decls.push(move d)
+-            }
+-            idx += 1u64
+-        }
+-        local.append_move(move born_decls)
+-        local.sort_unstable_by({ a: V2Decl, b: V2Decl => a.name.cmp(b.name) })
+-        let new_local_count = local.len()
+-        local.append_move(move base_decls)
+-        sites.pack_base = .Some(CatalogPackBase { base: cat_base, local_count: new_local_count })
+-        registry = move local
+-        return .Patch(edits)
+-    }
++    if frame_base is .Some(cat_base) {
++        // Keep the identical [local surviving, born, base] order before sorting
++        // the local prefix. Allocate once instead of a second base-sized Vec
++        // and an append that moves every mounted declaration again.
++        let local: Vec<V2Decl> = Vec.with_capacity(decls.len() + born_decls.len())
++        let new_local_count = 0u64
++        let idx = 0u64
++        for d in move decls {
++            if idx < local_decl_count {
++                if !removed_lins.contains(d.lineage) {
++                    local.push(move d)
++                    new_local_count += 1u64
++                }
++            } else {
++                if idx == local_decl_count {
++                    let born = std.mem.replace<Vec<V2Decl>>(mut born_decls, [])
++                    for item in move born {
++                        local.push(move item)
++                        new_local_count += 1u64
++                    }
++                }
++                local.push(move d)
++            }
++            idx += 1u64
++        }
++        // A catalog with an empty mounted suffix has no boundary iteration.
++        for item in move born_decls {
++            local.push(move item)
++            new_local_count += 1u64
++        }
++        std.slice.sort_unstable_by(mut local[..new_local_count], { a: V2Decl, b: V2Decl => a.name.cmp(b.name) })
++        sites.pack_base = .Some(CatalogPackBase { base: cat_base, local_count: new_local_count })
++        registry = move local
++        return .Patch(edits)
++    }

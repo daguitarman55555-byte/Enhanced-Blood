@@ -8,7 +8,7 @@ blood test packages/exact
 blood build exact.main -o "$PWD/build/exact"
 (cd upstream; blood test pkg/blas/blas_tests.blood pkg/blas/fast_tests.blood pkg/blas/quantized_tests.blood pkg/blas/quantized_rows4_tests.blood pkg/blas/row_sums_u32_tests.blood std/sync std/bigint_tests.blood pkg/rational \
     std/bits_tests.blood std/num_checked_tests.blood compiler/own/loop_source_tests.blood compiler/check/untyped_lit_use_tests.blood \
-    std/math_tests.blood std/slice_tests.blood std/sort_tests.blood std/sort_ordered_regression_tests.blood pkg/blas/row_sums_width4_tests.blood pkg/blas/row_sums_width8_tests.blood pkg/blas/quantized_gemm_tests.blood)
+    std/math_tests.blood std/slice_tests.blood std/sort_tests.blood std/sort_ordered_regression_tests.blood pkg/blas/row_sums_width4_tests.blood pkg/blas/row_sums_width8_tests.blood pkg/blas/quantized_gemm_tests.blood pkg/blas/quantized_gemm_parallel_tests.blood pkg/blas/row_sums_simd_tests.blood std/sort_simd_candidate_tests.blood)
 # Programs only the patched compiler accepts, run for their values by both engines.
 if blood --help 2>&1 | grep -q -e --counters; then
     for engine in vm native; do (cd upstream; blood test std/inferred_values_tests.blood --engine "$engine"); done
@@ -45,6 +45,11 @@ start quality_gate python3 tests/quality_gate_contract.py
 start gpu_gemm_model python3 tests/gpu_gemm_exact.py --model-only
 start faddeev_trace python3 tests/faddeev_trace_model.py
 start index_cache_model python3 tests/code_index_cache_model.py
+start gemm_parallel_model python3 tests/gemm_parallel_model.py
+start catalog_buffer_model python3 tests/catalog_buffer_model.py
+start simd_split_model python3 tests/simd_split_model.py
+start simd_sort_model python3 tests/simd_sort_model.py
+start congruence_oracle python3 tests/congruence_oracle.py "$exe"
 start resultant_oracle python3 tests/resultant_oracle.py "$exe"
 failed=0
 for i in "${!pids[@]}"; do

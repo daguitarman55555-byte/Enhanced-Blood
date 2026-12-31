@@ -1,0 +1,81 @@
+diff --git a/std/slice.blood b/std/slice.blood
+--- a/std/slice.blood
++++ b/std/slice.blood
+@@ -3400,6 +3400,53 @@
+ pub fn std.slice.sort_u32(mut xs: [u32]) {
+     radix_sort<u32>(mut xs)
+ }
++
++/// Opt-in SIMD monotone detection for u32. Adjacent overlapping vector loads
++/// cover precisely the same pairs as the scalar scan; random input still exits
++/// after the first direction reversal. Fallback retains the existing radix sort.
++pub fn std.slice.sort_u32_simd(mut xs: [u32]) {
++    let n=xs.len
++    if n<64u64 { return std.slice.sort_u32(mut xs) }
++    let a=xs[0]
++    let b=xs[1]
++    let c=xs[2]
++    if (a<b && b>c) || (a>b && b<c) { return std.slice.sort_u32(mut xs) }
++    let up=a<=b && b<=c
++    let down=a>=b && b>=c
++    let i=0u64
++    while n-i>8u64 {
++        let pre=std.simd.u32x8.load_slice(xs,i)
++        let next=std.simd.u32x8.load_slice(xs,i+1u64)
++        if up && (pre>next).any() { up=false }
++        if down && (pre<next).any() { down=false }
++        if !up && !down { return std.slice.sort_u32(mut xs) }
++        i+=8u64
++    }
++    for j in (i+1u64)..n {
++        if xs[j-1u64]>xs[j] { up=false }
++        if xs[j-1u64]<xs[j] { down=false }
++        if !up && !down { return std.slice.sort_u32(mut xs) }
++    }
++    if up { return }
++    // Down: exchange both sides in full 8-element blocks, reversing each
++    // register's order. No overlapping stores; the scalar tail is <=15 words.
++    let left=0u64
++    let right=n
++    while right-left>=16u64 {
++        right-=8u64
++        let lo=std.simd.u32x8.load_slice(xs,left)
++        let hi=std.simd.u32x8.load_slice(xs,right)
++        std.simd.u32x8.store_slice(reverse_u32x8(hi),mut xs,left)
++        std.simd.u32x8.store_slice(reverse_u32x8(lo),mut xs,right)
++        left+=8u64
++    }
++    reverse_items<u32>(mut xs[left..right])
++}
++
++@inline
++priv fn reverse_u32x8(v:simd<u32,8>) -> simd<u32,8> {
++    std.simd.u32x8.from_array([v.lane(7),v.lane(6),v.lane(5),v.lane(4),v.lane(3),v.lane(2),v.lane(1),v.lane(0)])
++}
+ 
+ /// Sorts signed 32-bit `xs` smallest first (`i32.MIN ..= i32.MAX`) in place via sign-bit-flipped
+ /// radix projection over the shared scalar radix pipeline (zero extra passes, zero heap allocations
+diff --git a/std/sort_simd_candidate_tests.blood b/std/sort_simd_candidate_tests.blood
+new file mode 100644
+--- /dev/null
++++ b/std/sort_simd_candidate_tests.blood
+@@ -0,0 +1,19 @@
++namespace std
++
++test "SIMD u32 sort agrees with scalar sort on monotone and mixed inputs" {
++    for n in [0u64,1,7,8,63,64,65,71,72,73,127,128,129,4096,4097] {
++        for mode in 0u64..5u64 {
++            let xs:Vec<u32> = Vec.from_fn(n,|i| -> u32 {
++                if mode==0u64 { (i/3u64).to_u32() }
++                else if mode==1u64 { ((n-i)/3u64).to_u32() }
++                else if mode==2u64 { 7u32 }
++                else if mode==3u64 { (i.wrapping_mul(2654435761u64)%4294967296u64).to_u32() }
++                else { if i+1u64==n { 0u32 } else { i.to_u32() } }
++            })
++            let want=xs.clone()
++            std.slice.sort_u32(mut want[..])
++            std.slice.sort_u32_simd(mut xs[..])
++            assert xs==want
++        }
++    }
++}

@@ -54,9 +54,9 @@ assert (std/'sysroot.k2').is_file()
 env['BLOOD_STD_STORE']=str(std)
 run([stage2,'check','exact.main'])
 run([stage2,'test','packages/exact'])
-run([stage2,'test','pkg/blas/quantized_tests.blood','pkg/blas/quantized_rows4_tests.blood','pkg/blas/row_sums_u32_tests.blood','std/bigint_tests.blood','pkg/rational'],up)
+run([stage2,'test','pkg/blas/quantized_tests.blood','pkg/blas/quantized_rows4_tests.blood','pkg/blas/row_sums_u32_tests.blood','pkg/blas/quantized_gemm_parallel_tests.blood','pkg/blas/row_sums_simd_tests.blood','std/sort_simd_candidate_tests.blood','std/bigint_tests.blood','pkg/rational'],up)
 exe=work/('exact'+suffix)
 run([stage2,'build','exact.main','-o',exe])
-for suite in ('differential','algebra_differential','json_contract','algebra_v6','resultant_oracle'):
+for suite in ('differential','algebra_differential','json_contract','algebra_v6','resultant_oracle','congruence_oracle'):
     run([sys.executable,root/'tests'/f'{suite}.py',exe])
 print('PASS: native stage-2, patched standard library, selected arithmetic tests and independent exact oracles',target,actual,flush=True)

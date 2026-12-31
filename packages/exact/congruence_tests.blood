@@ -1,0 +1,36 @@
+namespace exact
+
+test "generalized congruences match exhaustive search across small signed residues" {
+    for m in 1i64..9i64 {
+        for n in 1i64..9i64 {
+            for a in -3i64..4i64 {
+                for b in -3i64..4i64 {
+                    let ab=std.bigint.BigInt.from_i64(a)
+                    let mb=std.bigint.BigInt.from_i64(m)
+                    let bb=std.bigint.BigInt.from_i64(b)
+                    let nb=std.bigint.BigInt.from_i64(n)
+                    let w=solve_congruence_pair(ab,mb,bb,nb)?
+                    assert verify_congruence_pair(ab,mb,bb,nb,w)?
+                    let first= -1i64
+                    for x in 0i64..(m*n) {
+                        if (x-a)%m==0i64 && (x-b)%n==0i64 { first=x; break }
+                    }
+                    assert w.consistent==(first>=0i64)
+                    if w.consistent { assert w.residue.to_i64_checked()? == first }
+                }
+            }
+        }
+    }
+}
+
+test "congruence certificates reject tampering and handle huge moduli" {
+    let m=std.bigint.BigInt.parse("340282366920938463463374607431768211456")?
+    let n=m.add(std.bigint.BigInt.one())
+    let a=std.bigint.BigInt.from_i64(-11)
+    let b=std.bigint.BigInt.from_i64(17)
+    let w=solve_congruence_pair(a,m,b,n)?
+    assert w.consistent
+    assert verify_congruence_pair(a,m,b,n,w)?
+    w.residue=w.residue.add(std.bigint.BigInt.one())
+    assert !verify_congruence_pair(a,m,b,n,w)?
+}

@@ -34,6 +34,8 @@ def main():
                 if original.count(marker)!=1:raise RuntimeError("benchmark wrapper changed")
                 specialized=original.replace(marker,"    if n==4u64 { blas.row_sums_u32_exact_contiguous4(m,a,mut y)?; return };\n"+marker)
                 variants.append(("blood-specialized-"+a.label,specialized,""))
+                simd=original.replace(marker,"    if n>=16u64 { blas.row_sums_u32_exact_simd(m,n,a,n,mut y)?; return };\n"+marker).replace("                a.sort()","                std.slice.sort_u32_simd(mut a[..])")
+                variants.append(("blood-simd-"+a.label,simd,"native"))
                 variants.append(("blood-host-"+a.label,original,"native"))
             for label,source,cpu in variants:
                 env=os.environ.copy()

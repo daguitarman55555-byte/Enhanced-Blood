@@ -1,0 +1,83 @@
+namespace exact
+
+/// A generalized Chinese remainder certificate. Positive moduli are required.
+/// The Bezout coefficients prove gcd; a nonzero residual modulo gcd proves
+/// inconsistency. A consistent canonical residue represents ALL solutions.
+pub struct CongruenceCertificate {
+    pub consistent: bool,
+    pub gcd: std.bigint.BigInt,
+    pub bezout_m: std.bigint.BigInt,
+    pub bezout_n: std.bigint.BigInt,
+    pub residue: std.bigint.BigInt,
+    pub modulus: std.bigint.BigInt,
+}
+
+priv fn congruence_normal(a: std.bigint.BigInt, modulus: std.bigint.BigInt) -> std.bigint.BigInt fails { std.DivByZero } {
+    let r=a.rem(modulus)?
+    if r.is_neg() { r.add(modulus) } else { move r }
+}
+
+pub fn solve_congruence_pair(a:std.bigint.BigInt,m:std.bigint.BigInt,b:std.bigint.BigInt,n:std.bigint.BigInt) -> CongruenceCertificate fails { EvalError, std.DivByZero } {
+    if !m.is_pos() || !n.is_pos() { fail EvalError.Limit {} }
+    if a.bit_len()>4096u64 || b.bit_len()>4096u64 || m.bit_len()>4096u64 || n.bit_len()>4096u64 { fail EvalError.Limit {} }
+    let r0=m.clone()
+    let r1=n.clone()
+    let s0=std.bigint.BigInt.one()
+    let s1=std.bigint.BigInt.zero()
+    let t0=std.bigint.BigInt.zero()
+    let t1=std.bigint.BigInt.one()
+    while !r1.is_zero() {
+        let (q,r)=r0.div_rem(r1)?
+        let s=s0.sub(q.mul(s1))
+        let t=t0.sub(q.mul(t1))
+        r0=move r1
+        r1=move r
+        s0=move s1
+        s1=move s
+        t0=move t1
+        t1=move t
+    }
+    let (d,rem)=b.sub(a).div_rem(r0)?
+    if !rem.is_zero() {
+        return CongruenceCertificate { consistent:false,gcd:move r0,bezout_m:move s0,bezout_n:move t0,residue:std.bigint.BigInt.zero(),modulus:std.bigint.BigInt.zero() }
+    }
+    let reduced_n=n.div(r0)?
+    let step=congruence_normal(d.mul(s0),reduced_n)?
+    let modulus=m.mul(reduced_n)
+    let residue=congruence_normal(a.add(m.mul(step)),modulus)?
+    CongruenceCertificate { consistent:true,gcd:move r0,bezout_m:move s0,bezout_n:move t0,residue:move residue,modulus:move modulus }
+}
+
+/// Independent verification: divisibility plus a Bezout identity establish the
+/// exact gcd. The lcm and both original equations establish the entire class,
+/// not just one particular solution. No Euclidean algorithm is rerun here.
+pub fn verify_congruence_pair(a:std.bigint.BigInt,m:std.bigint.BigInt,b:std.bigint.BigInt,n:std.bigint.BigInt,w:CongruenceCertificate) -> bool fails { std.DivByZero } {
+    if !m.is_pos() || !n.is_pos() || !w.gcd.is_pos() { return false }
+    if !m.rem(w.gcd)?.is_zero() || !n.rem(w.gcd)?.is_zero() { return false }
+    if m.mul(w.bezout_m).add(n.mul(w.bezout_n))!=w.gcd { return false }
+    let compatible=b.sub(a).rem(w.gcd)?.is_zero()
+    if !w.consistent { return !compatible && w.residue.is_zero() && w.modulus.is_zero() }
+    if !compatible || w.modulus!=m.div(w.gcd)?.mul(n) { return false }
+    if w.residue.is_neg() || !w.residue.sub(w.modulus).is_neg() { return false }
+    w.residue.sub(a).rem(m)?.is_zero() && w.residue.sub(b).rem(n)?.is_zero()
+}
+
+priv fn congruence_command(args:[str],json:bool) -> str fails { EvalError,std.Malformed,std.DivByZero } {
+    if args.len()!=5u64 { return status("INVALID","congruence a m b n requires four integers",json) }
+    for i in 1u64..5u64 { if args[i].len()>1250u64 { fail EvalError.Limit {} } }
+    let a=std.bigint.BigInt.parse(args[1])?
+    let m=std.bigint.BigInt.parse(args[2])?
+    let b=std.bigint.BigInt.parse(args[3])?
+    let n=std.bigint.BigInt.parse(args[4])?
+    if !m.is_pos() || !n.is_pos() { return status("INVALID","moduli must be positive",json) }
+    let w=solve_congruence_pair(a,m,b,n)?
+    if !verify_congruence_pair(a,m,b,n,w)? { fail EvalError.Certificate {} }
+    let label=if w.consistent { "EXACT" } else { "PROVEN_UNSAT" }
+    let g=w.gcd.to_str()
+    let s=w.bezout_m.to_str()
+    let t=w.bezout_n.to_str()
+    let r=w.residue.to_str()
+    let period=w.modulus.to_str()
+    if json { return "{\"status\":\"$label\",\"kind\":\"congruence\",\"gcd\":\"$g\",\"bezout_m\":\"$s\",\"bezout_n\":\"$t\",\"residue\":\"$r\",\"modulus\":\"$period\"}" }
+    if w.consistent { "EXACT x = $r + $period*k, k integer; gcd=$g; Bezout=($s,$t)" } else { "PROVEN_UNSAT gcd=$g; Bezout=($s,$t)" }
+}

@@ -1,0 +1,92 @@
+diff --git a/pkg/blas/quantized_gemm_parallel.blood b/pkg/blas/quantized_gemm_parallel.blood
+new file mode 100644
+index 0000000..02f2033
+--- /dev/null
++++ b/pkg/blas/quantized_gemm_parallel.blood
+@@ -0,0 +1,42 @@
++namespace blas
++
++/// Exact batched transposed-weight contraction, parallelized over disjoint
++/// output intervals. Supports a single input row and many output columns,
++/// as well as multiple rows. No worker modifies another worker's cells.
++/// The same checked i8 dot bound as the serial implementation applies.
++pub fn gemm_i8_exact_bt_par(m:u64,n:u64,k:u64,a:[i8],lda:u64,b:[i8],ldb:u64,mut c:[i64],ldc:u64) needs { std.tasks.Tasks } fails { Error } {
++    if k>MAX_EXACT_I8_DOT { fail Error.DimensionOverflow }
++    validate_matrix(m,k,lda,a.len())?
++    validate_matrix(n,k,ldb,b.len())?
++    validate_matrix(m,n,ldc,c.len())?
++    if m==0u64 || n==0u64 { return }
++    let workers=std.tasks.Tasks.width()
++    // m*n <= (m-1)*ldc+n, already validated. Avoid multiplying by k.
++    if workers<=1u64 || k==0u64 || (k<262144u64 && m*n<=262143u64/k) {
++        return gemm_i8_exact_bt(m,n,k,a,lda,b,ldb,mut c,ldc)?
++    }
++    let span=(m-1u64)*ldc+n
++    let group=std.num.max(32u64,span/workers/4u64)
++    std.tasks.par_for_chunks_mut<i64>(mut c[..span],group,{ g:u64,mut part:[i64] => {
++        let start=g*group
++        let pos=0u64
++        while pos<part.len() {
++            let at=start+pos
++            let row=at/ldc
++            let col=at%ldc
++            if col>=n {
++                // Skip all padding while preserving its caller-owned values.
++                pos+=std.num.min(ldc-col,part.len()-pos)
++                continue
++            }
++            let count=std.num.min(n-col,part.len()-pos)
++            let ai=row*lda
++            let ar=a[ai..ai+k]
++            for j in 0u64..count {
++                let bj=(col+j)*ldb
++                part[pos+j]=dot_i8_valid(k,ar,b[bj..bj+k])
++            }
++            pos+=count
++        }
++    } })
++}
+diff --git a/pkg/blas/quantized_gemm_parallel_tests.blood b/pkg/blas/quantized_gemm_parallel_tests.blood
+new file mode 100644
+index 0000000..7f3d27b
+--- /dev/null
++++ b/pkg/blas/quantized_gemm_parallel_tests.blood
+@@ -0,0 +1,38 @@
++namespace blas
++
++test "parallel exact GEMM: one-row decode, multiple rows, padding and tails" {
++    for (m,n,k,pad) in [(1u64,513u64,1025u64,0u64),(7,67,1025,3),(3,31,65537,7),(2,3,0,5),(3,19,199,0)] {
++        let lda=k+3u64
++        let ldb=k+5u64
++        let ldc=n+pad
++        let a:Vec<i8> = Vec.from_fn(m*lda,|i| -> i8 { ((i*19u64%256u64).to_i64()-128i64).to_i8() })
++        let b:Vec<i8> = Vec.from_fn(n*ldb,|i| -> i8 { ((i*71u64%256u64).to_i64()-128i64).to_i8() })
++        // Only required span, not a full final padded row.
++        let span=(m-1u64)*ldc+n
++        let c=Vec.filled<i64>(span,99)
++        let serial=c.clone()
++        gemm_i8_exact_bt(m,n,k,a,lda,b,ldb,mut serial,ldc)?
++        provide { std.tasks.Tasks = std.tasks.PoolTasks } {
++            gemm_i8_exact_bt_par(m,n,k,a,lda,b,ldb,mut c,ldc)?
++        }
++        assert c==serial
++        for i in 0u64..m {
++            for j in 0u64..n {
++                let want:i64=0
++                for q in 0u64..k { want+=a[i*lda+q].to_i64()*b[j*ldb+q].to_i64() }
++                assert c[i*ldc+j]==want
++            }
++            if i+1u64<m {
++                for j in n..ldc { assert c[i*ldc+j]==99i64 }
++            }
++        }
++    }
++}
++
++test "parallel GEMM rejects invalid shape before modifying output" {
++    let c:Vec<i64>=[99i64,99i64]
++    provide { std.tasks.Tasks = std.tasks.PoolTasks } {
++        expect_err(try gemm_i8_exact_bt_par(1,2,1,[1i8],1,[2i8,3],1,mut c,1),.InvalidLeadingDim { expected:2,actual:1 })
++    }
++    assert c==[99i64,99i64]
++}
