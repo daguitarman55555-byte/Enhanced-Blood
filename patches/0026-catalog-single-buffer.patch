@@ -1,7 +1,10 @@
 diff --git a/compiler/drive/session/edit.blood b/compiler/drive/session/edit.blood
 --- a/compiler/drive/session/edit.blood
 +++ b/compiler/drive/session/edit.blood
-@@ -1892,20 +1892,35 @@
+@@ -1889,26 +1889,41 @@
+     // caller packs the table in the name order a complete import lists. Layered catalogs keep
+     // `[local_sorted.., base..]` and record `pack_base` so the republished frame matches a cold
+     // mounted load byte-for-byte without copying `std` rows into the workspace.
 -    if frame_base is .Some(cat_base) {
 -        let local: Vec<V2Decl> = Vec.with_capacity(local_decl_count + born_decls.len())
 -        let base_decls: Vec<V2Decl> = Vec.with_capacity(decls.len() - local_decl_count)
@@ -57,3 +60,6 @@ diff --git a/compiler/drive/session/edit.blood b/compiler/drive/session/edit.blo
 +        registry = move local
 +        return .Patch(edits)
 +    }
+     if removed_lins.len() != 0 {
+         let kept_decls: Vec<V2Decl> = Vec.with_capacity(decls.len())
+         for d in move decls {
