@@ -50,7 +50,9 @@ Patches 0001 to 0012, Clang 23.1.8:
 | 3 | stage 2 | 79.1 s | 8.30 GiB | the same as stage 2 |
 
 Stage 1 differs because the released compiler built it. Other programs were running, so the times are no comparison with the table above.
-GitHub Actions run 52834396251 also built identical stages 2 and 3 from patches 0001 to 0008, on another machine with LLVM 19.
+Two GitHub runners with LLVM 19 also built identical stages 2 and 3: run 52834396251 from patches 0001 to 0008, and run 52869309173 from 0001 to 0012
+(`310c4101f627...`). The second run is red because one compiler test then needs Clang 23, as upstream's own tests of emitted code do on Linux:
+set `BLOOD_CC` to a Clang 23 before running `blood test compiler`.
 
 | Suite, run with stage 3 | Run | Failed | Cause |
 | --- | --: | --: | --- |

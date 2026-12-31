@@ -30,6 +30,10 @@ with tempfile.TemporaryDirectory() as tmp:
     q=lambda *a:tool("code_index.py","--root",w,"--out","i.json","query",*a)
     assert [r[0] for r in q("impact","demo.P.twice")["rows"]]==["demo.t","demo.use_it"] and q("tests","demo.double")["total"]==1
     b=q("brief","demo.P.twice");assert b["ownership"]=={"p":"borrow"} and b["reaching_tests"]==1
+    # A caller in a file the first build never saw, outside the scope that was asked for.
+    late=lambda:tool("code_index.py","--root",w,"--out","s.json","query","callers","demo.double")["total"]
+    idx("s.json","a.blood");before=late();(w/"late.blood").write_text('namespace demo\n\npub fn late() -> u64 { double(3, 4) }\n')
+    idx("s.json","a.blood");assert late()==before+1,(before,late());(w/"late.blood").unlink()
     # Execution limits.
     def ex(code,*a):
         (w/"s.blood").write_text("namespace s\n"+code);return tool("ai_exec.py",w/"s.blood",*a,ok=(0,1))
@@ -45,5 +49,6 @@ with tempfile.TemporaryDirectory() as tmp:
     r=ex(big,"--run","--wall","5","--output-kb","64");assert r["status"] in("run_output_limit","run_failed") and len(r["run"]["stdout"])<=65537,r["status"]
     mem='pub fn main()'+io+'{\n let v = Vec.new<Vec<u64>>()\n for _i in 0u64..4096u64 { v.push(Vec.filled<u64>(1048576u64, 1u64)) }\n std.sys.Stdio.write_out("${v.len()}")?\n}'
     r=ex(mem,"--run","--memory-mb","512");assert r["status"]=="run_failed",r
+subprocess.run([sys.executable,str(R/"tests/code_index_cache_model.py")],check=True,timeout=120,stdout=subprocess.DEVNULL)
 r=tool("ai_bench.py","--self-check");assert r["ok"] and r["tasks"]==8,r
 print("PASS: incremental index equals fresh across 6 edits, queries, 8 bounded executions, 8 graded AI tasks")
