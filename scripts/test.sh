@@ -47,6 +47,7 @@ start faddeev_trace python3 tests/faddeev_trace_model.py
 start index_cache_model python3 tests/code_index_cache_model.py
 start gemm_parallel_model python3 tests/gemm_parallel_model.py
 start catalog_buffer_model python3 tests/catalog_buffer_model.py
+start catalog_rebind_model python3 tests/catalog_rebind_model.py
 start simd_split_model python3 tests/simd_split_model.py
 start simd_sort_model python3 tests/simd_sort_model.py
 start congruence_oracle python3 tests/congruence_oracle.py "$exe"

@@ -64,3 +64,16 @@ diagnostics, synchronization, exact oracles, AI code-map and index contracts.
 Not a cross-language ranking until equivalent competitor suites are added.
 
 No universal performance or full solver claim. Main remains untouched.
+
+### Patch 0030: safe captured-source rebinding
+
+The existing `qv2_born_fresh` proof rejects a born declaration when unedited
+files share its namespace, even if its spelling is unique. The new candidate
+rebinding includes available, already captured unchanged sources belonging to
+a package with an added source file. It never trusts omitted text and does
+not relax any catalog freshness, shadowing, ownership or mounted-library
+check. If all needed sources are not captured the old fallback remains.
+The benchmark now additionally rejects a duplicate declaration and verifies
+recovery from the rejected edit using the same database. The independent
+selection model exercises 20,000 layouts. Actual avoided fallbacks and the
+100 ms target must be determined by native traces; no speedup is assumed.

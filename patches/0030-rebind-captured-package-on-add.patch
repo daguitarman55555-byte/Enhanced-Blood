@@ -1,0 +1,36 @@
+diff --git a/compiler/drive/session/edit.blood b/compiler/drive/session/edit.blood
+--- a/compiler/drive/session/edit.blood
++++ b/compiler/drive/session/edit.blood
+@@ -355,10 +355,29 @@
+     let added = Set.new<str>()
+     // Paths rebound across a layout change count as changed only once the addition is admitted.
+     let touched: Vec<str> = []
+-    for i in 0..now.files.len() {
+-        let prior: Option<u64> = if base.kept is .Some(at) { at[i] } else { .Some(i) }
+-        if prior is .Some(j) && now.files[i] == base.state.observed.files[j] { continue }
++    // A born declaration may affect lookups in unchanged source files in the same
++    // package. Rebind their already captured source rather than treating their
++    // declarations as unedited. The existing freshness, ownership, mounted
++    // library and collision guards still decide whether the result is admissible.
++    // Omitted text is never guessed; its unedited declarations still trigger fallback.
++    let rebind_packages = Set.new<blood.PackageId>()
++    if base.kept is .Some(at) {
++        for i in 0..now.files.len() {
++            if at[i] is .None && !omitted.contains(i) && i < delta.ops.len() {
++                if delta.ops[i] is .Upsert { unit } {
++                    let _ = rebind_packages.insert(blood.ingest.pkg_id_of_path(delta_files.pkgs, unit.path))
++                }
++            }
++        }
++    }
++    for i in 0..now.files.len() {
++        let prior: Option<u64> = if base.kept is .Some(at) { at[i] } else { .Some(i) }
++        if prior is .Some(j) && now.files[i] == base.state.observed.files[j] {
++            if rebind_packages.len() == 0 || omitted.contains(i) || i >= delta.ops.len() { continue }
++            let .Upsert { unit } = delta.ops[i] else { continue }
++            if !rebind_packages.contains(blood.ingest.pkg_id_of_path(delta_files.pkgs, unit.path)) { continue }
++        }
+         if omitted.contains(i) || i >= delta.ops.len() { return .Fallback }
+         let op = delta.ops[i].clone()
+         if op is .Upsert { unit } {
+             if prior is .None { let _ = added.insert(unit.path.clone()) }

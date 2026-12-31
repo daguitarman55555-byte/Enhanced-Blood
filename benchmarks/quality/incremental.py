@@ -98,7 +98,23 @@ def run(blood, dest, count, trace=False, workspace=None, mounted_store=None, add
                             if added_name not in str(e).lower() or exe.exists():raise
                             stale_name_rejected=True
                         else:raise AssertionError("deleted reference compiled successfully")
-                records[cache]={"version":version.decode().strip(),"startup":startup,
+                # A declaration duplicate must never reuse the prior successful executable.
+                duplicate=app/"duplicate.blood"
+                duplicate.write_text("namespace incrementalprobe\npriv fn helper0(x:u64) -> u64 { x+999u64 }\n")
+                exe.unlink(missing_ok=True)
+                try:
+                    measured([blood,"build","incrementalprobe.main","--db",str(db),"-o",str(exe)],
+                             timeout=900,cwd=up,env=env)
+                except RuntimeError as e:
+                    if "helper0" not in str(e).lower() or exe.exists():raise
+                else:raise AssertionError("duplicate declaration compiled successfully")
+                finally:duplicate.unlink()
+                # Check recovery from the rejected edit using the same persistent DB.
+                expected=write_fixture(app,count,"initial",added_name)
+                _,recovery=measured([blood,"build","incrementalprobe.main","--db",str(db),"-o",str(exe)],timeout=900,cwd=up,env=env)
+                value,_=measured([str(exe)],cwd=up,env=env)
+                if value.decode().strip()!=str(expected):raise AssertionError("invalid recovery after duplicate")
+                records[cache]={"duplicate_rejected":True,"duplicate_recovery":recovery,"version":version.decode().strip(),"startup":startup,
                     "startup_median_ns":statistics.median(x["wall_ns"] for x in startup),
                     "builds":rows,"deleted_reference_rejected":stale_name_rejected,"warm_no_change_median_ns":statistics.median(x["wall_ns"] for x in rows[1:3])}
                 print(cache,[(x["revision"],round(x["wall_ns"]/1e6,2)) for x in rows],flush=True)

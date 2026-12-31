@@ -25,6 +25,7 @@ jobs:
           python3 tests/faddeev_trace_model.py
           python3 tests/gemm_parallel_model.py
           python3 tests/catalog_buffer_model.py
+          python3 tests/catalog_rebind_model.py
           python3 tests/simd_split_model.py
           python3 tests/simd_sort_model.py
           python3 tests/gpu_gemm_exact.py --model-only
@@ -83,6 +84,7 @@ jobs:
       - name: Same-host production baseline before new native library patches
         run: |
           set -euo pipefail
+          git -C upstream apply -R "$PWD/patches/0030-rebind-captured-package-on-add.patch"
           git -C upstream apply -R "$PWD/patches/0029-parallel-gemm-crossover.patch"
           git -C upstream apply -R "$PWD/patches/0028-experimental-simd-u32-sort.patch"
           git -C upstream apply -R "$PWD/patches/0027-experimental-simd-u32-reduction.patch"
@@ -98,6 +100,7 @@ jobs:
           git -C upstream apply "$PWD/patches/0027-experimental-simd-u32-reduction.patch"
           git -C upstream apply "$PWD/patches/0028-experimental-simd-u32-sort.patch"
           git -C upstream apply "$PWD/patches/0029-parallel-gemm-crossover.patch"
+          git -C upstream apply "$PWD/patches/0030-rebind-captured-package-on-add.patch"
           git -C upstream diff --check
       - name: Native correctness and same-host release-compiler screening
         run: |
