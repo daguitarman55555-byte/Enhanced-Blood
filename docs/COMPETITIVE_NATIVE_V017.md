@@ -77,3 +77,15 @@ The benchmark now additionally rejects a duplicate declaration and verifies
 recovery from the rejected edit using the same database. The independent
 selection model exercises 20,000 layouts. Actual avoided fallbacks and the
 100 ms target must be determined by native traces; no speedup is assumed.
+
+### Executable size and link-time optimization
+
+The measured executable has 152,464 bytes of .text (about 87% of its
+174,560-byte size); the custom .blood_loc and .blood_blame sections total
+10,102 bytes and must be preserved. Removing debug metadata barely saved
+space. The new same-host build variants use supported off/thin/full LTO
+policies, measuring actual code size, build time/RSS and every output.
+A second native failure probe requires identical exit behavior and
+source-located bounds diagnostics plus both Blood diagnostic sections before
+a smaller binary is marked as an eligible candidate. Default policy remains
+unchanged until broader diagnostics and performance checks pass.

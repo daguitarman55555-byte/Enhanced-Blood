@@ -154,6 +154,11 @@ jobs:
           gcc -O3 -march=native -Wall -Wextra -Werror benchmarks/quality/gemm_openblas.c -lopenblas -o "$RUNNER_TEMP/gemm-openblas"
           python3 benchmarks/quality/gemm_scorecard.py --blood "$RUNNER_TEMP/gemm-blood" --openblas "$RUNNER_TEMP/gemm-openblas" --out build/quality/gemm.json --threads 2
           python3 benchmarks/quality/binary_size.py build/quality/enhanced/blood-enhanced --out build/quality/size
+          mkdir -p "$RUNNER_TEMP/size-faults"
+          for mode in off thin full; do
+            BLOOD_LTO="$mode" BLOOD_NO_LTO=0 bash scripts/build-probe.sh upstream benchmarks/quality/failure_probe.blood failurequality "$RUNNER_TEMP/size-faults/$mode"
+          done
+          python3 benchmarks/quality/lto_size_scorecard.py --native build/quality/enhanced --faults "$RUNNER_TEMP/size-faults" --out build/quality/lto-size.json
       - uses: mlugg/setup-zig@d1434d08867e3ee9daa34448df10607b98908d29
         with:
           version: '0.14.1'
@@ -179,6 +184,7 @@ jobs:
             build/quality/capability.json
             build/quality/gemm.json
             build/quality/size/size.json
+            build/quality/lto-size.json
             build/quality/multi/multi-language.json
           if-no-files-found: warn
       - name: Enforce measured regression floor after preserving evidence
