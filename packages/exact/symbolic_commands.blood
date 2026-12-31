@@ -158,6 +158,21 @@ priv fn symbolic_command(args: [str], json: bool) -> Option<str> fails { EvalErr
 /// Commands on numeric arrays added in v0.0.10. `.None` when `args[0]` is not one of them.
 priv fn algebra_command(args: [str], json: bool) -> Option<str> fails { EvalError, std.Malformed, std.DivByZero, std.Overflow } {
     let cmd = args[0]
+    if cmd == "resultant" && args.len() >= 4u64 {
+        let count = small_nat(args[1])?
+        if count == 0u64 || count > RESULTANT_MAX_DEGREE_SUM + 1u64 || 2u64 + count >= args.len() { return .Some(status("INVALID", "coefficient counts", json)) }
+        let f = parse_values(args[..2u64 + count], 2u64, RESULTANT_MAX_DEGREE_SUM + 1u64)?
+        let g = parse_values(args, 2u64 + count, RESULTANT_MAX_DEGREE_SUM + 1u64)?
+        let r = polynomial_resultant(f.view_of(), g.view_of())?
+        if !verify_polynomial_resultant(f.view_of(), g.view_of(), r)? { return .Some(status("INTERNAL_ERROR", "certificate verification failed", json)) }
+        let value = r.to_str()
+        return .Some(if json { "{\"status\":\"EXACT\",\"kind\":\"resultant\",\"value\":\"${value}\",\"certificate\":\"sylvester_determinant\"}" } else { "EXACT ${value}" })
+    }
+    if cmd == "discriminant" && args.len() >= 2u64 {
+        let f = parse_values(args, 1u64, RESULTANT_MAX_DEGREE_SUM + 1u64)?
+        let value = polynomial_discriminant(f.view_of())?.to_str()
+        return .Some(if json { "{\"status\":\"EXACT\",\"kind\":\"discriminant\",\"value\":\"${value}\",\"certificate\":\"sylvester_determinant\"}" } else { "EXACT ${value}" })
+    }
     if cmd == "factor" && args.len() >= 2u64 {
         let p = parse_values(args, 1u64, FACTOR_DEGREE + 1u64)?
         let w = factor_polynomial(p.view_of())?
